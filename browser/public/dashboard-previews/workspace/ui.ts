@@ -41,3 +41,9 @@ function addTooltips() {
 new MutationObserver(addTooltips).observe(document.body, { childList: true, subtree: true });
 addTooltips();
 document.addEventListener('keydown', event => { if (event.key === 'Escape') document.querySelectorAll<HTMLElement>('.ui-tooltip').forEach(tip => { tip.hidden = true; }); });
+
+export function requireText(field: HTMLInputElement | HTMLTextAreaElement) {
+    field.setCustomValidity(field.value.trim() ? '' : 'Enter a value.');
+    field.oninput = () => field.setCustomValidity('');
+    return field.reportValidity();
+}
