@@ -11,7 +11,7 @@ export default function Home() {
   const [category, setCategory] = useLinkState("Home.Home.category", "All", { validate: value => ["All", "Homepages", "Dashboards"].includes(String(value)) });
   return <Studio>{({ palette, heading, body }) => <div className="home-page">
     <div className="home-shell">
-      <header className="home-header"><img src="/hexmix-logo.webp" width={44} height={44} alt="" decoding="async" fetchPriority="high" /><span className="home-wordmark">Hexmix</span><a className="icon-button home-github" href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer" aria-label="View Hexmix on GitHub" aria-describedby="home-github-tooltip"><span className="home-github-icon" aria-hidden="true" /><span className="control-tooltip" role="tooltip" id="home-github-tooltip">View Hexmix on GitHub</span></a></header>
+      <header className="home-header"><img className="home-logo" src="/hexmix-mark.webp" width={44} height={44} alt="" decoding="async" fetchPriority="high" /><span className="home-wordmark">Hexmix</span><a className="icon-button home-github" href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer" aria-label="View Hexmix on GitHub" aria-describedby="home-github-tooltip"><span className="home-github-icon" aria-hidden="true" /><span className="control-tooltip" role="tooltip" id="home-github-tooltip">View Hexmix on GitHub</span></a></header>
       <section className="home-start" aria-labelledby="home-title">
         <div className="home-intro">
           <h1 id="home-title" style={{ fontFamily: fonts[heading] }}>See your colors on real pages.</h1>

@@ -971,6 +971,7 @@ html {
 .home-github-icon { width: 20px; height: 20px; background: currentColor; mask: url('/dashboard-previews/infrastructure/assets/github.svg') center / contain no-repeat; }
 .home-github > .control-tooltip { top: calc(100% + 8px); right: 0; bottom: auto; left: auto; transform: none; }
 .home-wordmark { font-size: 18px; font-weight: 650; letter-spacing: -0.04em; }
+.home-logo { border-radius: 10px; }
 .home-start { padding: 56px 0 44px; }
 .home-intro h1 { max-width: 850px; margin: 0; font-size: 48px; font-weight: 550; line-height: 1.1; letter-spacing: -0.04em; }
 .home-gallery { padding-bottom: 56px; }
