@@ -351,11 +351,13 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     const box = logo.getBoundingClientRect();
     const scale = frameBox.width / iframe.clientWidth;
     const slot = logo.hasAttribute('data-site-switcher-slot');
+    const width = slot ? box.width * scale : (box.width * (wordmarkWidths[previewId ?? ""] ?? 1) + 4) * scale + 28;
+    const height = Math.max(44, box.height * scale);
     const next = {
-      width: slot ? box.width * scale : undefined,
-      height: slot ? box.height * scale : undefined,
-      left: slot ? frameBox.left + box.left * scale : frameBox.left + (box.left + box.width * (wordmarkWidths[previewId ?? ""] ?? 1) + 4) * scale,
-      top: slot ? frameBox.top + box.top * scale : frameBox.top + (box.top + box.height / 2) * scale - 14,
+      width,
+      height,
+      left: frameBox.left + box.left * scale,
+      top: frameBox.top + (box.top + box.height / 2) * scale - height / 2,
       color: previewId === "nuvexa" ? palette.text : document.defaultView?.getComputedStyle(logo).color,
     };
     setSiteSwitcherPosition(previous => previous?.left === next.left && previous?.top === next.top && previous?.color === next.color && previous?.width === next.width && previous?.height === next.height ? previous : next);
@@ -668,7 +670,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         <span>{slowPreview ? "The preview is taking longer to load." : "Loading preview"}</span>
         {slowPreview && <IconButton className="icon-button" aria-label="Reload preview" onClick={() => { setSlowPreview(false); setPreviewAttempt(attempt => attempt + 1); }}><RotateCcw size={18}/></IconButton>}
       </div>}
-      {!children && !embedded && <div className="preview-site-switcher" data-slot={Boolean(siteSwitcherPosition?.width) || undefined} data-integrated={Boolean(siteSwitcherPosition) || undefined} style={siteSwitcherPosition && (!capture || readyPreview === preview) ? siteSwitcherPosition : previewId && !showCapture ? { visibility: "hidden" } : { left: 8, top: 8 }}>
+      {!children && !embedded && <div className="preview-site-switcher" data-slot={Boolean(siteSwitcherPosition) || undefined} data-integrated={Boolean(siteSwitcherPosition) || undefined} style={siteSwitcherPosition && (!capture || readyPreview === preview) ? siteSwitcherPosition : previewId && !showCapture ? { visibility: "hidden" } : { left: 8, top: 8 }}>
         <SiteSwitcher palette={palette} heading={heading} body={body} elementRoles={elementRoles} onOpen={()=>{setPanel(null);setActiveColor(null);setPreviewPalette(null);setSelection(null);setInspecting(false);}}/>
       </div>}
       {selection && frame.current && (
