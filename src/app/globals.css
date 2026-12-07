@@ -1255,6 +1255,9 @@ body:has(.studio[data-comparison-toolbar]) .clipboard-tools { display: grid; }
   .toolbar-actions > [data-quick-action] { display: inline-flex; }
 }
 .toast:has(> .icon-button) { display: flex; align-items: center; gap: 16px; }
+@media (max-width: 1200px) {
+  .toast { top: auto; bottom: var(--toolbar-clearance, calc(var(--toolbar-height, 60px) + 24px)); width: max-content; }
+}
 .toast > .icon-button { width: 44px; height: 44px; }
 
 .preview-loading { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; font-size: 14px; }
