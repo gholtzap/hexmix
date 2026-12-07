@@ -713,7 +713,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
       {roleMap && !showCapture && !children && <div className="role-map-key" role="region" aria-label="Color map">
         <div className="role-map-title"><span>Color map</span><IconButton className="icon-button" aria-label="Hide color map" onClick={() => setRoleMap(false)}><X size={16} /></IconButton></div>
         <div className="role-map-roles">{roles.map(role => <span key={role}><i aria-hidden="true" style={{ backgroundColor: palette[role] }} />{role[0].toUpperCase() + role.slice(1)}</span>)}</div>
-        <p>Click an outline to edit.</p>
+        <p>Select an outline to edit.</p>
       </div>}
       {(!embedded || comparisonToolbar) && (collapsed ? (
         <IconButton

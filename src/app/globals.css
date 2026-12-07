@@ -290,6 +290,7 @@ a:focus-visible {
 }
 .role-map-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 500; }
 .role-map-title .icon-button { width: 28px; height: 28px; }
+@media (pointer: coarse) { .role-map-title .icon-button { width: 44px; height: 44px; margin: -8px -8px -8px 0; } }
 .role-map-roles { display: flex; flex-wrap: wrap; gap: 6px 4px; margin-top: 6px; }
 .role-map-roles span { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .role-map-roles i { width: 10px; height: 10px; border: 1px solid var(--color-border); border-radius: 3px; }
