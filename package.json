@@ -59,7 +59,9 @@
     "build:extension": "bun build extension/src/recolor.ts extension/src/dock.tsx extension/src/access.tsx extension/src/background.ts extension/src/keep.ts --outdir extension/dist --format iife --minify --define process.env.NODE_ENV='\"production\"' && node scripts/copy-extension-fonts.mts",
     "typecheck:extension": "bun check --no-script -p tsconfig.extension.json",
     "test:extension": "npm run build:extension && node scripts/check-extension.mts",
-    "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts"
+    "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts",
+    "package:extension": "node scripts/package-extension.mts",
+    "store-images:extension": "npm run build:extension && node scripts/capture-store-images.mts"
   },
   "dependencies": {
     "@aicss/react": "0.1.3",
