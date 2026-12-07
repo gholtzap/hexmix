@@ -1059,6 +1059,9 @@ html {
 .comparison-toolbar .comparison-palette-button { min-width: 0; flex-shrink: 1; gap: 8px; }
 .comparison-name { overflow-wrap: anywhere; }
 .comparison-mobile-tabs { display: none; }
+.comparison-close { position: absolute; z-index: 11; top: 8px; left: 8px; width: 44px; height: 44px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-background); color: var(--color-foreground); }
+.comparison-close > .control-tooltip { top: calc(100% + 6px); bottom: auto; left: 0; transform: none; }
+.comparison-close:is(:hover, :focus-visible) > .control-tooltip { opacity: 1; visibility: visible; }
 .comparison-menu { display: flex; flex-direction: column; gap: 16px; width: 320px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 100px); overflow-y: auto; font-size: 14px; }
 .comparison-menu a { text-decoration: underline; text-underline-offset: 3px; }
 .comparison-menu p { margin: 0; }
