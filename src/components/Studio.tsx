@@ -581,7 +581,11 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         if (saved.length && own?.["Studio.Studio.panel"] === "saved" && own?.["PalettePanel.PalettePanel.tab"] === "saved") state.views.shared = { palettes: saved };
       });
       shareView.current = null;
-      await copy(href, "View link copied.");
+      if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+        try { await navigator.share({ title: "Hexmix palette", url: href }); return; }
+        catch (error) { if (error instanceof DOMException && error.name === "AbortError") return; }
+      }
+      await copy(href, "Link copied.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "The share link could not be saved."); }
   }
   function download() {
