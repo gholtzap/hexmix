@@ -1275,3 +1275,14 @@ body:has(.studio[data-comparison-toolbar]) .clipboard-tools { display: grid; }
   [data-radix-popper-content-wrapper]:has(> .palette-menu.mobile-preview-menu) { visibility: visible; bottom: var(--tools-menu-bottom, calc(var(--keyboard-inset, 0px) + var(--toolbar-height, 60px) + 16px)) !important; }
   .mobile-preview-menu { max-height: calc(var(--visible-height, 100dvh) - var(--toolbar-height, 60px) - 24px - env(safe-area-inset-bottom)); }
 }
+
+/* Edit element: say what to do while the mode is on, and name both colors in the panel. */
+.inspector-hint { position: fixed; z-index: 39; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 16px); padding: 4px 4px 4px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); color: var(--color-foreground); font-size: 14px; line-height: 20px; box-shadow: 0 8px 28px #00000026; }
+.inspector-hint .icon-button { flex: none; width: 36px; height: 36px; }
+.element-panel { width: 176px; height: 112px; }
+.element-swatch-field { gap: 4px; min-width: 64px; }
+.element-swatch-value { font-size: 12px; line-height: 16px; color: var(--color-muted-foreground); }
+@media (max-width: 1200px) {
+  .inspector-hint { top: auto; bottom: var(--toolbar-clearance, calc(var(--toolbar-height, 60px) + 24px)); left: 8px; right: 8px; transform: none; justify-content: space-between; }
+  .inspector-hint .icon-button { width: 44px; height: 44px; }
+}
