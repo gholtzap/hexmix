@@ -54,6 +54,7 @@ It recolors stylesheets, CSS variables, inline styles, gradients, shadows, SVG i
 
 - `npm run test:extension` loads the extension in Chromium and checks a fixture page.
 - `npm run evaluate:extension` runs the recoloring on 50 real sites and saves before/after screenshots to `artifacts/extension-sites/`.
+- `npm run package:extension` builds the zip to upload to the Chrome Web Store. See [Publishing the extension](docs/chrome-web-store.md).
 
 Limits:
 

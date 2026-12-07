@@ -1295,3 +1295,4 @@ body:has(.studio[data-comparison-toolbar]) .clipboard-tools { display: grid; }
   .inspector-hint { top: auto; bottom: var(--toolbar-clearance, calc(var(--toolbar-height, 60px) + 24px)); left: 8px; right: 8px; transform: none; justify-content: space-between; }
   .inspector-hint .icon-button { width: 44px; height: 44px; }
 }
+.document-page{height:100%;overflow-y:auto}.document{max-width:640px;margin:0 auto;padding:48px 24px 64px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}.document h1{margin:0;font-size:24px;line-height:32px;font-weight:500}.document h2{margin:32px 0 8px;font-size:20px;line-height:28px;font-weight:500}.document p{margin:0 0 16px}.document ul{margin:0 0 16px;padding-left:20px}.document li{margin-bottom:8px}.document a{color:inherit;text-underline-offset:4px}.document .document-date{margin:4px 0 24px;color:var(--color-muted-foreground)}
