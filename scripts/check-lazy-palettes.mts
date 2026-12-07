@@ -22,7 +22,7 @@ for(const width of [390,1440])for(const[mode,palette]of[['light',initialPalette]
   if(width===1440){const trigger=page.getByRole('button',{name:'Palettes',exact:true});if(mode==='light')await trigger.hover();else await trigger.focus();await library;assert.equal(await page.locator('.palette-panel').count(),0);await trigger.press('Enter');}
   else {await clickToolbarAction(page,'Palettes');await library;}
   await page.getByRole('button',{name:'Save palette',exact:true}).waitFor();await audit(page,`${width}-${mode}-open`);
-  await page.getByRole('button',{name:'Browse all palettes',exact:true}).click();const search=page.getByRole('searchbox',{name:'Search palettes'});await search.fill('Sanzo Wada');
+  await page.getByRole('button',{name:'Search all palettes',exact:true}).click();const search=page.getByRole('searchbox',{name:'Search palettes'});await search.fill('Sanzo Wada');
   const list=page.locator(width===390?'.palette-panel-body':'[data-collection="presets"]:visible');
   const scroll=await list.evaluate(n=>{n.scrollTop=120;n.dispatchEvent(new Event('scroll'));return n.scrollTop;});assert(scroll>0);
   await page.getByRole('button',{name:'Close palettes',exact:true}).click();await clickToolbarAction(page,'Palettes');await search.waitFor();assert.equal(await search.inputValue(),'Sanzo Wada');assert.equal(await list.evaluate(n=>n.scrollTop),scroll,'Close must preserve list scroll');

@@ -73,7 +73,7 @@ try{
   await clickToolbarAction(page,'Palettes');await press(page.getByRole('tab',{name:'Saved',exact:true}));await audit(page,'saved-empty',width,theme);
   await press(page.getByRole('button',{name:'Save palette',exact:true}));await page.getByLabel('Palette name',{exact:true}).fill(' ');await press(page.getByRole('button',{name:'Save',exact:true}));await audit(page,'name-error',width,theme);
   await page.getByLabel('Palette name',{exact:true}).fill('Phone colors');await press(page.getByRole('button',{name:'Save',exact:true}));await page.getByRole('button',{name:'Apply Phone colors',exact:true}).waitFor();
-  await press(page.getByRole('button',{name:'Browse all palettes',exact:true}));await inside(page,'.palette-panel');await press(page.getByRole('tab',{name:'Presets',exact:true}));await press(page.getByRole('button',{name:'Load more',exact:true}));
+  await press(page.getByRole('button',{name:'Search all palettes',exact:true}));await inside(page,'.palette-panel');await press(page.getByRole('tab',{name:'Presets',exact:true}));await press(page.getByRole('button',{name:'Load more',exact:true}));
   await audit(page,'palette-browser',width,theme);
   await page.getByRole('searchbox',{name:'Search palettes',exact:true}).fill('no-such-mobile-palette');await page.getByText('No palettes match your search.',{exact:true}).waitFor();await audit(page,'search-empty',width,theme);
   await press(page.getByRole('button',{name:'Close palettes',exact:true}));if(compact)await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='More tools');

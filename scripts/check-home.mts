@@ -79,7 +79,7 @@ try {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: 'Apply Home colors', exact: true }).waitFor(); await audit('saved');
     await page.locator('.toast').waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Browse all palettes', exact: true }).click();
+    await page.getByRole('button', { name: 'Search all palettes', exact: true }).click();
     await page.getByRole('tab', { name: 'Presets', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Search palettes', exact: true }).fill('nothing-matches-this'); await audit('search-empty');
     await page.getByRole('button', { name: 'Close palettes', exact: true }).click();

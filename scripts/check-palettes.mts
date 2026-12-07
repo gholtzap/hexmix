@@ -67,7 +67,7 @@ try {
     await page.mouse.move(5, 5);
     await audit('presets');
     await page.screenshot({ path: `${directory}/${viewport.width}-presets.png` });
-    await page.getByRole('button', { name: 'Browse all palettes', exact: true }).click();
+    await page.getByRole('button', { name: 'Search all palettes', exact: true }).click();
     await audit('preset browser');
     const search = page.getByRole('searchbox', { name: 'Search palettes', exact: true });
     await search.fill('Sanzo Wada');
@@ -90,7 +90,7 @@ try {
     await page.keyboard.press('Enter');
     assert.deepEqual(await preview(), presets.find(item => item.name === 'Blue hour').colors);
     await page.mouse.move(5, 5);
-    await page.getByRole('button', { name: 'Quick picks', exact: true }).click();
+    await page.getByRole('button', { name: 'Search all palettes', pressed: true, exact: true }).click();
     await tab('Presets').focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await tab('Saved').getAttribute('aria-selected'), 'true');
@@ -181,7 +181,7 @@ try {
     await page.locator('[data-app-ready]').waitFor();
     await open();
     await tab('Saved').click();
-    await page.getByRole('button', { name: 'Browse all palettes', exact: true }).click();
+    await page.getByRole('button', { name: 'Search all palettes', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.palette-card').length === 24);
     assert.equal(await page.locator('.palette-card:visible').count(), 24);
     await apply('My palette 24').scrollIntoViewIfNeeded();
@@ -200,11 +200,11 @@ try {
     await page.locator('[data-app-ready]').waitFor();
     await open();
     await tab('Saved').click();
-    const quick = page.getByRole('button', { name: 'Quick picks', exact: true });
+    const quick = page.getByRole('button', { name: 'Search all palettes', pressed: true, exact: true });
     if (await quick.isVisible()) await quick.click();
     await page.waitForFunction(() => document.querySelectorAll('.palette-card').length === 6);
     assert.equal(await page.locator('.palette-card:visible').count(), 6);
-    await page.getByRole('button', { name: 'Browse all palettes', exact: true }).click();
+    await page.getByRole('button', { name: 'Search all palettes', exact: true }).click();
     assert.equal(await page.locator('.palette-card:visible').count(), 24);
     assert.equal((await saved()).length, 3000);
     await audit('3000 palettes first batch');
