@@ -945,7 +945,7 @@ html {
 .palette-filters input::placeholder { color: var(--color-muted-foreground); opacity: 1; }
 .palette-result-count { margin: 0 0 12px; color: var(--color-muted-foreground); }
 .palette-load { margin: 16px auto 4px; display: flex; }
-.palette-browse-toggle { flex-shrink: 0; width: 100%; }
+.palette-browse-toggle[aria-pressed="true"] { background: var(--color-muted); box-shadow: inset 0 0 0 1px var(--color-border); }
 .palette-empty p { margin: 0 0 16px; }
 @media (max-width: 700px) {
   [data-radix-popper-content-wrapper]:has(.palette-browser) { inset: 0 !important; width: 100%; }

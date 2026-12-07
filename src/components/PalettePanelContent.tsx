@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, type ReactElement, type RefObject } from "react";
 import { useLinkState } from "@/hooks/useLinkState";
 import { oneOf, nullable, stringRecord } from "@/lib/link-state";
-import { Check, Plus, Share2, X, Copy, MoreHorizontal, FilterX, ChevronDown, LayoutGrid, List, Undo2 } from "lucide-react";
+import { Check, Plus, Share2, X, Copy, MoreHorizontal, FilterX, ChevronDown, Search, Undo2 } from "lucide-react";
 import { isDarkPalette, matchesPalette, roles, type Palette, type SavedPalette } from "@/lib/palette";
 import { samePalette } from "@/lib/palette";
 import { presets, presetForTheme } from "@/lib/palette-presets";
@@ -96,6 +96,7 @@ export default function PalettePanelContent({
           >
             <Plus size={17} aria-hidden="true" />
           </IconButton>
+          <IconButton className="icon-button palette-browse-toggle" aria-label="Search all palettes" aria-pressed={browse} onClick={() => { setBrowse(!browse); scroll.current = {}; }}><Search size={17}/></IconButton>
           {onShare && <IconButton className="icon-button" aria-label="Share view" onClick={onShare}><Share2 size={17}/></IconButton>}
           <IconButton className="icon-button" aria-label="Close palettes" onClick={() => onOpenChange(false)}>
             <X size={17} />
@@ -230,7 +231,6 @@ export default function PalettePanelContent({
             </TabsContent>
           ))}
         </Tabs>
-        <IconButton className="icon-button palette-browse-toggle" aria-label={browse ? "Quick picks" : "Browse all palettes"} onClick={() => { setBrowse(!browse); scroll.current = {}; }}>{browse?<List size={17}/>:<LayoutGrid size={17}/>}</IconButton>
         </div>
       </PopoverContent>
   );
