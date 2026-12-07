@@ -10,8 +10,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   AppWindow,
   ArrowDownToLine,
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -790,7 +788,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                 disabled={index === 0}
                 onClick={undoPalette}
               >
-                <ArrowLeft size={17} />
+                <Undo2 size={17} />
               </IconButton>
               <IconButton
                 className="icon-button toolbar-secondary"
@@ -799,7 +797,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                 disabled={index === history.length - 1}
                 onClick={redoPalette}
               >
-                <ArrowRight size={17} />
+                <Redo2 size={17} />
               </IconButton>
               <IconButton
                 className="icon-button"
