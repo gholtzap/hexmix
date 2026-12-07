@@ -56,7 +56,7 @@
     "test:performance:state": "node scripts/check-performance-state.mts",
     "test:palettes:lazy": "node scripts/check-lazy-palettes.mts",
     "test:performance:errors": "node scripts/check-deferred-errors.mts",
-    "build:extension": "bun build extension/src/recolor.ts extension/src/popup.tsx extension/src/background.ts extension/src/keep.ts --outdir extension/dist --format iife --minify --define process.env.NODE_ENV='\"production\"'",
+    "build:extension": "bun build extension/src/recolor.ts extension/src/dock.tsx extension/src/access.tsx extension/src/background.ts extension/src/keep.ts --outdir extension/dist --format iife --minify --define process.env.NODE_ENV='\"production\"' && node scripts/copy-extension-fonts.mts",
     "typecheck:extension": "bun check --no-script -p tsconfig.extension.json",
     "test:extension": "npm run build:extension && node scripts/check-extension.mts",
     "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts"

@@ -4,6 +4,7 @@
 
 import { contrast, foregroundForSurface } from "../../browser/public/palette-contrast.ts";
 import type { Palette, Role } from "../../src/lib/palette.ts";
+import { setFonts } from "./page-fonts.ts";
 import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklch, type OKLCH, type RGBA } from "./color.ts";
 
 type Overrides = Record<string, Role>;
@@ -154,8 +155,9 @@ function eachDeclaration(style: CSSStyleDeclaration, fn: (prop: string, value: s
   }
 }
 
-/** An element's shadow root; extensions can also reach closed ones. */
+/** An element's shadow root; extensions can also reach closed ones. Hexmix's own UI is never part of the page. */
 function shadowOf(el: Element): ShadowRoot | null {
+  if (el.hasAttribute("data-hexmix-ui")) return null;
   if (el.shadowRoot) return el.shadowRoot;
   // Chrome only finds closed roots on HTML elements and throws for others, such as SVG elements.
   if (!(el instanceof HTMLElement)) return null;
@@ -888,8 +890,11 @@ function originalColorOf(el: Element) {
   return original ? hex(color) : produced.get(hex(color)) ?? hex(color);
 }
 
-function pick(role: Role, label: string) {
+/** Lets the user click an element to give its color family a role. Resolves true once picked, false if cancelled. */
+function pick(role: Role, label: string): Promise<boolean> {
   picking?.();
+  let done: (picked: boolean) => void = () => {};
+  const result = new Promise<boolean>((resolve) => { done = resolve; });
   const box = document.createElement("div");
   const hint = document.createElement("div");
   for (const node of [box, hint]) node.dataset.hexmixUi = "";
@@ -908,12 +913,19 @@ function pick(role: Role, label: string) {
     event.stopImmediatePropagation();
     const key = originalColorOf(targetOf(event));
     stop();
-    if (!key || !palette) return;
+    if (!key || !palette) return done(false);
     overrides = { ...overrides, [key]: role };
     await globalThis.chrome?.storage?.local.set({ [overridesKey()]: overrides });
     await apply(palette, overrides);
+    done(true);
   };
-  const keydown = (event: KeyboardEvent) => { if (event.key === "Escape") stop(); };
+  const keydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stop();
+    done(false);
+  };
   const block = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
   const stop = () => {
     box.remove(); hint.remove();
@@ -927,7 +939,8 @@ function pick(role: Role, label: string) {
   addEventListener("click", click, true);
   addEventListener("mousedown", block, true);
   addEventListener("keydown", keydown, true);
-  picking = stop;
+  picking = () => { stop(); done(false); };
+  return result;
 }
 
 // ---------- Export ----------
@@ -977,4 +990,4 @@ declare global {
   interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
 }
 
-window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe };
+window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe, setFonts };
