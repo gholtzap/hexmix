@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Hexmix",
+  "version": "0.1.0",
+  "description": "Try a color palette on any website.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Try a palette on this page",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "dist/background.js"
+  },
+  "optional_host_permissions": [
+    "<all_urls>"
+  ]
+}
