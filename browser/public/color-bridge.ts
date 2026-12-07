@@ -251,7 +251,8 @@
     html[data-editor-palette="true"][data-editor-site="nuvexa"] body:has(#hero-dark) .mh-header:not(.mh-solid) [data-framer-name="Book a Demo"] .framer-text { color: var(--p-on-primary) !important; --framer-text-color: var(--p-on-primary) !important; }
     html[data-editor-palette="true"][data-editor-site="nuvexa"] .mh-header [data-framer-name="Distributors Panel"] *, html[data-editor-palette="true"][data-editor-site="nuvexa"] .mh-header [data-framer-name="Mobile Menu"] * { color: var(--p-on-background) !important; transition-property: none !important; }
     html[data-editor-palette="true"][data-editor-site="nuvexa"] body:has(#hero-dark) .mh-header [data-framer-name="Mobile Menu"] [data-framer-name="Book a Demo"] * { color: var(--p-on-primary) !important; }
-    html[data-editor-palette="true"][data-editor-site="nuvexa"] .mh-header [data-framer-name="Menu Label"] p { color: var(--p-on-background) !important; transition-property: none !important; }
+    html[data-editor-site="nuvexa"] :is(body:has(#hero-dark), body) [data-framer-name="Menu Button"] [data-framer-name="Menu Label"] p { --framer-text-color: var(--p-on-background) !important; color: var(--p-on-background) !important; transition-property: none !important; }
+    html[data-editor-site="nuvexa"] :is(body:has(#hero-dark), body) [data-framer-name="Menu Button"] svg { --1m973uw: var(--p-on-background) !important; filter: none !important; }
     html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="nuvexa"] [data-framer-root] > :is(div,section):not(:first-child), html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="nuvexa"] footer { background: var(--p-background) !important; }
     html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="nuvexa"] [data-framer-root] > :is(div,section):not(:first-child) :is(h1,h2,h3,p,span,a), html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="nuvexa"] footer :is(h1,h2,h3,p,span,a) { color: var(--p-text) !important; }
   `;
@@ -359,7 +360,7 @@
                 node.style.color = "var(--p-primary)";
             if (site === "nuvexa" && node.tagName === "BUTTON" && getComputedStyle(node).color === "rgb(0, 0, 0)")
                 node.style.color = "var(--p-text)";
-            if (site === "nuvexa" && node.matches('.mh-header [data-framer-name="Menu Label"] p') && node.style.getPropertyValue("color") !== "var(--p-on-background)")
+            if (site === "nuvexa" && node.matches('[data-framer-name="Menu Button"] [data-framer-name="Menu Label"] p') && node.style.getPropertyValue("color") !== "var(--p-on-background)")
                 node.style.setProperty("color", "var(--p-on-background)", "important");
             if (node.tagName.toLowerCase() === "svg" && !node.hasAttribute("fill") && getComputedStyle(node).fill === "rgb(0, 0, 0)")
                 node.style.fill = "var(--p-text)";
