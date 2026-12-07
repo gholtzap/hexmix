@@ -1243,13 +1243,19 @@ body:has(.studio[data-comparison-toolbar]) .clipboard-tools { display: grid; }
   .toolbar-color > .color-trigger { min-width: 28px; }
   .color-toolbar { gap: 8px; padding: 6px; }
   .toolbar-actions,
-  .studio[data-comparison-toolbar] .toolbar-actions { flex: 0 0 auto; width: auto; gap: 0; }
+  .studio[data-comparison-toolbar] .toolbar-actions { flex: 0 0 auto; width: auto; gap: 8px; }
   .toolbar-actions > [data-quick-action],
   .studio[data-comparison-toolbar] .toolbar-actions > [data-quick-action] { display: inline-flex; }
   .toolbar-actions > [data-quick-action],
   .toolbar-actions > .toolbar-more,
   .studio[data-comparison-toolbar] .toolbar-actions > [data-quick-action],
   .studio[data-comparison-toolbar] .toolbar-actions > .toolbar-more { width: 44px; min-width: 44px; height: 44px; flex-basis: 44px; }
+}
+@media (max-width: 359px) {
+  .toolbar-actions > [data-quick-action],
+  .toolbar-actions > .toolbar-more,
+  .studio[data-comparison-toolbar] .toolbar-actions > [data-quick-action],
+  .studio[data-comparison-toolbar] .toolbar-actions > .toolbar-more { width: 36px; min-width: 36px; flex-basis: 36px; }
 }
 @media (min-width: 1201px) and (max-width: 1500px) {
   .toolbar-actions > [data-quick-action] { display: inline-flex; }
