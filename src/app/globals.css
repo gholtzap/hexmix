@@ -903,6 +903,8 @@ html {
   font-size: 14px;
 }
 .palette-menu .palette-remove { color: var(--color-destructive); }
+.palette-menu .menu-undo { display: none; }
+@media (min-width: 1201px) { body:has(.studio[data-comparison-toolbar]) .palette-menu .menu-undo { display: flex; } }
 .palette-menu [role="menuitem"]:focus {
   background: #382221;
 }

@@ -8,6 +8,7 @@ import { captureSharedViews, createSharedLink } from "@/lib/shared-link";
 import { oneOf } from "@/lib/link-state";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AppWindow,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -17,6 +18,7 @@ import {
   Copy,
   ClipboardPaste,
   FileJson,
+  Heart,
   Sparkles,
   Undo2,
   Columns2,
@@ -26,6 +28,7 @@ import {
   Moon,
   MousePointer2,
   MoreHorizontal,
+  Redo2,
   RotateCcw,
   Share2,
   Shuffle,
@@ -870,31 +873,30 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                 <DropdownMenuTrigger asChild><IconButton ref={toolsTrigger} className="icon-button toolbar-more" aria-label="More tools"><MoreHorizontal size={17} /></IconButton></DropdownMenuTrigger>
                 <DropdownMenuContent className="palette-menu" data-previews-open={previewsOpen || undefined} side="top" sideOffset={Math.max(12, toolbarHeight - 32)} align="end" aria-label="More tools" onCloseAutoFocus={event => { if (exportOpen || collapsed || panel) event.preventDefault(); }}>
                   <DropdownMenuGroup className="mobile-tools">
-                    <DropdownMenuItem onSelect={randomize}>Shuffle palette</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={toggleTheme}>{dark ? "Use light palette" : "Use dark palette"}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => togglePanel("fonts")}>Fonts</DropdownMenuItem>
-                    <DropdownMenuItem onPointerEnter={preloadPalettePanel} onFocus={preloadPalettePanel} onSelect={() => togglePanel("saved")}>Palettes</DropdownMenuItem>
-                    <DropdownMenuItem disabled={showCapture || Boolean(children)} onSelect={toggleInspector}>{inspecting ? "Done editing" : "Edit element"}</DropdownMenuItem>
-                    <DropdownMenuItem disabled={showCapture || Boolean(children)} onSelect={() => setRoleMap(current => !current)}>{roleMap ? "Hide color map" : "Show color map"}</DropdownMenuItem>
+                    <DropdownMenuItem aria-label={dark ? "Use light palette" : "Use dark palette"} onSelect={toggleTheme}>{dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}{dark ? "Light palette" : "Dark palette"}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => togglePanel("fonts")}><Type aria-hidden="true" />Fonts</DropdownMenuItem>
+                    <DropdownMenuItem onPointerEnter={preloadPalettePanel} onFocus={preloadPalettePanel} onSelect={() => togglePanel("saved")}><Heart aria-hidden="true" />Palettes</DropdownMenuItem>
+                    {!showCapture && !children && <DropdownMenuItem onSelect={toggleInspector}><MousePointer2 aria-hidden="true" />{inspecting ? "Done editing" : "Edit element"}</DropdownMenuItem>}
+                    {!showCapture && !children && <DropdownMenuItem aria-label={roleMap ? "Hide color map" : "Show color map"} onSelect={() => setRoleMap(current => !current)}><Layers aria-hidden="true" />{roleMap ? "Hide color map" : "Color map"}</DropdownMenuItem>}
                     <DropdownMenuSeparator />
                   </DropdownMenuGroup>
-                  <DropdownMenuItem disabled={index === 0} onSelect={undoPalette}>Undo palette</DropdownMenuItem>
-                  <DropdownMenuItem disabled={index === history.length - 1} onSelect={redoPalette}>Redo palette</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={startComparison}>Compare palettes</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={share}>Share palette</DropdownMenuItem>
+                  {index > 0 && <DropdownMenuItem className="menu-undo" onSelect={undoPalette}><Undo2 aria-hidden="true" />Undo palette</DropdownMenuItem>}
+                  {index < history.length - 1 && <DropdownMenuItem onSelect={redoPalette}><Redo2 aria-hidden="true" />Redo palette</DropdownMenuItem>}
+                  <DropdownMenuItem aria-label="Compare palettes" onSelect={startComparison}><Columns2 aria-hidden="true" />Compare</DropdownMenuItem>
+                  <DropdownMenuItem aria-label="Share palette" onSelect={share}><Share2 aria-hidden="true" />Share</DropdownMenuItem>
                   <DropdownMenuGroup className="clipboard-tools">
                     <DropdownMenuItem onSelect={()=>void copy(copyPalette(palette), "Palette copied.")}><Copy aria-hidden="true" />Copy palette</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={()=>void pasteClipboard()}><ClipboardPaste aria-hidden="true" />Paste palette or theme</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={()=>void copy(copyTheme(currentTheme()), "Theme copied.")}><FileJson aria-hidden="true" />Copy theme and settings</DropdownMenuItem>
+                    <DropdownMenuItem aria-label="Paste palette or theme" onSelect={()=>void pasteClipboard()}><ClipboardPaste aria-hidden="true" />Paste</DropdownMenuItem>
+                    <DropdownMenuItem aria-label="Copy theme and settings" onSelect={()=>void copy(copyTheme(currentTheme()), "Theme copied.")}><FileJson aria-hidden="true" />Copy theme</DropdownMenuItem>
                     <DropdownMenuItem onSelect={()=>void copy(themePrompt(currentTheme()), "AI prompt copied.")}><Sparkles aria-hidden="true" />Copy for AI</DropdownMenuItem>
                   </DropdownMenuGroup>
-                  <DropdownMenuItem disabled={!pasteUndo} onSelect={undoPaste}><Undo2 aria-hidden="true" />Undo paste</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={openExport}>Export palette</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={reset}>Reset palette and fonts</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={hideToolbar}>Hide color toolbar</DropdownMenuItem>
+                  {pasteUndo && <DropdownMenuItem onSelect={undoPaste}><Undo2 aria-hidden="true" />Undo paste</DropdownMenuItem>}
+                  <DropdownMenuItem aria-label="Export palette" onSelect={openExport}><ArrowDownToLine aria-hidden="true" />Export</DropdownMenuItem>
+                  <DropdownMenuItem aria-label="Reset palette and fonts" onSelect={reset}><RotateCcw aria-hidden="true" />Reset</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={hideToolbar}><ChevronDown aria-hidden="true" />Hide color toolbar</DropdownMenuItem>
                   <DropdownMenuGroup className="mobile-tools">
                     <DropdownMenuSub open={previewsOpen} onOpenChange={setPreviewsOpen}>
-                      <DropdownMenuSubTrigger>Previews</DropdownMenuSubTrigger>
+                      <DropdownMenuSubTrigger><AppWindow aria-hidden="true" />Previews</DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="palette-menu mobile-preview-menu" aria-label="Previews">
                         <DropdownMenuItem className="mobile-preview-back" onSelect={event => { event.preventDefault(); setPreviewsOpen(false); }}><ChevronLeft aria-hidden="true" />More tools</DropdownMenuItem>
                         {["Homepages", "Dashboards"].map(category => <DropdownMenuGroup key={category}><DropdownMenuLabel>{category}</DropdownMenuLabel>{previewCatalog.filter(site => site.category === category).map(site => <DropdownMenuItem asChild key={site.id}><Link prefetch={false} href={previewHref(site.path, palette, heading, body, elementRoles)}>{site.name}</Link></DropdownMenuItem>)}</DropdownMenuGroup>)}
