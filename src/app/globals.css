@@ -411,8 +411,7 @@ dialog::backdrop {
     12px/1.8 ui-monospace,
     SFMono-Regular,
     monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
   max-height: 40dvh;
   overflow: auto;
 }
@@ -1120,7 +1119,8 @@ html {
   .toolbar-reopen { bottom: calc(8px + env(safe-area-inset-bottom)); min-width: 44px; min-height: 44px; }
   .home-categories button { min-width: 44px; }
   .dashboard-frame { --preview-scale: 1; transform: none; }
-  dialog:has(> .export-dialog) { position: fixed; top: 0; bottom: auto; margin: 8px auto; max-height: calc(var(--visible-height, 100dvh) - 16px); }
+  dialog:has(> .export-dialog) { position: fixed; top: auto; bottom: 0; width: calc(100% - 16px); margin: 8px auto calc(8px + env(safe-area-inset-bottom)); max-height: calc(var(--visible-height, 100dvh) - 16px); }
+  .export-dialog pre { padding: 12px 8px; }
   .export-dialog { max-height: calc(var(--visible-height, 100dvh) - 18px); overflow-y: auto; }
   .palette-menu[aria-label="More tools"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; width: 100%; }
   .palette-menu[aria-label="More tools"] .toolbar-actions > .icon-button > .control-tooltip { top: auto; bottom: calc(100% + 12px); }
