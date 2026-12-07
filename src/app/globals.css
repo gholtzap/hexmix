@@ -1118,6 +1118,7 @@ html {
   .color-picker-content [data-slot="color-picker-panel"] { gap: 12px; }
   .color-picker-content [data-slot="color-picker-fields"] { min-height: 46px; }
   .color-picker-content [data-slot="color-picker-slider"][data-orientation="horizontal"] { height: 44px; min-height: 44px; background-size: 100% 12px !important; background-position: center !important; background-repeat: no-repeat !important; }
+  .color-picker-content [data-slot="color-picker-slider"][data-orientation="horizontal"]::after { inset: 16px 0; }
   .toolbar-reopen { bottom: calc(8px + env(safe-area-inset-bottom)); min-width: 44px; min-height: 44px; }
   .home-categories button { min-width: 44px; }
   .dashboard-frame { --preview-scale: 1; transform: none; }
