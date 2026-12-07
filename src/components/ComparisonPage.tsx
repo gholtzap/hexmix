@@ -19,6 +19,7 @@ import ComparisonPreview from './ComparisonPreview';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Popover, PopoverAnchor, PopoverContent } from './ui/popover';
+import { X } from 'lucide-react';
 
 export default function ComparisonPage() {
   useVisibleViewport();
@@ -145,5 +146,6 @@ export default function ComparisonPage() {
         {ready && <ComparisonPreview key={`${preview.id}-${side}`} path={preview.path} palette={rendered[side]} heading={value.heading} body={value.body} side={side} elements={value.elements} onFrame={node => { frames.current[side] = node; }} />}
       </section>)}
     </div>
+    <Link className="icon-button comparison-close" href={href(rendered[active])} aria-label="Close comparison" aria-describedby="comparison-close-tooltip"><X size={18} aria-hidden="true" /><span className="control-tooltip" role="tooltip" id="comparison-close-tooltip">Close comparison</span></Link>
   </main>;
 }
