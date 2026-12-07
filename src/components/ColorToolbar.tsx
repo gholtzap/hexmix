@@ -75,6 +75,12 @@ export default function ColorToolbar({ palette, committedPalette, locked, active
                       side="top"
                       sideOffset={16}
                       align="center"
+                      onOpenAutoFocus={(event) => {
+                        const area = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-slot="color-picker-area"]');
+                        if (!area) return;
+                        event.preventDefault();
+                        area.focus();
+                      }}
                       onCloseAutoFocus={(event) => {
                         if (panel || (activeColor && activeColor !== role)) event.preventDefault();
                       }}
