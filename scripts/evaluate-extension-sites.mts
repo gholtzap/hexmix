@@ -1,0 +1,111 @@
+// Runs the installed extension on real sites, through its popup the way a person uses it, and saves
+// before/after composites to artifacts/extension-sites/ for review. Run with `npm run evaluate:extension`.
+// Optional: pass site URLs as arguments to evaluate only those.
+import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {chromium, type BrowserContext, type Page} from 'playwright';
+
+const out = 'artifacts/extension-sites';
+const defaults = [
+  'https://stripe.com', 'https://linear.app', 'https://vercel.com', 'https://github.com', 'https://tailwindcss.com',
+  'https://ui.shadcn.com', 'https://en.wikipedia.org/wiki/Color', 'https://news.ycombinator.com', 'https://www.bbc.com/news', 'https://www.python.org',
+  'https://www.mozilla.org/en-US/', 'https://developer.mozilla.org/en-US/', 'https://www.notion.com', 'https://www.figma.com', 'https://www.apple.com',
+  'https://www.craigslist.org', 'https://dev.to', 'https://www.airbnb.com', 'https://supabase.com', 'https://www.duolingo.com',
+  'https://luxagent.dev', 'https://www.youtube.com', 'https://www.reddit.com', 'https://www.amazon.com', 'https://www.nytimes.com',
+  'https://www.theverge.com', 'https://www.microsoft.com/en-us', 'https://www.google.com', 'https://stackoverflow.com/questions', 'https://www.npmjs.com',
+  'https://react.dev', 'https://nextjs.org', 'https://www.shopify.com', 'https://www.spotify.com/us/', 'https://www.netflix.com',
+  'https://www.cloudflare.com', 'https://openai.com', 'https://www.anthropic.com', 'https://medium.com', 'https://www.etsy.com',
+  'https://www.ikea.com/us/en/', 'https://www.nasa.gov', 'https://www.gov.uk', 'https://www.w3.org', 'https://developer.apple.com',
+  'https://www.twitch.tv', 'https://www.producthunt.com', 'https://www.dropbox.com', 'https://slack.com', 'https://www.espn.com',
+];
+const sites = process.argv.slice(2).length ? process.argv.slice(2) : defaults;
+await mkdir(out, {recursive: true});
+
+// A copy of the extension that may run on every site, so the popup can open without a toolbar click.
+const dir = await mkdtemp(join(tmpdir(), 'hexmix-evaluate-'));
+await cp('extension', dir, {recursive: true});
+const manifest = JSON.parse(await readFile('extension/manifest.json', 'utf8'));
+await writeFile(join(dir, 'manifest.json'), JSON.stringify({...manifest, host_permissions: ['<all_urls>']}));
+
+// Share of text elements that were readable (4.5:1) before and are not after.
+async function contrasts(page: Page) {
+  return page.evaluate(() => {
+    const lum = (rgb: string) => { const m = rgb.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const surface = (el: Element | null) => { for (let n = el; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.backgroundImage !== 'none') return null; const m = s.backgroundColor.match(/[\d.]+/g); if (m && (m[3] === undefined || +m[3] > 0.5)) return s.backgroundColor; } return 'rgb(255,255,255)'; };
+    const result: number[] = [];
+    for (const el of Array.from(document.querySelectorAll('body *')).slice(0, 4000)) {
+      if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())) continue;
+      const r = el.getBoundingClientRect(); if (!r.width || r.bottom < 0 || r.top > innerHeight) continue;
+      const bg = surface(el); if (!bg) continue;
+      result.push(ratio(getComputedStyle(el).color, bg));
+    }
+    return result;
+  });
+}
+
+// Colors painted on screen, to confirm the page visibly changed.
+const paint = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll('body, body *')).slice(0, 3000).map(el => { const s = getComputedStyle(el); return s.backgroundColor + s.color; }).join());
+
+const context: BrowserContext = await chromium.launchPersistentContext('', {channel: 'chromium', viewport: {width: 1280, height: 800}, locale: 'en-US', args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`]});
+let [worker] = context.serviceWorkers();
+worker ??= await context.waitForEvent('serviceworker');
+const id = new URL(worker.url()).host;
+
+type Row = {site: string; state?: string; changed?: boolean; error?: string; ms?: number; lost?: Record<string, number>; shots?: string[]};
+const rows: Row[] = [];
+for (const site of sites) {
+  const name = new URL(site).hostname.replace(/^www\./, '') + new URL(site).pathname.replace(/\W+/g, '-').replace(/-$/, '');
+  const row: Row = {site, lost: {}, shots: []};
+  const page = await context.newPage();
+  const popup = await context.newPage();
+  try {
+    await page.goto(site, {waitUntil: 'load', timeout: 45000});
+    await page.waitForTimeout(2500);
+    await page.screenshot({path: `${out}/${name}-before.png`});
+    row.shots!.push(`${name}-before.png`);
+    const before = await contrasts(page), paintBefore = await paint(page);
+    const tabId = await worker.evaluate(async (url: string) => (await (globalThis as any).chrome.tabs.query({})).find((t: any) => t.url === url)?.id, page.url());
+    for (const [mode, preset] of [['light', 'Garden party'], ['dark', 'After hours']] as const) {
+      const start = Date.now();
+      if (mode === 'light') await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+      await popup.getByRole('button', {name: preset}).click();
+      await popup.waitForTimeout(150);
+      await popup.locator('main[data-ready]').waitFor({timeout: 15000});
+      row.state = await popup.getByRole('button', {name: 'Restore original colors'}).isVisible() ? 'applied' : (await popup.locator('.note').textContent() ?? 'not applied');
+      if (row.state !== 'applied') break;
+      row.ms = Date.now() - start;
+      await page.waitForTimeout(900);
+      await page.screenshot({path: `${out}/${name}-${mode}.png`});
+      row.shots!.push(`${name}-${mode}.png`);
+      if (mode === 'light') row.changed = (await paint(page)) !== paintBefore;
+      const after = await contrasts(page);
+      const wasReadable = before.filter(r => r >= 4.5).length;
+      row.lost![mode] = wasReadable ? Math.max(0, wasReadable - after.filter(r => r >= 4.5).length) / wasReadable : 0;
+    }
+  } catch (error) {
+    row.error = String(error).split('\n')[0];
+  }
+  rows.push(row);
+  const lost = (mode: string) => row.lost![mode] === undefined ? '-' : `${(row.lost![mode] * 100).toFixed(0)}%`;
+  console.log(site, row.error ?? (row.state !== 'applied' ? `FAILED: ${row.state}` : `${row.changed ? 'changed' : 'NOT CHANGED'}, readable text lost: light ${lost('light')}, dark ${lost('dark')}`));
+  await page.close();
+  await popup.close();
+}
+
+// Contact sheets: four sites per image, before / light / dark side by side.
+const sheet = await context.newPage();
+await sheet.setViewportSize({width: 1290, height: 1200});
+const ok = rows.filter(r => r.shots!.length === 3);
+for (let i = 0; i < ok.length; i += 4) {
+  const group = ok.slice(i, i + 4);
+  const images = await Promise.all(group.flatMap(r => r.shots!.map(async s => `data:image/png;base64,${(await readFile(`${out}/${s}`)).toString('base64')}`)));
+  await sheet.setContent(`<body style="margin:0;font:13px sans-serif;background:#ddd">${group.map((r, g) => `<div style="padding:4px 4px 0">${r.site}</div><div style="display:flex;gap:4px;padding:4px">${images.slice(g * 3, g * 3 + 3).map(src => `<img src="${src}" style="width:424px">`).join('')}</div>`).join('')}</body>`);
+  await sheet.waitForTimeout(200);
+  await sheet.screenshot({path: `${out}/sheet-${i / 4 + 1}.png`, fullPage: true});
+}
+await writeFile(`${out}/results.json`, JSON.stringify(rows, null, 2));
+await context.close();
+const failed = rows.filter(r => r.error || r.state !== 'applied' || !r.changed);
+console.log(`${rows.length - failed.length}/${rows.length} sites recolored`);

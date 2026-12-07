@@ -1,0 +1,980 @@
+// Content script: maps a page's existing colors onto a five-role Hexmix palette.
+// Stylesheet rules are rewritten in place so hover, focus and variable-driven colors follow.
+// Elements whose colors come from unreadable sheets get inline overrides as a fallback.
+
+import { contrast, foregroundForSurface } from "../../browser/public/palette-contrast.ts";
+import type { Palette, Role } from "../../src/lib/palette.ts";
+import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklch, type OKLCH, type RGBA } from "./color.ts";
+
+type Overrides = Record<string, Role>;
+type Stat = { color: RGBA; area: number; text: number };
+type Original = { colors: Record<string, string>; textContrast?: number };
+type Cluster = { rep: OKLCH; members: number; role: Role };
+type Root = Document | ShadowRoot;
+
+// Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
+const singleProps = ["background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "text-decoration-color", "column-rule-color", "-webkit-text-stroke-color", "caret-color", "text-emphasis-color"];
+const svgProps = ["fill", "stroke", "stop-color", "flood-color", "lighting-color"];
+const layeredProps = ["background-image", "box-shadow", "text-shadow"];
+const elementProps = [...singleProps, ...svgProps, ...layeredProps];
+const colorProperty = /color|background|border|shadow|fill|stroke|outline|caret|decoration|emphasis|column-rule|filter|list-style|^content$|^--/;
+const functional = "(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\((?:[^()]|\\([^()]*\\))*\\)";
+const named = "\\b(?:white|black|gray|grey|silver|red|blue|green|navy|orange|purple|yellow|teal|maroon)\\b";
+const urlToken = `url\\((?:"[^"]*"|'[^']*'|[^)]*)\\)`;
+const tokens = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}`, "g");
+const tokensWithNames = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}|${named}`, "gi");
+const brandRoles: Role[] = ["primary", "accent", "secondary"];
+// Chroma relative to the most a color can carry at its lightness: keeps pale brand tints
+// (alert backgrounds) in their hue family while blue-grays like Tailwind slate stay neutral.
+const isNeutral = ({ l, c }: OKLCH) => c < 0.01 || (c < 0.06 && c / Math.max(0.02, Math.min(l, 1 - l)) < 0.25);
+// Buttons and links carry a site's brand color; decorative gradients mostly don't.
+const interactive = "a[href], button, [role=button], input[type=submit], input[type=button]";
+const interactiveWeight = 4;
+// Elements that draw a picture the extension can't recolor. CSS background images are left out: they are often textures.
+const picture = "img, picture, video, canvas, object, embed, image";
+const gradientWeight = 0.1;
+const hueTolerance = 28;
+const elementLimit = 12000;
+
+let stats: Map<string, Stat> | null = null;
+let originals = new WeakMap<Element, Original>();
+let canvas: RGBA | null = null;
+/** The color behind most of the page: the root's own, or that of a wrapper covering most of it. */
+let surface: RGBA | null = null;
+/** Pictures on the page, in page coordinates, to notice text drawn over them. */
+let pictures: { el: Element; left: number; top: number; right: number; bottom: number }[] = [];
+let palette: Palette | null = null;
+let overrides: Overrides = {};
+let applied = false;
+let picking: (() => void) | null = null;
+let model: { bg: OKLCH; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA> } | null = null;
+const mapped = new Map<string, RGBA>();
+const produced = new Map<string, string>();
+const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
+const variableEdits: { selector: string; prop: string; value: string }[] = [];
+const inlineEdits = new Map<Element, string | null>();
+/** The inline declarations the extension wrote on each element, and the style attribute after its last write. */
+const ownInline = new Map<Element, Map<string, string>>();
+const written = new WeakMap<Element, string | null>();
+const replacements = new Map<CSSStyleSheet, HTMLStyleElement>();
+const blocked = new Map<CSSStyleSheet, string>();
+let processed = new WeakSet<CSSStyleDeclaration>();
+let observer: MutationObserver | null = null;
+let themeObserver: MutationObserver | null = null;
+let observed = new WeakSet<Root>();
+let defaults: HTMLStyleElement | null = null;
+const themeMetas = new Map<HTMLMetaElement, string | null>();
+let originalDark = false;
+let generation = 0;
+let themeSignature = "";
+
+// ---------- Reading the page ----------
+
+function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): string {
+  if (value.includes("light-dark(")) value = resolveLightDark(value);
+  const custom = prop.startsWith("--");
+  if (custom) {
+    const triplet = hslTriplet(value);
+    if (triplet) {
+      const next = fn(triplet);
+      return next ? toHslTriplet(next) : value;
+    }
+  }
+  return value.replace(custom ? tokens : tokensWithNames, (token: string): string => {
+    if (/^url\(/i.test(token)) return recolorSvgURL(token, fn);
+    const color = parseColor(token);
+    if (!color || color.a === 0) return token;
+    const next = fn(color);
+    return next ? format({ ...next, a: color.a }) : token;
+  });
+}
+
+/**
+ * The extension forces the page's color scheme, which would flip every light-dark() to its
+ * other branch; this keeps the branch the page originally showed.
+ */
+function resolveLightDark(value: string) {
+  let start;
+  while ((start = value.indexOf("light-dark(")) !== -1) {
+    let depth = 0, comma = -1, end = -1;
+    for (let i = start + 10; i < value.length; i++) {
+      const ch = value[i];
+      if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) { end = i; break; }
+      else if (ch === "," && depth === 1 && comma === -1) comma = i;
+    }
+    if (end === -1 || comma === -1) break;
+    const branch = originalDark ? value.slice(comma + 1, end) : value.slice(start + 11, comma);
+    value = value.slice(0, start) + branch.trim() + value.slice(end + 1);
+  }
+  return value;
+}
+
+/** Recolors SVG images embedded in CSS as data URLs, such as icons and select arrows. */
+function recolorSvgURL(token: string, fn: (color: RGBA) => RGBA | null): string {
+  const match = token.match(/^url\(\s*(["']?)data:image\/svg\+xml(;base64)?,([\s\S]*)\1\s*\)$/i);
+  if (!match) return token;
+  let svg: string;
+  try { svg = match[2] ? atob(match[3]) : decodeURIComponent(match[3]); } catch { return token; }
+  const next: string = visit(svg, "x", fn);
+  return next === svg ? token : `url("data:image/svg+xml,${encodeURIComponent(next)}")`;
+}
+
+/** The colors in a value, comparable across serializations. */
+function colorsIn(value: string) {
+  const list: string[] = [];
+  visit(value, "x", (c) => (list.push(hex(c) + c.a.toFixed(2)), null));
+  return list;
+}
+
+function record(color: RGBA | null, area: number, text = 0) {
+  if (!color || color.a === 0) return;
+  const key = hex(color);
+  const stat = stats!.get(key) ?? { color: { ...color, a: 1 }, area: 0, text: 0 };
+  stat.area += area * color.a;
+  stat.text += text;
+  stats!.set(key, stat);
+}
+
+function walkRules(list: CSSRuleList, fn: (style: CSSStyleDeclaration, rule: CSSRule) => void) {
+  for (const rule of Array.from(list)) {
+    if ("style" in rule && rule.style instanceof CSSStyleDeclaration) fn(rule.style, rule);
+    if (rule instanceof CSSImportRule) {
+      try { if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, fn); } catch { /* cross-origin import */ }
+    } else if ("cssRules" in rule && rule.cssRules) walkRules(rule.cssRules as CSSRuleList, fn);
+  }
+}
+
+function eachDeclaration(style: CSSStyleDeclaration, fn: (prop: string, value: string) => void) {
+  for (let i = 0; i < style.length; i++) {
+    const prop = style[i];
+    if (!colorProperty.test(prop)) continue;
+    const value = style.getPropertyValue(prop);
+    if (value) fn(prop, value);
+  }
+}
+
+/** An element's shadow root; extensions can also reach closed ones. */
+function shadowOf(el: Element): ShadowRoot | null {
+  if (el.shadowRoot) return el.shadowRoot;
+  // Chrome only finds closed roots on HTML elements and throws for others, such as SVG elements.
+  if (!(el instanceof HTMLElement)) return null;
+  try {
+    return globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The document and every shadow root inside it. */
+function roots(): Root[] {
+  const found: Root[] = [document];
+  for (let i = 0; i < found.length; i++) {
+    for (const el of Array.from(found[i].querySelectorAll("*"))) {
+      const shadow = shadowOf(el);
+      if (shadow) found.push(shadow);
+    }
+  }
+  return found;
+}
+
+/** Readable sheets, replacing unreadable cross-origin sheets with fetched copies when possible. */
+async function readableSheets() {
+  const sheets: CSSStyleSheet[] = [];
+  for (const root of roots()) {
+    for (const sheet of [...Array.from(root.styleSheets), ...root.adoptedStyleSheets]) {
+      if (replacements.has(sheet) || blocked.has(sheet) || (sheet.ownerNode as Element | null)?.hasAttribute?.("data-hexmix-ui")) continue;
+      try {
+        void sheet.cssRules;
+        sheets.push(sheet);
+      } catch {
+        const replacement = sheet.href ? await replaceSheet(sheet) : null;
+        if (replacement?.sheet) sheets.push(replacement.sheet);
+        else if (sheet.href) blocked.set(sheet, new URL(sheet.href).origin);
+      }
+    }
+  }
+  return sheets;
+}
+
+/** Fetches a sheet directly when CORS allows, otherwise through the extension when the user allowed its site. */
+async function fetchCSS(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, { credentials: "omit" });
+    if (response.ok) return await response.text();
+  } catch { /* blocked by CORS */ }
+  try {
+    return (await globalThis.chrome?.runtime?.sendMessage({ type: "fetch-css", url })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function replaceSheet(sheet: CSSStyleSheet) {
+  const base = sheet.href!;
+  const text = await fetchCSS(base);
+  if (text === null) return null;
+  const css = text.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (match, quote, url) =>
+    /^(data:|#)/.test(url) ? match : `url(${quote}${new URL(url, base).href}${quote})`);
+  const style = Object.assign(document.createElement("style"), { textContent: css });
+  style.dataset.hexmixSheet = "";
+  if (sheet.media.mediaText) style.media = sheet.media.mediaText;
+  (sheet.ownerNode as Element | null)?.after(style);
+  sheet.disabled = true;
+  replacements.set(sheet, style);
+  return style;
+}
+
+/** The element a node is drawn inside, crossing slots and shadow boundaries. */
+function visualParent(node: Element): Element | null {
+  return node.assignedSlot ?? node.parentElement ?? ((node.getRootNode() as ShadowRoot).host || null);
+}
+
+/**
+ * The color text is drawn on. Gradients count as the average of their colors over the
+ * background color; a picture filling the box makes the surface unknown (null).
+ */
+function effectiveBackground(el: Element | null): RGBA | null {
+  for (let node = el; node; node = visualParent(node)) {
+    const style = getComputedStyle(node);
+    const base = parseColor(style.backgroundColor);
+    if (style.backgroundImage !== "none") {
+      if (/url\(|image-set\(|element\(/.test(style.backgroundImage)) {
+        // A picture filling the box, like a hero photo, is the surface. A smaller one, like an
+        // icon or a texture, sits on the background color or on whatever is behind the box.
+        if (/cover|100%/.test(style.backgroundSize)) return null;
+        if (base && base.a > 0.5) return base;
+        continue;
+      }
+      const stops: RGBA[] = [];
+      visit(style.backgroundImage, "x", (c) => (stops.push(c), null));
+      const under = base && base.a > 0.5 ? base : stops.some((c) => c.a > 0.5) ? effectiveBackground(visualParent(node)) : null;
+      if (stops.length && under) {
+        const over = (c: RGBA, ch: "r" | "g" | "b") => under[ch] + (c[ch] - under[ch]) * c.a;
+        const average = (ch: "r" | "g" | "b") => stops.reduce((sum, c) => sum + over(c, ch), 0) / stops.length;
+        return { r: average("r"), g: average("g"), b: average("b"), a: 1 };
+      }
+      if (base && base.a > 0.5) return base;
+      continue;
+    }
+    if (base && base.a > 0.5) return base;
+  }
+  return canvasNow();
+}
+
+/** The color of the page behind everything when the page sets none. */
+function canvasNow() {
+  const scheme = getComputedStyle(document.documentElement).colorScheme;
+  return parseColor(scheme.includes("dark") && !scheme.includes("light") ? "#121212" : "#ffffff");
+}
+
+const hasText = (el: Element) => Array.from(el.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
+
+function pageElements(): Element[] {
+  const elements: Element[] = [];
+  const walk = (root: Root) => {
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      if (el.closest("[data-hexmix-ui], head")) continue;
+      elements.push(el);
+      const shadow = shadowOf(el);
+      if (shadow) walk(shadow);
+    }
+  };
+  walk(document);
+  return elements;
+}
+
+async function scan() {
+  stats = new Map();
+  originals = new WeakMap();
+  pictures = [];
+  for (const sheet of await readableSheets()) {
+    walkRules(sheet.cssRules, (style) => eachDeclaration(style, (prop, value) => { visit(value, prop, (color) => (record(color, 1), null)); }));
+  }
+  const html = getComputedStyle(document.documentElement), body = document.body && getComputedStyle(document.body);
+  const scheme = html.colorScheme;
+  originalDark = scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+  canvas = !parseColor(html.backgroundColor)?.a && !parseColor(body?.backgroundColor ?? "")?.a ? canvasNow() : null;
+  const pageArea = document.documentElement.scrollWidth * document.documentElement.scrollHeight;
+  if (canvas) record(canvas, pageArea);
+  const opaque = (color: RGBA | null) => (color && color.a > 0.5 ? color : null);
+  surface = canvas ?? opaque(parseColor(body?.backgroundColor ?? "")) ?? opaque(parseColor(html.backgroundColor));
+  for (const el of pageElements().slice(0, elementLimit)) {
+    const style = getComputedStyle(el);
+    const colors: Record<string, string> = {};
+    for (const prop of elementProps) colors[prop] = style.getPropertyValue(prop);
+    const original: Original = { colors };
+    originals.set(el, original);
+    // Hidden elements keep their originals for later but don't count toward the page's colors.
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const rect = el.getBoundingClientRect();
+    const boost = el.matches(interactive) ? interactiveWeight : 1;
+    const area = rect.width * rect.height;
+    if (area && el.matches(picture)) {
+      pictures.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
+    }
+    record(parseColor(style.backgroundColor), area * boost);
+    // Elements come in document order, so the innermost wrapper covering most of the page wins.
+    if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
+    if (style.backgroundImage !== "none") {
+      const stops: RGBA[] = [];
+      visit(style.backgroundImage, "x", (color) => (stops.push(color), null));
+      for (const stop of stops) record(stop, (area * gradientWeight) / stops.length);
+    }
+    if (parseFloat(style.borderTopWidth) > 0) record(parseColor(style.borderTopColor), (rect.width + rect.height) * 2 * parseFloat(style.borderTopWidth));
+    if (el instanceof SVGElement) {
+      record(parseColor(style.fill), area * 0.3);
+      if (style.stroke !== "none") record(parseColor(style.stroke), area * 0.1);
+    }
+    if (hasText(el)) {
+      const size = parseFloat(style.fontSize);
+      const fg = parseColor(style.color), bg = effectiveBackground(el);
+      record(fg, 0, el.textContent!.trim().length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
+      if (fg && bg) original.textContrast = contrast(hex(fg), hex(bg));
+    }
+  }
+}
+
+// ---------- Building the color model ----------
+
+function buildModel() {
+  const entries = [...stats!.values()];
+  const neutral = (s: Stat) => isNeutral(toOklch(s.color));
+  const heaviest = (list: Stat[], by: (s: Stat) => number) => list.reduce((best, s) => (by(s) > by(best) ? s : best), list[0]);
+  const neutrals = entries.filter(neutral);
+  const page = surface && stats!.get(hex(surface));
+  const bg = (page && neutral(page) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
+  const texts = entries.filter((s) => s.text > 0 && s !== bg);
+  const neutralTexts = texts.filter(neutral);
+  const text = heaviest(neutralTexts.length ? neutralTexts : texts, (s) => s.text) ?? { color: parseColor(toOklch(bg.color).l > 0.5 ? "#000000" : "#ffffff")!, area: 0, text: 0 };
+
+  const clusters: (Cluster & { weight: number })[] = [];
+  // Vivid, heavily used colors lead their hue family; pale tints and dark shades follow them.
+  const vividness = (s: Stat) => (s.area + s.text) * toOklch(s.color).c;
+  for (const stat of entries.filter((s) => !neutral(s)).sort((a, b) => vividness(b) - vividness(a))) {
+    const lch = toOklch(stat.color);
+    const cluster = clusters.find((c) => hueDistance(c.rep.h, lch.h) < hueTolerance);
+    if (cluster) { cluster.members++; cluster.weight += vividness(stat); }
+    else clusters.push({ rep: lch, members: 1, weight: vividness(stat), role: "primary" });
+  }
+  clusters.sort((a, b) => b.weight - a.weight).forEach((cluster, i) => (cluster.role = brandRoles[i % brandRoles.length]));
+
+  // A picked brand color moves its whole hue family to the picked role.
+  for (const [key, role] of Object.entries(overrides)) {
+    if (!brandRoles.includes(role)) continue;
+    const lch = toOklch(parseColor(key)!);
+    if (isNeutral(lch)) continue;
+    const cluster = nearestCluster(clusters, lch);
+    if (!cluster || cluster.role === role) continue;
+    const holder = clusters.find((c) => c.role === role);
+    if (holder) holder.role = cluster.role;
+    cluster.role = role;
+  }
+
+  const target = Object.fromEntries(Object.entries(palette!).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
+  model = { bg: toOklch(bg.color), text: toOklch(text.color), clusters, target };
+  mapped.clear();
+  produced.clear();
+}
+
+function nearestCluster(clusters: Cluster[], lch: OKLCH) {
+  return clusters.reduce<Cluster | null>((best, c) => (!best || hueDistance(c.rep.h, lch.h) < hueDistance(best.rep.h, lch.h) ? c : best), null);
+}
+
+/** Keeps lighter and darker shades of a color lighter and darker after the remap. */
+function shiftLightness(l: number, from: number, to: number) {
+  return l >= from ? to + ((l - from) / (1 - from || 1)) * (1 - to) : (to * l) / (from || 1);
+}
+
+function mapColor(color: RGBA): RGBA {
+  const key = hex(color);
+  let next = mapped.get(key);
+  if (!next) {
+    const { bg, text, clusters, target } = model!;
+    const lch = toOklch(color);
+    const override = overrides[key];
+    if (override) next = target[override];
+    else if (isNeutral(lch) || !clusters.length) {
+      const span = text.l - bg.l;
+      const t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (lch.l - bg.l) / span));
+      next = mix(target.background, target.text, t);
+    } else {
+      const cluster = nearestCluster(clusters, lch)!;
+      const role = toOklch(target[cluster.role]);
+      next = fromOklch({
+        l: Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
+        c: role.c * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
+        h: role.h,
+      });
+    }
+    mapped.set(key, next);
+    produced.set(hex(next), key);
+  }
+  return { ...next, a: color.a };
+}
+
+// ---------- Writing the page ----------
+
+/** Rewrites every declaration not yet rewritten, including rules a page inserts later (CSS-in-JS). */
+function rewriteSheet(sheet: CSSStyleSheet) {
+  walkRules(sheet.cssRules, (style, rule) => {
+    if (processed.has(style)) return;
+    processed.add(style);
+    eachDeclaration(style, (prop, value) => {
+      const next = visit(value, prop, mapColor);
+      if (next === value) return;
+      const priority = style.getPropertyPriority(prop);
+      ruleEdits.push({ style, prop, value, priority });
+      style.setProperty(prop, next, priority);
+      if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
+    });
+  });
+}
+
+/** Page-wide defaults the site leaves to the browser: native controls, selection and the canvas. */
+/** Registered custom properties keep their initial colors in @property rules, which can't be edited. */
+function propertyOverrides(sheets: CSSStyleSheet[]) {
+  const rules: string[] = [];
+  const collect = (list: CSSRuleList) => {
+    for (const rule of Array.from(list)) {
+      if (typeof CSSPropertyRule !== "undefined" && rule instanceof CSSPropertyRule && rule.initialValue) {
+        const value = visit(rule.initialValue, rule.name, mapColor);
+        if (value !== rule.initialValue) rules.push(`@property ${rule.name} { syntax: ${JSON.stringify(rule.syntax)}; inherits: ${rule.inherits}; initial-value: ${value}; }`);
+      } else if ("cssRules" in rule && rule.cssRules) collect(rule.cssRules as CSSRuleList);
+    }
+  };
+  for (const sheet of sheets) collect(sheet.cssRules);
+  return rules.join("\n");
+}
+
+/** The browser bar color on phones and in installed web apps. */
+function writeThemeColor() {
+  const metas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  if (!metas.length) {
+    const meta = Object.assign(document.createElement("meta"), { name: "theme-color" });
+    meta.dataset.hexmixUi = "";
+    document.head.append(meta);
+    themeMetas.set(meta, null);
+    metas.push(meta);
+  }
+  for (const meta of metas) {
+    if (!themeMetas.has(meta)) themeMetas.set(meta, meta.content);
+    const original = parseColor(themeMetas.get(meta) ?? "");
+    meta.content = hex(original ? mapColor(original) : model!.target.background);
+  }
+}
+
+function writeDefaults(sheets: CSSStyleSheet[]) {
+  const { target } = model!;
+  const dark = toOklch(target.background).l < toOklch(target.text).l;
+  const primary = hex(target.primary);
+  const css = [
+    `:root { color-scheme: ${dark ? "dark" : "light"} !important; }`,
+    // Layered rules lose to the site's own, so they only fill gaps.
+    `@layer hexmix-defaults {`,
+    `  :root { accent-color: ${primary}; }`,
+    `  ::selection { background-color: ${primary}; color: ${foregroundForSurface(palette!.text, primary)}; }`,
+    canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
+    `}`,
+    propertyOverrides(sheets),
+  ].join("\n");
+  defaults ??= Object.assign(document.createElement("style"), { textContent: "" });
+  defaults.dataset.hexmixUi = "";
+  defaults.textContent = css;
+  if (!defaults.isConnected) document.head.append(defaults);
+  writeThemeColor();
+}
+
+function setInline(el: Element, prop: string, value: string) {
+  const style = (el as HTMLElement).style;
+  if (!style) return;
+  if (!inlineEdits.has(el)) inlineEdits.set(el, el.getAttribute("style"));
+  style.setProperty(prop, value, "important");
+  if (!ownInline.has(el)) ownInline.set(el, new Map());
+  ownInline.get(el)!.set(prop, style.getPropertyValue(prop));
+  written.set(el, el.getAttribute("style"));
+}
+
+/** The color declarations of a style attribute, to tell a color change from, say, an animated transform. */
+function colorDeclarations(styleText: string | null) {
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", styleText ?? "");
+  return Array.from(scratch.style).filter((prop) => colorProperty.test(prop)).map((prop) => `${prop}:${scratch.style.getPropertyValue(prop)}`).sort().join(";");
+}
+
+/**
+ * The page changed an element's inline colors after they were recolored. Its new style becomes
+ * the one to restore, and the element is recolored again from it.
+ */
+function restyle(el: Element) {
+  const own = ownInline.get(el);
+  if (own) {
+    const scratch = document.createElement("i");
+    scratch.setAttribute("style", el.getAttribute("style") ?? "");
+    for (const [prop, value] of own) {
+      if (scratch.style.getPropertyPriority(prop) === "important" && scratch.style.getPropertyValue(prop) === value) scratch.style.removeProperty(prop);
+    }
+    const pageStyle = scratch.style.length ? scratch.getAttribute("style") : null;
+    pageStyle === null ? el.removeAttribute("style") : el.setAttribute("style", pageStyle);
+    written.set(el, pageStyle);
+    ownInline.delete(el);
+    inlineEdits.delete(el);
+  }
+  originals.delete(el);
+  fixElement(el);
+}
+
+function fixElement(el: Element) {
+  const style = (el as HTMLElement).style;
+  if (style?.length) eachDeclaration(style, (prop, value) => {
+    const next = visit(value, prop, mapColor);
+    if (next !== value) setInline(el, prop, next);
+  });
+  const computed = getComputedStyle(el);
+  const original = originals.get(el);
+  const svg = el instanceof SVGElement;
+  for (const prop of singleProps.concat(svg ? svgProps : [])) {
+    if (prop.startsWith("border") && parseFloat(computed.getPropertyValue(prop.replace("color", "width"))) === 0) continue;
+    if (prop === "outline-color" && computed.outlineStyle === "none") continue;
+    const now = parseColor(computed.getPropertyValue(prop));
+    if (!now || now.a === 0) continue;
+    const before = original ? parseColor(original.colors[prop]) : produced.has(hex(now)) ? null : now;
+    if (!before || before.a === 0) continue;
+    const expected = mapColor(before);
+    if (hex(expected) !== hex(now)) setInline(el, prop, format(expected));
+  }
+  for (const prop of layeredProps) {
+    const now = computed.getPropertyValue(prop);
+    const nowColors = colorsIn(now);
+    if (!nowColors.length && !original) continue;
+    const before = original ? original.colors[prop] : nowColors.some((c) => produced.has(c.slice(0, 7))) ? null : now;
+    if (!before || before === "none") continue;
+    const expected = visit(before, prop, mapColor);
+    if (colorsIn(expected).join() !== nowColors.join()) setInline(el, prop, expected);
+  }
+  keepScrim(el, original);
+  if (hasText(el)) fixContrast(el, original?.textContrast);
+}
+
+/** The nearest element whose own background hides what is behind it: a solid color or a picture. */
+function surfaceOf(el: Element): Element {
+  for (let node: Element | null = el; node; node = visualParent(node)) {
+    const style = getComputedStyle(node);
+    if (style.backgroundImage !== "none" || (parseColor(style.backgroundColor)?.a ?? 0) > 0.5) return node;
+  }
+  return document.documentElement;
+}
+
+/**
+ * The picture drawn above the text's surface and under the text, such as a hero photo behind a
+ * headline. With `layer`, it looks under the element's own background instead, for a see-through
+ * layer drawn over a picture.
+ */
+function pictureUnder(el: Element, layer = false): Element | null {
+  const share = layer ? 0.5 : 1;
+  const rect = el.getBoundingClientRect();
+  const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
+  const area = rect.width * rect.height;
+  let below: Element | null = null;
+  for (const p of pictures) {
+    if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
+    if (p.el === el || p.el.contains(el) || el.contains(p.el)) continue;
+    below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
+    if (below.contains(p.el)) return p.el;
+  }
+  return null;
+}
+
+/**
+ * A see-through layer over a picture, such as a dark gradient that keeps a headline readable on
+ * a photo, keeps its original colors: the picture under it doesn't change either.
+ */
+function keepScrim(el: Element, original: Original | undefined) {
+  if (!original) return;
+  const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
+  const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
+  if (!tinted || !pictureUnder(el, true)) return;
+  const computed = getComputedStyle(el);
+  if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
+  if (computed.backgroundImage !== image) setInline(el, "background-image", image);
+}
+
+function solidPicture(picture: Element, text: Element) {
+  if (picture instanceof HTMLVideoElement) return true;
+  const image = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+  if (!(image instanceof HTMLImageElement)) return false;
+  if (/\.jpe?g(\?|#|$)/i.test(image.currentSrc)) return true;
+  const box = picture.getBoundingClientRect(), surface = surfaceOf(text).getBoundingClientRect();
+  return box.width * box.height >= surface.width * surface.height * 0.8;
+}
+
+let sampler: CanvasRenderingContext2D | null = null;
+
+/**
+ * The picture's color where the text is drawn: transparent where the picture leaves the spot
+ * empty, or undefined when the browser doesn't let the page read the picture.
+ */
+function pictureColor(picture: Element, text: Element): RGBA | undefined {
+  const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+  let width = 0, height = 0;
+  if (source instanceof HTMLImageElement && source.complete) [width, height] = [source.naturalWidth, source.naturalHeight];
+  else if (source instanceof HTMLCanvasElement) [width, height] = [source.width, source.height];
+  else if (source instanceof HTMLVideoElement && source.readyState >= 2) [width, height] = [source.videoWidth, source.videoHeight];
+  if (!width || !height) return undefined;
+  const box = source!.getBoundingClientRect(), at = text.getBoundingClientRect();
+  if (!box.width || !box.height) return undefined;
+  // Where the text's middle falls in the picture's own pixels, following object-fit.
+  const fit = getComputedStyle(source!).objectFit;
+  const kx = width / box.width, ky = height / box.height;
+  const scale = fit === "cover" ? Math.min(kx, ky) : fit === "contain" ? Math.max(kx, ky) : fit === "none" ? 1 : 0;
+  const point = (fx: number) => {
+    const x = at.left + at.width * fx, y = at.top + at.height / 2;
+    return scale ? [width / 2 + (x - box.left - box.width / 2) * scale, height / 2 + (y - box.top - box.height / 2) * scale] : [(x - box.left) * kx, (y - box.top) * ky];
+  };
+  sampler ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  if (!sampler) return undefined;
+  const sum = { r: 0, g: 0, b: 0, a: 0 };
+  try {
+    for (const fx of [0.2, 0.5, 0.8]) {
+      const [px, py] = point(fx);
+      if (px < 0 || py < 0 || px >= width || py >= height) continue;
+      sampler.clearRect(0, 0, 1, 1);
+      // Drawn whole and shifted rather than cropped: Chrome draws nothing for a cropped SVG image.
+      sampler.drawImage(source as CanvasImageSource, -Math.floor(px), -Math.floor(py), width, height);
+      const [r, g, b, a] = sampler.getImageData(0, 0, 1, 1).data;
+      sum.r += r * a; sum.g += g * a; sum.b += b * a; sum.a += a;
+    }
+  } catch {
+    return undefined;
+  }
+  if (!sum.a) return { r: 0, g: 0, b: 0, a: 0 };
+  return { r: sum.r / sum.a, g: sum.g / sum.a, b: sum.b / sum.a, a: Math.min(1, sum.a / 255 / 3) };
+}
+
+function fixContrast(el: Element, originalContrast = 4.5) {
+  const fg = parseColor(getComputedStyle(el).color);
+  if (!fg) return;
+  let bg = effectiveBackground(el);
+  const picture = bg && pictureUnder(el);
+  if (picture) {
+    const seen = pictureColor(picture, el);
+    // Where the picture can be read, its own color is the surface; transparent spots show the background.
+    if (seen) bg = { r: bg!.r + (seen.r - bg!.r) * seen.a, g: bg!.g + (seen.g - bg!.g) * seen.a, b: bg!.b + (seen.b - bg!.b) * seen.a, a: 1 };
+    // A picture the page can't read is taken to be solid when it's a video, or an image that is a
+    // JPEG or fills the text's surface, or when the text was hard to read on its background alone.
+    // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
+    else if (solidPicture(picture, el) || originalContrast < 3) bg = null;
+  }
+  // Pictures keep their colors, so text drawn on one keeps the color it was designed with.
+  if (!bg) {
+    const before = originals.get(el)?.colors.color;
+    if (before && hex(fg) !== hex(parseColor(before)!)) setInline(el, "color", before);
+    return;
+  }
+  const surface = hex(bg), goal = Math.min(4.5, originalContrast);
+  if (contrast(hex(fg), surface) >= goal - 0.05) return;
+  const candidates = [palette!.text, palette!.background, "#000000", "#ffffff"];
+  const best = candidates.find((c) => contrast(c, surface) >= goal) ?? candidates.reduce((a, b) => (contrast(a, surface) > contrast(b, surface) ? a : b));
+  setInline(el, "color", best);
+}
+
+/** Sites animate color changes; reading mid-transition colors would mislead the contrast check. */
+function withoutTransitions(task: () => void) {
+  const freezes = roots().map((root) => {
+    const freeze = Object.assign(document.createElement("style"), { textContent: "*,*::before,*::after{transition:none!important}" });
+    freeze.dataset.hexmixUi = "";
+    (root instanceof Document ? root.head : root).append(freeze);
+    return freeze;
+  });
+  try { task(); } finally { void document.body?.offsetHeight; freezes.forEach((f) => f.remove()); }
+}
+
+function undo(keepReplacements: boolean) {
+  for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
+  variableEdits.length = 0;
+  for (const [el, value] of inlineEdits) {
+    value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
+    written.set(el, value);
+  }
+  inlineEdits.clear();
+  ownInline.clear();
+  processed = new WeakSet();
+  if (!keepReplacements) {
+    for (const [sheet, style] of replacements) { style.remove(); sheet.disabled = false; }
+    replacements.clear();
+    blocked.clear();
+    defaults?.remove();
+    defaults = null;
+    for (const [meta, content] of themeMetas) content === null ? meta.remove() : (meta.content = content);
+    themeMetas.clear();
+  }
+}
+
+async function storedOverrides(): Promise<Overrides> {
+  if (!globalThis.chrome?.storage) return overrides;
+  return (await chrome.storage.local.get(overridesKey()))[overridesKey()] ?? {};
+}
+
+async function clearPicks() {
+  await globalThis.chrome?.storage?.local.remove(overridesKey());
+  return palette ? apply(palette, {}) : status();
+}
+
+// Applying and handling page changes both await sheet fetches; running them one at a time
+// keeps a sheet from being rewritten twice or with a stale palette.
+let queue: Promise<unknown> = Promise.resolve();
+function serial<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+function apply(nextPalette: Palette, nextOverrides?: Overrides) {
+  return serial(() => applyNow(nextPalette, nextOverrides));
+}
+
+async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
+  palette = nextPalette;
+  overrides = nextOverrides ?? (await storedOverrides());
+  if (!stats) await scan();
+  buildModel();
+  const sheets = await readableSheets();
+  const elements = pageElements();
+  withoutTransitions(() => {
+    undo(true);
+    writeDefaults(sheets);
+    for (const sheet of sheets) rewriteSheet(sheet);
+    for (const el of elements.slice(0, elementLimit)) fixElement(el);
+  });
+  fixLater(elements.slice(elementLimit));
+  applied = true;
+  themeSignature = signature();
+  observe();
+  return status();
+}
+
+/** Starts over from the original page: after the user allows more sites, or when the page switches theme. */
+function rescan(nextPalette?: Palette) {
+  return serial(async () => {
+    const current = nextPalette ?? palette;
+    const kept = overrides;
+    resetNow();
+    return current ? applyNow(current, kept) : status();
+  });
+}
+
+/** Elements past the first batch on very large pages are fixed in the background. */
+function fixLater(elements: Element[]) {
+  const run = ++generation;
+  const step = (from: number) => {
+    if (run !== generation || !applied || from >= elements.length) return;
+    withoutTransitions(() => elements.slice(from, from + 2000).forEach((el) => el.isConnected && fixElement(el)));
+    setTimeout(() => step(from + 2000), 0);
+  };
+  setTimeout(() => step(0), 0);
+}
+
+/** What the page's main surface looks like, to notice when the site switches its own theme. */
+function signature() {
+  return [document.documentElement, document.body].map((el) => el && `${getComputedStyle(el).backgroundColor} ${getComputedStyle(el).color}`).join("|");
+}
+
+function reset() {
+  return serial(async () => resetNow());
+}
+
+function resetNow() {
+  generation++;
+  observer?.disconnect();
+  observer = null;
+  themeObserver?.disconnect();
+  themeObserver = null;
+  observed = new WeakSet();
+  withoutTransitions(() => undo(false));
+  stats = null;
+  applied = false;
+  return status();
+}
+
+// New content from single-page apps: rewrite new rules and fix new elements, including inside new shadow roots.
+function observe() {
+  if (!observer) {
+    let pending = new Set<Element>();
+    let restyled = new Set<Element>();
+    let timer = 0;
+    const flush = async () => {
+      timer = 0;
+      const elements = pending, changed = restyled;
+      pending = new Set();
+      restyled = new Set();
+      if (!applied) return;
+      const sheets = await readableSheets();
+      withoutTransitions(() => {
+        for (const sheet of sheets) rewriteSheet(sheet);
+        for (const root of elements) {
+          if (!root.isConnected) continue;
+          for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+            fixElement(el);
+            shadowOf(el)?.querySelectorAll("*").forEach(fixElement);
+          }
+        }
+        for (const el of changed) if (el.isConnected) restyle(el);
+      });
+      observeRoots();
+    };
+    // Waits for a burst of changes to settle, but never longer than a moment, so constant animation can't hold changes back.
+    const schedule = (delay: number) => { if (!timer) timer = window.setTimeout(() => serial(flush), delay); };
+    // A class or data attribute change on <html> or <body> that changes the page surface is a theme switch.
+    themeObserver = new MutationObserver((records) => {
+      if (!records.some((r) => r.attributeName !== "style") || signature() === themeSignature) return;
+      themeSignature = signature();
+      clearTimeout(timer);
+      timer = window.setTimeout(() => rescan(), 50);
+    });
+    for (const el of [document.documentElement, document.body]) if (el) themeObserver.observe(el, { attributes: true });
+    observer = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type !== "attributes") continue;
+        const el = r.target as Element;
+        if (el.closest("[data-hexmix-ui]")) continue;
+        if (r.attributeName === "style") {
+          const now = el.getAttribute("style");
+          if (now === written.get(el) || colorDeclarations(now) === colorDeclarations(r.oldValue)) continue;
+        }
+        restyled.add(el);
+      }
+      if (records.every((r) => r.type === "attributes") && !restyled.size) return;
+      for (const r of records) for (const node of Array.from(r.addedNodes)) {
+        if (!(node instanceof Element) || node.closest("[data-hexmix-ui]") || node.hasAttribute("data-hexmix-sheet")) continue;
+        if (node instanceof HTMLLinkElement) node.addEventListener("load", () => schedule(100), { once: true });
+        (node instanceof HTMLIFrameElement ? [node] : Array.from(node.querySelectorAll("iframe"))).forEach(watchFrame);
+        pending.add(node);
+      }
+      schedule(250);
+    });
+  }
+  document.querySelectorAll("iframe").forEach(watchFrame);
+  observeRoots();
+}
+
+/** Frames load their own pages, so each one that loads after the palette is applied asks the extension to recolor it too. */
+const watchedFrames = new WeakSet<HTMLIFrameElement>();
+function watchFrame(frame: HTMLIFrameElement) {
+  if (watchedFrames.has(frame)) return;
+  watchedFrames.add(frame);
+  frame.addEventListener("load", () => {
+    if (applied) globalThis.chrome?.runtime?.sendMessage({ type: "recolor-frames" })?.catch(() => {});
+  });
+}
+
+function observeRoots() {
+  for (const root of roots()) {
+    if (observed.has(root)) continue;
+    observed.add(root);
+    observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "fill", "stroke", "color", "bgcolor"] });
+  }
+}
+
+// ---------- Picking an element ----------
+
+function originalColorOf(el: Element) {
+  const original = originals.get(el);
+  const computed = getComputedStyle(el);
+  const bgNow = computed.backgroundColor, bgBefore = original?.colors["background-color"] ?? bgNow;
+  const useBackground = (parseColor(bgBefore)?.a ?? 0) > 0.5;
+  const value = useBackground ? bgBefore : original?.colors.color ?? computed.color;
+  const color = parseColor(value);
+  if (!color) return null;
+  return original ? hex(color) : produced.get(hex(color)) ?? hex(color);
+}
+
+function pick(role: Role, label: string) {
+  picking?.();
+  const box = document.createElement("div");
+  const hint = document.createElement("div");
+  for (const node of [box, hint]) node.dataset.hexmixUi = "";
+  box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;outline:2px solid #0a84ff;outline-offset:1px;border-radius:2px;transition:all 60ms";
+  hint.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;left:50%;top:12px;transform:translateX(-50%);padding:6px 10px;border-radius:6px;background:#1c1c1e;color:#fff;font:13px/18px -apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;box-shadow:0 2px 8px rgb(0 0 0/.25)";
+  hint.textContent = `Click an element to use ${label}. Press Esc to cancel.`;
+  document.documentElement.append(box, hint);
+  // composedPath reaches elements inside shadow roots, where event.target is only the host.
+  const targetOf = (event: Event) => event.composedPath()[0] as Element;
+  const move = (event: MouseEvent) => {
+    const rect = targetOf(event).getBoundingClientRect();
+    Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  };
+  const click = async (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const key = originalColorOf(targetOf(event));
+    stop();
+    if (!key || !palette) return;
+    overrides = { ...overrides, [key]: role };
+    await globalThis.chrome?.storage?.local.set({ [overridesKey()]: overrides });
+    await apply(palette, overrides);
+  };
+  const keydown = (event: KeyboardEvent) => { if (event.key === "Escape") stop(); };
+  const block = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+  const stop = () => {
+    box.remove(); hint.remove();
+    removeEventListener("mousemove", move, true);
+    removeEventListener("click", click, true);
+    removeEventListener("mousedown", block, true);
+    removeEventListener("keydown", keydown, true);
+    picking = null;
+  };
+  addEventListener("mousemove", move, true);
+  addEventListener("click", click, true);
+  addEventListener("mousedown", block, true);
+  addEventListener("keydown", keydown, true);
+  picking = stop;
+}
+
+// ---------- Export ----------
+
+function exportCSS() {
+  const blocks = new Map<string, Map<string, string>>();
+  for (const { selector, prop, value } of variableEdits) {
+    if (!blocks.has(selector)) blocks.set(selector, new Map());
+    blocks.get(selector)!.set(prop, value);
+  }
+  const variables = [...blocks].map(([selector, props]) => `${selector} {\n${[...props].map(([p, v]) => `  ${p}: ${v};`).join("\n")}\n}`).join("\n\n");
+  const colors = [...stats?.values() ?? []]
+    .sort((a, b) => b.area + b.text - (a.area + a.text))
+    .slice(0, 24)
+    .map((s) => `  ${hex(s.color)} → ${hex(mapColor(s.color))}`)
+    .filter((line, i, all) => all.indexOf(line) === i);
+  const palettePart = `/* Hexmix palette */\n:root {\n${Object.entries(palette ?? {}).map(([role, value]) => `  --color-${role}: ${value};`).join("\n")}\n}`;
+  return [palettePart, variables && `/* Changed variables */\n${variables}`, colors.length && `/* Color changes, most used first\n${colors.join("\n")}\n*/`].filter(Boolean).join("\n\n") + "\n";
+}
+
+/** How the page's colors were grouped, for the evaluation script and debugging. */
+function describe() {
+  if (!model) return null;
+  const { bg, text, clusters } = model;
+  const swatch = (c: OKLCH) => hex(fromOklch(c));
+  return { background: swatch(bg), text: swatch(text), clusters: clusters.map((c) => ({ role: c.role, color: swatch(c.rep), members: c.members, weight: Math.round((c as Cluster & { weight: number }).weight) })) };
+}
+
+const overridesKey = () => `overrides:${location.origin}`;
+/** Other sites the page's colors come from that the extension can't reach without permission. */
+function otherSites() {
+  const origins = new Set(blocked.values());
+  for (const frame of Array.from(document.querySelectorAll("iframe"))) {
+    const rect = frame.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) continue;
+    try {
+      const url = new URL(frame.src, location.href);
+      if (/^https?:$/.test(url.protocol) && url.origin !== location.origin) origins.add(url.origin);
+    } catch { /* invalid src */ }
+  }
+  return [...origins];
+}
+
+const status = () => ({ applied, picks: Object.keys(overrides).length, otherSites: otherSites(), origin: location.origin });
+
+declare global {
+  interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
+}
+
+window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe };
