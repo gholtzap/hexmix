@@ -9,6 +9,6 @@
 
 .vc-project-mark{flex-shrink:0;border:1px solid var(--vc-line);border-radius:6px;object-fit:cover}
 
-@media(max-width:1099px){.vc-projects{padding-bottom:64px}}
+@media(max-width:1099px){.vc-projects{padding-bottom:max(64px,calc(var(--hexmix-toolbar-clearance,0px) + 16px))}}
 
 @media(max-width:600px){.vc-add .vc-button{width:50px;height:50px;min-width:50px}.vc-add .vc-button>.vc-icon:nth-of-type(n+2){display:none}}

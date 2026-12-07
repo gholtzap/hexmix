@@ -36,6 +36,9 @@ export function usePreviewToolbarClearance(frame: RefObject<HTMLIFrameElement | 
           if (box.left < base.right && box.right > base.left && box.top < innerHeight - bottom && box.bottom > innerHeight - bottom - base.height) bottom = Math.max(bottom, innerHeight - box.top + 8);
         }
         studio?.style.setProperty('--toolbar-clearance', `${bottom + base.height + 8}px`);
+        // Tell the preview how much of its bottom edge the toolbar covers, so it can pad its content.
+        const covered = `${Math.max(0, Math.ceil((bottom + base.height + 8 - (innerHeight - bounds.bottom)) / scale))}px`;
+        if (document.documentElement.style.getPropertyValue('--hexmix-toolbar-clearance') !== covered) document.documentElement.style.setProperty('--hexmix-toolbar-clearance', covered);
         if (bottom + base.height > innerHeight - 8) anchor.setAttribute('data-preview-toolbar-hidden', '');
         else if (bottom > baseline + 1) anchor.style.setProperty('bottom', `${bottom}px`, 'important');
       };
