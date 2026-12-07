@@ -21,8 +21,8 @@ export default function Home() {
         <div className="home-categories" role="group" aria-label="Preview categories">
           {["All", "Homepages", "Dashboards"].map((value) => <Button key={value} variant="ghost" aria-pressed={category === value} onClick={() => setCategory(value)}>{value}</Button>)}
         </div>
-        {["Homepages", "Dashboards"].filter(value => category === "All" || category === value).map(group => <section className="home-preview-group" key={group} aria-labelledby={`preview-${group.toLowerCase()}`}>
-          <h3 id={`preview-${group.toLowerCase()}`}>{group}</h3>
+        {["Homepages", "Dashboards"].filter(value => category === "All" || category === value).map(group => <section className="home-preview-group" key={group} aria-label={group}>
+          {category === "All" && <h3>{group}</h3>}
           <div className="home-preview-grid">
             {previewCatalog.filter(preview => preview.category === group).map((preview, index) => <div className="home-preview-card" key={preview.path}>
               <Link className="home-preview-link" href={previewHref(preview.path, palette, heading, body)} prefetch={false}>

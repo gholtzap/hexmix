@@ -24,7 +24,7 @@ try {
       await page.keyboard.press('Space');
       assert.equal(await button.getAttribute('aria-pressed'), 'true');
       const groups = category === 'All' ? ['Homepages', 'Dashboards'] : [category];
-      assert.deepEqual(await page.locator('.home-preview-group > h3').allTextContents(), groups);
+      assert.deepEqual(await page.locator('.home-preview-group > h3').allTextContents(), category === 'All' ? groups : []);
       for (const group of groups) {
         const region = page.getByRole('region', { name: group, exact: true });
         const expected = previewCatalog.filter(preview => preview.category === group);
