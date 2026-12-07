@@ -53,7 +53,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const info = await stat(path);
       if (!info.isFile()) return send(404, 'Not found');
       if (file.endsWith('.html')) {
-        const body = (await readFile(path, 'utf8')).replace('</head>', '<script src="/color-bridge.js" defer></script></head>').replaceAll('http://127.0.0.1:3000', '').replaceAll('/assets/framerusercontent.com/', '/render-assets/nuvexa/assets/framerusercontent.com/').replaceAll('/subpages.', '/render-assets/nuvexa/subpages.');
+        const body = (await readFile(path, 'utf8')).replace('<head>', '<head><script type="importmap">{"imports":{"https://framer.com/edit/init.mjs":"/framer-editor-bar.mjs"}}</script>').replace('</head>', '<script src="/color-bridge.js" defer></script></head>').replaceAll('http://127.0.0.1:3000', '').replaceAll('/assets/framerusercontent.com/', '/render-assets/nuvexa/assets/framerusercontent.com/').replaceAll('/subpages.', '/render-assets/nuvexa/subpages.');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
         return res.end(req.method === 'HEAD' ? undefined : body);
       }

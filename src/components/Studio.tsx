@@ -243,10 +243,12 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     window.history.replaceState(window.history.state, "", url);
   }, [children, storageReady, palette, heading, body, elementRoles, rolesReadyPath]);
   function updateInspector() {
+    const origin = new URL(preview, window.location.origin).origin;
+    if (origin === "null") return;
     frame.current?.contentWindow?.postMessage({
       type: "hexmix-inspector-state", page: window.location.pathname, inspecting, roleMap, assignments: elementRoles,
       selectedSelector: selection?.path === window.location.pathname ? selection.selector : null,
-    }, new URL(preview, window.location.origin).origin);
+    }, origin);
   }
   useEffect(updateInspector, [inspecting, roleMap, elementRoles, preview, selection?.path, selection?.selector]);
   useEffect(() => {
@@ -285,7 +287,9 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   function updateFrame() {
     const target = frame.current?.contentWindow;
     if (!target) return;
-    if (capture || new URL(preview, window.location.origin).origin !== window.location.origin) {
+    const origin = new URL(preview, window.location.origin).origin;
+    if (capture || origin !== window.location.origin) {
+      if (origin === "null") return;
       target.postMessage({
         type: "color-editor-theme",
         palette,
@@ -294,7 +298,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         body,
         paletteActive: !samePalette(palette, defaultPalette),
         dark: isDarkPalette(palette),
-      }, new URL(preview, window.location.origin).origin);
+      }, origin);
       return;
     }
     const root = frame.current?.contentDocument?.documentElement;
