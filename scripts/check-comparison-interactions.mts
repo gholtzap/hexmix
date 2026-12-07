@@ -11,7 +11,7 @@ const policy = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 const browser = await chromium.launch();
 const actions = [], reports = [], errors = [];
 async function show(page: Page, side: 'A' | 'B') {
-  if (page.viewportSize()!.width <= 760) await page.getByRole('button', { name: `Show palette ${side}`, exact: true }).click();
+  if (page.viewportSize()!.width <= 760) await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side).toUpperCase()==='A'?0:1).click();
 }
 function outer(page: Page, side: 'A' | 'B') { return page.frameLocator(`iframe[title="Palette ${side} preview"]`); }
 function inner(page: Page, side: 'A' | 'B') { return outer(page, side).frameLocator('iframe'); }

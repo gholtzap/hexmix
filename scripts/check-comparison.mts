@@ -16,7 +16,7 @@ const browser = await chromium.launch();
 const reports = [], actions = [], errors = [];
 const combinations = process.env.COMPARE_QUICK ? [{ width: 1440, theme: 'light' }] : [390, 1440].flatMap(width => ['light', 'dark'].map(theme => ({ width, theme })));
 async function editor(page: Page, side: 'a' | 'b') {
-  if (page.viewportSize().width <= 760) await page.getByRole('button', { name: `Show palette ${side.toUpperCase()}`, exact: true }).click();
+  if (page.viewportSize().width <= 760) await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side.toUpperCase()).toUpperCase()==='A'?0:1).click();
   return (await page.locator(`iframe[title="Palette ${side.toUpperCase()} preview"]`).elementHandle()).contentFrame();
 }
 async function openSaved(page: Page, side: 'a' | 'b') {
@@ -35,7 +35,7 @@ async function setMode(page: Page, label: string) {
   await page.keyboard.press('Escape');
 }
 async function rendered(page: Page, side: 'a' | 'b') {
-  if (page.viewportSize().width <= 760) await page.getByRole('button', { name: `Show palette ${side.toUpperCase()}`, exact: true }).click();
+  if (page.viewportSize().width <= 760) await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side.toUpperCase()).toUpperCase()==='A'?0:1).click();
   const value = readComparison(new URL(page.url()).search);
   const display = value[side === 'a' ? 'customA' : 'customB'] ? value[side] : paletteForMode(value[side], value.mode);
   const selected = previewCatalog.find(item => item.id === value.preview);
@@ -119,7 +119,7 @@ try {
       assert.equal(await picker.locator('.saved-row .home-thumbnail').count(), 4); await audit(page, 'saved-picker', width, theme);
       await picker.getByRole('button', { name: 'Apply Ocean option', exact: true }).click();
       await picker.getByRole('button', { name: 'Close palettes', exact: true }).click();
-      if (width === 390) await page.getByRole('button', { name: 'Show palette A', exact: true }).click();
+      if (width === 390) await page.getByRole('group', { name: 'Visible palette' }).getByRole('button').first().click();
       picker = await openSaved(page, 'a');
       await picker.getByRole('button', { name: 'Apply Night review', exact: true }).click();
       await page.waitForFunction(() => new URLSearchParams(location.search).get('nameA') === 'Night review');
@@ -154,7 +154,7 @@ try {
           if (width === 1440) await page.setViewportSize({ width, height: 700 });
           const panes = { a: await rendered(page, 'a'), b: await rendered(page, 'b') };
           for (const side of ['a', 'b'] as const) {
-            if (width === 390) await page.getByRole('button', { name: `Show palette ${side.toUpperCase()}`, exact: true }).click();
+            if (width === 390) await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side.toUpperCase()).toUpperCase()==='A'?0:1).click();
             const frame = panes[side];
             const open = frame.getByRole('button', { name: 'Open sidebar', exact: true });
             if (await open.isVisible()) await open.click();
@@ -204,7 +204,7 @@ try {
       assert.deepEqual(readComparison(new URL(recipient.url()).search), shared);
       assert.equal(await recipient.evaluate(() => localStorage.getItem('hue-palettes-v1')), null);
       await rendered(recipient, 'a'); await rendered(recipient, 'b'); await audit(recipient, 'recipient', width, theme);
-      if (width === 390) await recipient.getByRole('button', { name: 'Show palette A', exact: true }).click();
+      if (width === 390) await recipient.getByRole('group', { name: 'Visible palette' }).getByRole('button').first().click();
       const recipientPicker = await openSaved(recipient, 'a');
       assert.equal(await recipientPicker.getByRole('tab', { name: 'Saved', exact: true }).getAttribute('aria-selected'), 'true');
       assert.equal(await recipientPicker.locator('.saved-row').count(), 0); await audit(recipient, 'saved-empty', width, theme);
@@ -216,7 +216,7 @@ try {
       const selection = await recipient.getByLabel('Comparison link', { exact: true }).evaluate((e: HTMLInputElement) => [e.selectionStart, e.selectionEnd, e.value.length]);
       assert.deepEqual(selection, [0, selection[2], selection[2]]); await audit(recipient, 'clipboard-denied', width, theme);
       await recipient.keyboard.press('Escape');
-      if (width === 390) await recipient.getByRole('button', { name: 'Show palette B', exact: true }).click();
+      if (width === 390) await recipient.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(1).click();
       await options(recipient, 'b');
       await recipient.getByRole('link', { name: 'Use palette B', exact: true }).click();
       await recipient.waitForURL(url => url.pathname === previewCatalog.find(item => item.id === shared.preview).path);

@@ -125,7 +125,7 @@ export default function ComparisonPage() {
       {(['a', 'b'] as const).map(side => <section className="comparison-option" key={side} data-active={active === side} data-panel-open={panels[side]} aria-hidden={mobile && active !== side || undefined} inert={mobile && active !== side} aria-labelledby={`palette-${side}`}>
         <header className="comparison-toolbar" aria-label={`Palette ${side.toUpperCase()} toolbar`}>
           <h2 id={`palette-${side}`} hidden>Palette {side.toUpperCase()}</h2>
-          <div className="comparison-mobile-tabs" role="group" aria-label="Visible palette">{(['a', 'b'] as const).map(target => <Button key={target} variant="ghost" aria-label={`Show palette ${target.toUpperCase()}`} aria-pressed={active === target} onClick={() => { setActive(target); setOptionsSide(null); }}>Palette {target.toUpperCase()}</Button>)}</div>
+          <div className="comparison-mobile-tabs" role="group" aria-label="Visible palette">{(['a', 'b'] as const).map(target => <Button key={target} variant="ghost" title={target === 'a' ? value.nameA : value.nameB} aria-pressed={active === target} onClick={() => { setActive(target); setOptionsSide(null); }}><span>{target === 'a' ? value.nameA : value.nameB}</span></Button>)}</div>
           <Popover open={optionsSide === side} onOpenChange={open => setOptionsSide(open ? side : null)}>
             <PopoverAnchor asChild><span aria-hidden="true" /></PopoverAnchor>
             <PopoverContent aria-label={`Comparison options for palette ${side.toUpperCase()}`} className="comparison-menu" side="bottom" align="end" sideOffset={12}>
