@@ -1,5 +1,6 @@
-// End-to-end check for the Chrome extension: loads the built extension into Chromium,
-// opens its popup against a fixture page, and verifies recoloring, picking, export and reset.
+// End-to-end check for the Chrome extension: loads the built extension into Chromium, opens the
+// dock on a fixture page the way the toolbar icon does, and verifies recoloring, browsing with
+// live previews, editing, fonts, picking, saving, export, keeping and reset.
 // Run with `npm run test:extension`. Screenshots go to artifacts/extension/.
 import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync} from 'node:crypto';
@@ -7,9 +8,13 @@ import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {chromium, type Page} from 'playwright';
+import {chromium, type BrowserContext, type Page, type Worker} from 'playwright';
 import {expectUI} from 'lintapple/playwright';
+
+// Runs inside the extension's service worker, where `chrome` exists.
+declare const chrome: any;
 import {quickPickPresets} from '../src/lib/palette.ts';
+import {presets} from '../src/lib/palette-presets.ts';
 
 const out = 'artifacts/extension';
 await mkdir(out, {recursive: true});
@@ -81,6 +86,8 @@ customElements.define('x-card', class extends HTMLElement {
 </body></html>`;
 const cdn = `.cdn { color: #16a34a; background: #18181b; padding: 2px 6px; }`;
 const blockedCSS = `.grad { background-image: linear-gradient(90deg, #2563eb, #1d4ed8); box-shadow: 0 0 0 4px #93c5fd; color: #fff; padding: 8px; margin: 8px 0; }`;
+// A plain page for checking the dock's own interface.
+const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
@@ -88,6 +95,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
   const server = createServer((req, res) => {
     if (kind === 'cdn') { res.writeHead(200, {'content-type': 'text/css', 'access-control-allow-origin': '*'}); return res.end(cdn); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
+    if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
     res.writeHead(200, {'content-type': 'text/html'}); res.end(page.replace('CDN', cdnURL).replaceAll('BLOCKED', blockedURL));
   }).listen(0, kind === 'blocked' ? '::' : '127.0.0.1', () => {
@@ -116,19 +124,38 @@ async function launch(hosts: string[]) {
   return {context, id};
 }
 const {context, id} = await launch(['http://127.0.0.1/*', 'http://localhost/*']);
+const serviceWorker = async (ctx: BrowserContext): Promise<Worker> => ctx.serviceWorkers()[0] ?? ctx.waitForEvent('serviceworker');
+const tabOf = async (ctx: BrowserContext, url: string): Promise<number> => (await serviceWorker(ctx)).evaluate(async u => (await chrome.tabs.query({})).find((t: any) => t.url?.startsWith(u)).id, url);
+/** Does what clicking the toolbar icon does. */
+const clickIcon = async (ctx: BrowserContext, tabId: number) => (await serviceWorker(ctx)).evaluate(id => (globalThis as any).hexmixToggleDock(id), tabId);
+const dockOf = (target: Page) => target.locator('hexmix-dock');
+async function openDock(ctx: BrowserContext, target: Page) {
+  if (!(await dockOf(target).count())) await clickIcon(ctx, await tabOf(ctx, target.url()));
+  await dockOf(target).getByRole('toolbar', {name: 'Hexmix'}).waitFor();
+}
+/** Waits for the page's body to reach a color, after previews and applies settle. */
+const bodyIs = (target: Page, hex: string) => target.waitForFunction(h => { const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)!.map(Number); const [x, y, z] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 3; }, hex, {timeout: 5000});
 const errors: string[] = [];
 const policy = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 const reports: unknown[] = [];
-// The popup renders at its own fixed width, so it is checked at that size in both themes.
+// The dock is checked on a plain page at the policy's sizes, in both themes, in each state.
 async function audit(target: Page, state: string) {
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await target.emulateMedia({colorScheme});
-    let report: unknown = null;
-    try { await expectUI(target, {attach: async (_, a) => { report = JSON.parse(String(a?.body)); }}, policy); }
-    finally { reports.push({state, colorScheme, report}); await writeFile(`${out}/ui.json`, JSON.stringify(reports, null, 2)); }
-    await target.screenshot({path: `${out}/popup-${state}-${colorScheme}.png`});
+  for (const viewport of policy.viewports as {width: number; height: number}[]) {
+    await target.setViewportSize(viewport);
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await target.emulateMedia({colorScheme});
+      await target.waitForTimeout(150);
+      // The page's checks can't see into the dock's shadow root, so its fit is checked here.
+      const overflow = await target.locator('hexmix-dock').evaluate(host => [...host.shadowRoot!.querySelectorAll('.glass, .panel, .dock button')].filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight); }).map(el => el.getAttribute('aria-label') ?? el.className));
+      assert.deepEqual(overflow, [], `Dock fits ${viewport.width}px (${state})`);
+      let report: unknown = null;
+      try { await expectUI(target, {attach: async (_, a) => { report = JSON.parse(String(a?.body)); }}, policy); }
+      finally { reports.push({state, viewport, colorScheme, report}); await writeFile(`${out}/ui.json`, JSON.stringify(reports, null, 2)); }
+      await target.screenshot({path: `${out}/dock-${state}-${viewport.width}-${colorScheme}.png`});
+    }
   }
   await target.emulateMedia({colorScheme: 'light'});
+  await target.setViewportSize({width: 900, height: 900});
 }
 const distance = (a: string, b: string) => Math.max(...[1, 3, 5].map(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
 const near = (actual: string, expected: string, label: string, tolerance = 3) => assert(distance(actual, expected) <= tolerance, `${label}: expected ${expected}, got ${actual}`);
@@ -147,16 +174,16 @@ try {
   assert.equal(before.cdn, '#16a34a');
   await fixture.screenshot({path: `${out}/before.png`});
 
-  let popup = await context.newPage();
-  popup.on('pageerror', e => errors.push(e.message));
-  await popup.goto(`chrome-extension://${id}/popup.html`);
-  const tabId = await popup.evaluate(async url => (await (globalThis as any).chrome.tabs.query({})).find((t: any) => t.url?.startsWith(url)).id, site.url);
-  const open = async () => { if (popup.isClosed()) { popup = await context.newPage(); popup.on('pageerror', e => errors.push(e.message)); } await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`); await popup.locator('main[data-ready]').waitFor(); };
-  await open();
-  assert(await popup.getByRole('button', {name: 'Restore original colors'}).isVisible(), 'Opening the popup applies the palette');
+  // Clicking the icon opens the dock and recolors the page with the starting palette.
+  await openDock(context, fixture);
+  const dock = dockOf(fixture);
+  await bodyIs(fixture, quickPickPresets[0].colors.background);
+  assert(await dock.getByRole('button', {name: 'Restore original colors and close'}).isVisible(), 'The dock is open');
 
-  await popup.getByRole('button', {name: 'After hours'}).click();
-  await fixture.waitForFunction(bg => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null);
+  await dock.getByRole('button', {name: /^Browse palettes/}).click();
+  await dock.getByRole('button', {name: 'Apply After hours'}).click();
+  await bodyIs(fixture, palette.background);
+  await dock.getByRole('button', {name: /^Browse palettes, current: After hours/}).click();
   await fixture.waitForTimeout(200);
 
   // Variable-driven and HSL-triplet colors, neutrals and the main brand color.
@@ -209,8 +236,9 @@ try {
   const grad = await fixture.locator('#grad').evaluate(el => [getComputedStyle(el).backgroundImage, getComputedStyle(el).boxShadow]);
   assert(!grad[0].includes('rgb(37, 99, 235)') && !grad[0].includes('rgb(29, 78, 216)'), `Gradient colors change: ${grad[0]}`);
   assert(!grad[1].includes('rgb(147, 197, 253)'), `Shadow color changes: ${grad[1]}`);
-  await popup.getByText('Some colors come from another site and may not change.').waitFor();
-  assert(await popup.getByRole('button', {name: `Allow changing colors from ${new URL(blockedURL).host}`}).isVisible());
+  await dock.getByText('Some colors come from another site and may not change.').waitFor();
+  const allowFrame = dock.locator('iframe[title="Allow other sites"]').contentFrame();
+  await allowFrame.getByRole('button', {name: `Allow changing colors from ${new URL(blockedURL).host}`}).waitFor();
 
   // Round 2: SVG data URLs, light-dark(), registered properties, closed shadow roots,
   // the browser bar color and elements past the first batch.
@@ -255,43 +283,147 @@ try {
   await fixture.evaluate(() => { document.getElementById('header')!.style.removeProperty('letter-spacing'); });
   await fixture.screenshot({path: `${out}/after.png`});
 
-  // Editing a hex value applies it.
-  await popup.getByLabel('Primary', {exact: true}).fill('#7c3aed');
-  await popup.getByLabel('Primary', {exact: true}).press('Enter');
-  await fixture.waitForTimeout(300);
+  // Editing a hex value applies it; the editor shows the contrast it creates.
+  await dock.getByRole('button', {name: 'Primary color'}).click();
+  const editor = dock.getByRole('dialog', {name: 'Primary color'});
+  await editor.getByLabel('Primary hex value').fill('#7c3aed');
+  await editor.getByLabel('Primary hex value').press('Enter');
+  await fixture.waitForTimeout(400);
   near(await color(fixture, '#btn'), '#7c3aed', 'Edited primary');
-  await popup.getByRole('button', {name: 'After hours'}).click();
-  await fixture.waitForTimeout(300);
+  assert.match(await editor.locator('.facts').innerText(), /Text on primary\s+\d+\.\d:1/);
+  // Nearby shades: the middle one is the current color; another applies.
+  const shades = editor.getByRole('group', {name: 'Nearby shades'}).getByRole('button');
+  assert.equal(await shades.count(), 7);
+  await shades.nth(5).click();
+  await fixture.waitForTimeout(400);
+  assert(lightness(await color(fixture, '#btn')) > lightness('#7c3aed'), 'A lighter nearby shade applies');
+  // Undo goes back through edits; redo returns.
+  await dock.getByRole('button', {name: 'Undo'}).click();
+  await fixture.waitForTimeout(400);
+  near(await color(fixture, '#btn'), '#7c3aed', 'Undo restores the typed color');
+  await dock.getByRole('button', {name: 'Undo'}).click();
+  await fixture.waitForTimeout(400);
+  near(await color(fixture, '#btn'), palette.primary, 'Undo again restores the palette');
+  await dock.getByRole('button', {name: 'Redo'}).click();
+  await fixture.waitForTimeout(400);
+  near(await color(fixture, '#btn'), '#7c3aed', 'Redo');
+  await dock.getByRole('button', {name: 'Undo'}).click();
+  await fixture.waitForTimeout(400);
+  await fixture.keyboard.press('Escape');
 
-  // Export includes the palette and the changed variables.
-  await popup.getByRole('button', {name: 'Copy CSS'}).click();
-  await popup.getByRole('button', {name: 'Copied'}).waitFor();
-  const css = await popup.evaluate(() => navigator.clipboard.readText());
+  // Hovering a palette previews it on the page; moving away returns to the chosen one.
+  await dock.getByRole('button', {name: /^Browse palettes/}).click();
+  const blueHour = quickPickPresets.find(p => p.id === 'blue-hour')!.colors;
+  await dock.getByRole('button', {name: 'Apply Blue hour'}).hover();
+  await bodyIs(fixture, blueHour.background);
+  near(await color(fixture, '#btn'), blueHour.primary, 'Hover preview recolors the page');
+  assert.match(await dock.getByRole('button', {name: /^Browse palettes/}).innerText(), /Blue hour/, 'The dock names the previewed palette');
+  await fixture.mouse.move(450, 40);
+  await bodyIs(fixture, palette.background);
+  // Filters narrow the library; dark presets show their dark variants.
+  await dock.getByRole('group', {name: 'Theme'}).getByRole('button', {name: 'Dark'}).click();
+  await dock.getByRole('searchbox', {name: 'Search palettes'}).fill('Sanzo Wada 2');
+  assert(await dock.getByRole('button', {name: 'Apply Sanzo Wada 2', exact: true}).isVisible(), 'Search finds a preset');
+  await dock.getByRole('searchbox', {name: 'Search palettes'}).fill('');
+  await dock.getByRole('group', {name: 'Theme'}).getByRole('button', {name: 'Any'}).click();
+  await fixture.keyboard.press('Escape');
+
+  // The dock's own colors are never recolored.
+  assert.equal(await dock.getByRole('button', {name: 'Primary color'}).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(205, 163, 123)', 'Dock swatch keeps the palette color');
+  await dock.getByRole('button', {name: /^Browse palettes/}).click();
+  assert.equal(await dock.getByRole('button', {name: 'Blue', exact: true}).locator('i').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 132, 255)', 'Dock filter colors are untouched');
+  await fixture.keyboard.press('Escape');
+
+  // Holding compare shows the original page; letting go returns the palette.
+  const compare = dock.getByRole('button', {name: 'Hold to see original colors'});
+  const box = (await compare.boundingBox())!;
+  await fixture.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await fixture.mouse.down();
+  await bodyIs(fixture, '#ffffff');
+  await fixture.mouse.up();
+  await bodyIs(fixture, palette.background);
+
+  // Shuffle keeps locked colors; arrow keys step through the presets.
+  await dock.getByRole('button', {name: 'Background color'}).click();
+  await dock.getByRole('switch', {name: 'Lock'}).click();
+  await fixture.keyboard.press('Escape');
+  await dock.getByRole('button', {name: 'Shuffle unlocked colors'}).click();
+  await fixture.waitForTimeout(400);
+  near(await color(fixture, 'body'), palette.background, 'Locked background survives a shuffle');
+  assert.match(await dock.getByRole('button', {name: /^Browse palettes/}).innerText(), /Custom palette/);
+  await dock.getByRole('button', {name: 'Undo'}).click();
+  await dock.getByRole('button', {name: 'Background color'}).click();
+  await dock.getByRole('switch', {name: 'Lock'}).click();
+  await fixture.keyboard.press('Escape');
+  await dock.getByRole('button', {name: /^Browse palettes/}).focus();
+  await fixture.keyboard.press('ArrowRight');
+  const sixth = presets[5];
+  await dock.getByRole('button', {name: `Browse palettes, current: ${sixth.name}`}).waitFor();
+  await fixture.keyboard.press('ArrowLeft');
+  await dock.getByRole('button', {name: 'Browse palettes, current: After hours'}).waitFor();
+  await bodyIs(fixture, palette.background);
+
+  // Fonts: a pair applies to headings and text; site fonts restore them.
+  await dock.getByRole('button', {name: 'Fonts'}).click();
+  await dock.getByRole('button', {name: /^Playfair Display/}).click();
+  await fixture.waitForFunction(() => getComputedStyle(document.querySelector('h1')!).fontFamily.includes('Playfair Display') && document.fonts.check('16px "Playfair Display"'), null, {timeout: 5000});
+  assert.match(await fixture.locator('#card').evaluate(el => getComputedStyle(el).fontFamily), /Lora/, 'Body text uses the pair');
+  await dock.getByRole('button', {name: /^Site fonts/}).click();
+  await fixture.waitForFunction(() => !getComputedStyle(document.querySelector('h1')!).fontFamily.includes('Playfair'), null, {timeout: 5000});
+  await fixture.keyboard.press('Escape');
+
+  // Saving adds the palette to Saved, shared with every tab.
+  await dock.getByRole('button', {name: 'Save and export'}).click();
+  const saveDialog = dock.getByRole('dialog', {name: 'Save and export'});
+  assert.equal(await saveDialog.getByLabel('Palette name').inputValue(), 'After hours');
+  await saveDialog.getByLabel('Palette name').fill('Evening test');
+  await saveDialog.getByRole('button', {name: 'Save palette'}).click();
+  await saveDialog.getByRole('button', {name: 'Saved'}).waitFor();
+  // Export: the app's formats and this page's changed variables.
+  await saveDialog.getByRole('tab', {name: 'Tailwind'}).click();
+  assert.match(await saveDialog.locator('pre').innerText(), /@theme \{[\s\S]*--color-primary: #cda37b/);
+  await saveDialog.getByRole('tab', {name: 'AI prompt'}).click();
+  assert.match(await saveDialog.locator('pre').innerText(), /Apply this theme to the existing UI/);
+  await saveDialog.getByRole('tab', {name: 'This page'}).click();
+  await saveDialog.getByRole('button', {name: 'Copy'}).click();
+  await saveDialog.getByRole('button', {name: 'Copied'}).waitFor();
+  const css = await fixture.evaluate(() => navigator.clipboard.readText());
   assert.match(css, /--color-primary: #cda37b/);
   assert.match(css, /--brand: #cda37b/);
   assert.match(css, /--surface: /);
+  await fixture.keyboard.press('Escape');
+  await dock.getByRole('button', {name: /^Browse palettes/}).click();
+  await dock.getByRole('tab', {name: /^Saved/}).click();
+  assert(await dock.getByRole('button', {name: 'Apply Evening test'}).isVisible(), 'Saved palette is listed');
+  await dock.getByRole('button', {name: 'Remove Evening test'}).click();
+  await dock.getByText('No saved palettes yet.').waitFor();
+  await fixture.keyboard.press('Escape');
 
   // Picking the button as Accent moves the blue family to accent.
-  await popup.getByRole('button', {name: 'Pick an element for Accent'}).click();
-  await popup.waitForEvent('close');
-  await fixture.bringToFront();
+  await dock.getByRole('button', {name: 'Accent color'}).click();
+  await dock.getByRole('button', {name: 'Click an element to use Accent'}).click();
   await fixture.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
+  assert(!(await dock.getByRole('toolbar').isVisible()), 'The dock steps aside while picking');
   await fixture.click('#btn');
   await fixture.waitForTimeout(300);
   await fixture.mouse.move(1, 1);
   near(await color(fixture, '#btn'), palette.accent, 'Picked button uses accent');
   near(await color(fixture, '#late'), palette.accent, 'Same color elsewhere follows the pick');
   assert.equal(await fixture.locator('div[data-hexmix-ui]').count(), 0, 'Picker UI is removed');
+  await dock.getByRole('toolbar').waitFor();
   await fixture.screenshot({path: `${out}/picked.png`});
 
-  // Picks persist for the site; reopening keeps them, clearing removes them.
-  await open();
-  near(await color(fixture, '#btn'), palette.accent, 'Pick survives reopening');
-  await popup.setViewportSize({width: 288, height: 300});
-  await audit(popup, 'with-picks');
-  await popup.getByRole('button', {name: 'Clear picked elements'}).click();
+  // Picks persist for the site; hiding and showing the dock keeps them, clearing removes them.
+  await clickIcon(context, await tabOf(context, site.url));
+  await dock.getByRole('toolbar').waitFor({state: 'hidden'});
+  near(await color(fixture, '#btn'), palette.accent, 'Hiding the dock keeps the page as it is');
+  await clickIcon(context, await tabOf(context, site.url));
+  await dock.getByRole('toolbar').waitFor();
+  await dock.getByRole('button', {name: 'Accent color'}).click();
+  await dock.getByRole('button', {name: 'Clear picked elements'}).click();
   await fixture.waitForTimeout(300);
   near(await color(fixture, '#btn'), palette.primary, 'Clearing picks');
+  await fixture.keyboard.press('Escape');
 
   // The site switching its own theme starts over from the new theme.
   await fixture.evaluate(() => document.documentElement.classList.add('dark'));
@@ -302,9 +434,10 @@ try {
   await fixture.waitForTimeout(700);
   near(await color(fixture, 'body'), palette.background, 'Page background after switching back', 6);
 
-  // Reset restores the original page.
-  await popup.getByRole('button', {name: 'Restore original colors'}).click();
-  await popup.getByRole('button', {name: 'Apply palette'}).waitFor();
+  // Closing restores the original page and removes the dock.
+  await dock.getByRole('button', {name: 'Restore original colors and close'}).click();
+  await dock.waitFor({state: 'detached'});
+  await bodyIs(fixture, before.body);
   assert.equal(await color(fixture, 'body'), before.body);
   assert.equal(await color(fixture, '#btn'), before.btn);
   assert.equal(await color(fixture, '#cdn', 'color'), before.cdn);
@@ -318,46 +451,84 @@ try {
   assert.equal(await fixture.frameLocator('#lateframe').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 99, 235)', 'Frame added later is restored');
   assert.equal(await fixture.locator('#dynamic').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 99, 235)', 'Restoring keeps the color the script set');
 
-  // Pages Chrome blocks show a plain message.
+  // Pages Chrome blocks get a popup with a plain message instead of the dock.
   const blocked = await context.newPage();
   await blocked.goto('chrome://version');
-  const blockedId = await popup.evaluate(async () => Math.max(...(await (globalThis as any).chrome.tabs.query({})).map((t: any) => t.id)));
-  await popup.goto(`chrome-extension://${id}/popup.html?tab=${blockedId}`);
-  await popup.getByText('Chrome doesn’t allow extensions on this page.').waitFor();
-  await audit(popup, 'blocked');
+  await blocked.bringToFront();
+  const blockedId = await (await serviceWorker(context)).evaluate(async () => (await chrome.tabs.query({active: true, lastFocusedWindow: true}))[0].id);
+  await clickIcon(context, blockedId);
+  assert.match(await (await serviceWorker(context)).evaluate(id => chrome.action.getPopup({tabId: id}), blockedId), /blocked\.html$/);
+  const message = await context.newPage();
+  await message.goto(`chrome-extension://${id}/blocked.html`);
+  assert.equal(await message.locator('p').innerText(), 'Chrome doesn’t allow extensions on this page.');
+  await message.close();
+
+  // The dock's interface, on a plain page, at mobile and desktop sizes.
+  const plain = await context.newPage();
+  plain.on('pageerror', e => errors.push(e.message));
+  await plain.goto(`${site.url}/blank`);
+  await openDock(context, plain);
+  const plainDock = dockOf(plain);
+  await bodyIs(plain, palette.background);
+  await audit(plain, 'closed');
+  await plainDock.getByRole('button', {name: /^Browse palettes/}).click();
+  await audit(plain, 'browse');
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: 'Primary color'}).click();
+  await audit(plain, 'edit');
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: 'Fonts'}).click();
+  await audit(plain, 'fonts');
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: 'Save and export'}).click();
+  await audit(plain, 'save');
+  await plain.keyboard.press('Escape');
 
   assert.deepEqual(errors, []);
   await context.close();
 
   // With access to the blocking site, its sheet is fetched by the extension and rewritten,
-  // so hover rules there follow the palette and the popup shows no notice.
+  // so hover rules there follow the palette and the dock shows no notice.
   const allowed = await launch(['http://127.0.0.1/*', 'http://localhost/*', 'http://blocked.localhost/*']);
   const page2 = await allowed.context.newPage();
   page2.on('pageerror', e => errors.push(e.message));
   await page2.goto(site.url);
-  const popup2 = await allowed.context.newPage();
-  await popup2.goto(`chrome-extension://${allowed.id}/popup.html`);
-  const tab2 = await popup2.evaluate(async url => (await (globalThis as any).chrome.tabs.query({})).find((t: any) => t.url?.startsWith(url)).id, site.url);
-  await popup2.goto(`chrome-extension://${allowed.id}/popup.html?tab=${tab2}`);
-  await popup2.locator('main[data-ready]').waitFor();
-  await popup2.getByRole('button', {name: 'After hours'}).click();
+  await openDock(allowed.context, page2);
+  const dock2 = dockOf(page2);
+  await dock2.getByRole('button', {name: /^Browse palettes/}).click();
+  await dock2.getByRole('button', {name: 'Apply After hours'}).click();
+  await bodyIs(page2, palette.background);
   await page2.waitForTimeout(400);
-  assert.equal(await popup2.locator('.notice').count(), 0, 'No blocked-styles notice');
+  assert.equal(await dock2.getByText('Some colors come from').count(), 0, 'No blocked-styles notice');
   assert.equal(await page2.locator('[data-hexmix-sheet]').count(), 2, 'Both cross-origin sheets are fetched');
   assert(!(await page2.locator('#grad').getAttribute('style')), 'Fetched sheet needs no inline overrides');
   assert(!(await page2.locator('#grad').evaluate(el => getComputedStyle(el).backgroundImage)).includes('rgb(37, 99, 235)'), 'Fetched gradient is rewritten');
   // With access, the cross-site frame is recolored too.
   near(toHex(await page2.frameLocator('#cross').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor)), palette.primary, 'Cross-site frame with access');
 
-  // Keeping the palette on the site recolors it on every load without opening the popup.
-  await popup2.getByRole('button', {name: `Keep this palette on ${new URL(site.url).host}`}).click();
-  await popup2.getByRole('button', {name: `Stop keeping this palette on ${new URL(site.url).host}`}).waitFor();
+  // Keeping the palette, with its fonts, on the site recolors it on every load without the dock.
+  await dock2.getByRole('button', {name: 'Fonts'}).click();
+  await dock2.getByRole('button', {name: /^Playfair Display/}).click();
+  await page2.keyboard.press('Escape');
+  await dock2.getByRole('button', {name: 'Save and export'}).click();
+  const host = new URL(site.url).host;
+  const keep = dock2.locator(`iframe[title="Keep on ${host}"]`).contentFrame().getByRole('switch', {name: `Keep on ${host}`});
+  await keep.click();
+  await page2.waitForTimeout(500);
+  assert.equal(await keep.getAttribute('aria-checked'), 'true', 'Keep switch turns on');
   await page2.reload();
   await page2.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 10000});
   near(await color(page2, 'body'), palette.background, 'Kept palette after reload');
-  await popup2.goto(`chrome-extension://${allowed.id}/popup.html?tab=${tab2}`);
-  await popup2.getByRole('button', {name: `Stop keeping this palette on ${new URL(site.url).host}`}).click();
-  await popup2.getByRole('button', {name: `Keep this palette on ${new URL(site.url).host}`}).waitFor();
+  await page2.waitForFunction(() => getComputedStyle(document.querySelector('h1')!).fontFamily.includes('Playfair Display'), null, {timeout: 5000});
+  assert.equal(await dockOf(page2).count(), 0, 'Kept sites open without the dock');
+  await openDock(allowed.context, page2);
+  await dockOf(page2).getByRole('button', {name: 'Save and export'}).click();
+  const keep2 = dockOf(page2).locator(`iframe[title="Keep on ${host}"]`).contentFrame().getByRole('switch', {name: `Keep on ${host}`});
+  await page2.waitForTimeout(300);
+  assert.equal(await keep2.getAttribute('aria-checked'), 'true');
+  await keep2.click();
+  await page2.waitForTimeout(300);
+  assert.equal(await keep2.getAttribute('aria-checked'), 'false', 'Keep switch turns off');
   await page2.reload();
   await page2.waitForTimeout(1500);
   assert.equal(await color(page2, 'body'), '#ffffff', 'Original colors after unkeeping');

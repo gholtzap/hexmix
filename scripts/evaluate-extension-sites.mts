@@ -1,4 +1,4 @@
-// Runs the installed extension on real sites, through its popup the way a person uses it, and saves
+// Runs the installed extension on real sites, through its dock the way a person uses it, and saves
 // before/after composites to artifacts/extension-sites/ for review. Run with `npm run evaluate:extension`.
 // Optional: pass site URLs as arguments to evaluate only those.
 import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
@@ -22,7 +22,7 @@ const defaults = [
 const sites = process.argv.slice(2).length ? process.argv.slice(2) : defaults;
 await mkdir(out, {recursive: true});
 
-// A copy of the extension that may run on every site, so the popup can open without a toolbar click.
+// A copy of the extension that may run on every site, so the dock can open without a toolbar click.
 const dir = await mkdtemp(join(tmpdir(), 'hexmix-evaluate-'));
 await cp('extension', dir, {recursive: true});
 const manifest = JSON.parse(await readFile('extension/manifest.json', 'utf8'));
@@ -51,7 +51,6 @@ const paint = (page: Page) => page.evaluate(() => Array.from(document.querySelec
 const context: BrowserContext = await chromium.launchPersistentContext('', {channel: 'chromium', viewport: {width: 1280, height: 800}, locale: 'en-US', args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`]});
 let [worker] = context.serviceWorkers();
 worker ??= await context.waitForEvent('serviceworker');
-const id = new URL(worker.url()).host;
 
 type Row = {site: string; state?: string; changed?: boolean; error?: string; ms?: number; lost?: Record<string, number>; shots?: string[]};
 const rows: Row[] = [];
@@ -59,7 +58,6 @@ for (const site of sites) {
   const name = new URL(site).hostname.replace(/^www\./, '') + new URL(site).pathname.replace(/\W+/g, '-').replace(/-$/, '');
   const row: Row = {site, lost: {}, shots: []};
   const page = await context.newPage();
-  const popup = await context.newPage();
   try {
     await page.goto(site, {waitUntil: 'load', timeout: 45000});
     await page.waitForTimeout(2500);
@@ -67,13 +65,21 @@ for (const site of sites) {
     row.shots!.push(`${name}-before.png`);
     const before = await contrasts(page), paintBefore = await paint(page);
     const tabId = await worker.evaluate(async (url: string) => (await (globalThis as any).chrome.tabs.query({})).find((t: any) => t.url === url)?.id, page.url());
+    const dock = page.locator('hexmix-dock');
+    const toggle = () => worker.evaluate((id: number) => (globalThis as any).hexmixToggleDock(id), tabId);
     for (const [mode, preset] of [['light', 'Garden party'], ['dark', 'After hours']] as const) {
       const start = Date.now();
-      if (mode === 'light') await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
-      await popup.getByRole('button', {name: preset}).click();
-      await popup.waitForTimeout(150);
-      await popup.locator('main[data-ready]').waitFor({timeout: 15000});
-      row.state = await popup.getByRole('button', {name: 'Restore original colors'}).isVisible() ? 'applied' : (await popup.locator('.note').textContent() ?? 'not applied');
+      await toggle();
+      await dock.getByRole('toolbar', {name: 'Hexmix'}).waitFor({timeout: 15000});
+      await dock.getByRole('button', {name: /^Browse palettes/}).click();
+      await dock.getByRole('button', {name: `Apply ${preset}`}).click();
+      await dock.getByRole('button', {name: `Browse palettes, current: ${preset}`}).waitFor();
+      await page.waitForTimeout(150);
+      row.state = await dock.getByText('Hexmix couldn’t recolor this page.').isVisible() ? 'not applied' : 'applied';
+      // Hiding the dock leaves the page recolored, so screenshots show only the page.
+      await page.keyboard.press('Escape');
+      await toggle();
+      await dock.getByRole('toolbar').waitFor({state: 'hidden'});
       if (row.state !== 'applied') break;
       row.ms = Date.now() - start;
       await page.waitForTimeout(900);
@@ -91,7 +97,6 @@ for (const site of sites) {
   const lost = (mode: string) => row.lost![mode] === undefined ? '-' : `${(row.lost![mode] * 100).toFixed(0)}%`;
   console.log(site, row.error ?? (row.state !== 'applied' ? `FAILED: ${row.state}` : `${row.changed ? 'changed' : 'NOT CHANGED'}, readable text lost: light ${lost('light')}, dark ${lost('dark')}`));
   await page.close();
-  await popup.close();
 }
 
 // Contact sheets: four sites per image, before / light / dark side by side.

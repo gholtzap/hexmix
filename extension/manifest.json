@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hexmix",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Try a color palette on any website.",
   "permissions": [
     "activeTab",
@@ -9,13 +9,49 @@
     "storage"
   ],
   "action": {
-    "default_title": "Try a palette on this page",
-    "default_popup": "popup.html"
+    "default_title": "Show Hexmix on this page"
   },
   "background": {
     "service_worker": "dist/background.js"
   },
   "optional_host_permissions": [
     "<all_urls>"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+H"
+      },
+      "description": "Show or hide Hexmix"
+    },
+    "shuffle": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Shuffle colors"
+    },
+    "next": {
+      "suggested_key": {
+        "default": "Alt+Shift+Right"
+      },
+      "description": "Next palette"
+    },
+    "previous": {
+      "suggested_key": {
+        "default": "Alt+Shift+Left"
+      },
+      "description": "Previous palette"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "access.html",
+        "dist/fonts/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ]
 }
