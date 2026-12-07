@@ -11,5 +11,5 @@ await checkBug('HX-053',['/dashboards/ai-chatbot','/dashboards/ai-chatbot/work',
  if(b){await expect(b.locator('textarea')).toHaveValue(await input.inputValue());assert.deepEqual(JSON.parse(await b.locator('textarea').getAttribute('data-key')),{trusted:false,composing:true});assert.equal(await b.locator('.chat-message.user').count(),0);}await audit('composing',a);
  await cdp.send('Input.insertText',{text:'Completed message'});const value=(await input.inputValue()).trim();assert.ok(value);await input.press('Enter');await expect(a.locator('.chat-message.user')).toHaveText([value]);await expect(input).toHaveValue('');
  if(b){await expect(b.locator('.chat-message.user')).toHaveText([value]);await expect(b.locator('textarea')).toHaveValue('');}await input.fill('Next draft');await audit('sent',a);
- if(b){if(width<=760)await page.getByRole('button',{name:'Show palette B',exact:true}).filter({visible:true}).first().click();await audit('sent-b',b);}
+ if(b){if(width<=760)await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(1).filter({visible:true}).first().click();await audit('sent-b',b);}
 });

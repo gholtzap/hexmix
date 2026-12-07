@@ -7,7 +7,7 @@ const snapshots=new Set<string>();
 try{
  await checkBug('HX-059',['/compare?preview=workspace','/compare?preview=workspace&linked=0','/compare?preview=infrastructure'],async({page,context,width,theme,path,audit})=>{
   const infra=path.includes('infrastructure'),unlinked=path.includes('linked=0'),prefix=infra?'/dashboards/infra-dashboard':'/dashboards/ai-chatbot';
-  const show=async(p,side)=>{if(width===390)await p.getByRole('button',{name:`Show palette ${side}`,exact:true}).filter({visible:true}).first().click();};
+  const show=async(p,side)=>{if(width===390)await p.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side).toUpperCase()==='A'?0:1).filter({visible:true}).first().click();};
   const outer=async(p,side)=>{const f=await(await p.locator(`iframe[title="Palette ${side} preview"]`).elementHandle()).contentFrame();await f.locator('iframe[data-preview-ready=true]').waitFor({state:'attached'});return f;};
   const inner=async(f)=>{const child=await(await f.locator('iframe').elementHandle()).contentFrame();await child.locator('html[data-app-ready=true]').waitFor({state:'attached'});return child;};
   await show(page,'A');const a=await outer(page,'A');let child=await inner(a);

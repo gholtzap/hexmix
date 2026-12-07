@@ -25,7 +25,7 @@ try {
       await page.locator('[data-app-ready]').waitFor();
       const outerA = page.frameLocator('iframe[title="Palette A preview"]'), outerB = page.frameLocator('iframe[title="Palette B preview"]');
       const a = outerA.frameLocator('iframe'), b = outerB.frameLocator('iframe');
-      const show = async (side: 'A' | 'B') => { if (width === 390) await page.getByRole('button', { name: `Show palette ${side}`, exact: true }).click(); };
+      const show = async (side: 'A' | 'B') => { if (width === 390) await page.getByRole('group',{name:'Visible palette'}).getByRole('button').nth(String(side).toUpperCase()==='A'?0:1).click(); };
       for (const pane of [a, b]) await pane.locator('style[data-comparison-scrollbars]').waitFor({ state: 'attached' });
       const paths = async () => [await outerA.locator('html').evaluate(() => location.pathname), await outerB.locator('html').evaluate(() => location.pathname)];
       const waitPaths = async (left: string, right = left) => {
