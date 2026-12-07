@@ -11,6 +11,7 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronLeft,
   Copy,
@@ -92,7 +93,13 @@ function elementPanelPosition(selection: ElementSelection, frame: HTMLIFrameElem
     top: frameBox.top + selection.bounds.top * scale,
     bottom: frameBox.top + selection.bounds.bottom * scale,
   };
-  const width = 148, height = 94, gap = 10, edge = 8;
+  const width = 176, height = 112, gap = 10, edge = 8;
+  if (innerWidth < 600) {
+    const below = target.bottom + gap;
+    const y = below + height <= innerHeight - edge ? below : target.top - height - gap;
+    const x = (target.left + target.right) / 2 - width / 2;
+    return { left: Math.max(edge, Math.min(x, innerWidth - width - edge)), top: Math.max(edge, Math.min(y, innerHeight - height - edge)) };
+  }
   const right = target.right + gap;
   const left = target.left - width - gap;
   const x = right + width <= innerWidth - edge ? right : left >= edge ? left : Math.max(edge, Math.min(target.left, innerWidth - width - edge));
@@ -102,6 +109,12 @@ function elementPanelPosition(selection: ElementSelection, frame: HTMLIFrameElem
     if (y + height > innerHeight - edge) y = target.top - height - gap;
   }
   return { left: Math.max(edge, Math.min(x, innerWidth - width - edge)), top: Math.max(edge, Math.min(y, innerHeight - height - edge)) };
+}
+
+function swatchHex(color: string) {
+  const channels = color.match(/\d+(\.\d+)?/g)?.slice(0, 3).map(Number);
+  if (!color.startsWith("rgb") || !channels || channels.length < 3) return color.toUpperCase();
+  return "#" + channels.map(value => Math.round(value).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
 function elementSwatchStyle(selection: ElementSelection, color: string, recolor = false): CSSProperties {
@@ -663,9 +676,10 @@ export default function Studio({ children, preview = "/preview/index.html", defa
           <button type="button" className="element-swatch-field" aria-label="Use old color" disabled={!selectedRole} onClick={restoreElement}>
             <span>Old</span>
             <span className="element-swatch"><span className="element-swatch-fill" style={elementSwatchStyle(selection, selection.oldColor)} /></span>
+            <span className="element-swatch-value">{selection.oldImage ? "Image" : swatchHex(selection.oldColor)}</span>
           </button>
           <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild><button ref={newColorButton} type="button" className="element-swatch-field" aria-label="Change new color"><span>New</span><span className="element-swatch"><span className="element-swatch-fill" style={elementSwatchStyle(selection, selectedRole ? palette[selectedRole] : selection.oldColor, Boolean(selectedRole))} /></span></button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><button ref={newColorButton} type="button" className="element-swatch-field" aria-label="Change new color"><span>New</span><span className="element-swatch"><span className="element-swatch-fill" style={elementSwatchStyle(selection, selectedRole ? palette[selectedRole] : selection.oldColor, Boolean(selectedRole))} /></span><span className="element-swatch-value">{selectedRole ? selectedRole[0].toUpperCase() + selectedRole.slice(1) : "Choose"}</span></button></DropdownMenuTrigger>
               <DropdownMenuContent className="palette-menu element-role-menu" side="right" sideOffset={8} align="start" aria-label="Choose new color">
                 <DropdownMenuItem onSelect={restoreElement}><span className="element-role-chip element-role-chip-original"><span style={elementSwatchStyle(selection, selection.oldColor)} /></span>Original</DropdownMenuItem>
                 {roles.map(role => <DropdownMenuItem key={role} onSelect={() => assignElement(role)}><span className="element-role-chip" style={{ backgroundColor: palette[role] }} />{role[0].toUpperCase() + role.slice(1)}</DropdownMenuItem>)}
@@ -673,6 +687,10 @@ export default function Studio({ children, preview = "/preview/index.html", defa
           </DropdownMenu>
         </div>
       )}
+      {inspecting && !selection && !showCapture && !children && <div className="inspector-hint" role="status">
+        <span>Select any text or shape to change its color.</span>
+        <IconButton className="icon-button" aria-label="Done editing" onClick={toggleInspector}><Check size={16} /></IconButton>
+      </div>}
       {roleMap && !showCapture && !children && <div className="role-map-key" role="region" aria-label="Color map">
         <div className="role-map-title"><span>Color map</span><IconButton className="icon-button" aria-label="Hide color map" onClick={() => setRoleMap(false)}><X size={16} /></IconButton></div>
         <div className="role-map-roles">{roles.map(role => <span key={role}><i aria-hidden="true" style={{ backgroundColor: palette[role] }} />{role[0].toUpperCase() + role.slice(1)}</span>)}</div>
