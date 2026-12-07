@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  ChevronLeft,
   Copy,
   ClipboardPaste,
   FileJson,
@@ -38,7 +39,7 @@ import IconButton from "./IconButton";
 import { comparisonHref } from "@/lib/comparison";
 import { copyText, readThemePaste } from "@/lib/clipboard";
 import {paletteHistoryShortcut} from '@/lib/input-events';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuGroup, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuGroup, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuLabel } from "./ui/dropdown-menu";
 import PalettePanel, { preloadPalettePanel } from "./PalettePanel";
 import {copyPalette,copyTheme,readTheme,themePrompt,type Theme,type ThemeImport} from "@/lib/theme-transfer";
 import { useSavedPalettes } from "@/hooks/useSavedPalettes";
@@ -833,7 +834,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
               </IconButton>
               <DropdownMenu modal={false} open={toolsOpen} onOpenChange={open => { if (open) { captureSharedViews(); shareView.current ??= sharedState(); setPanel(null); setActiveColor(null); setPreviewPalette(null); document.documentElement.style.setProperty("--tools-menu-bottom", `${Math.round(window.innerHeight - (toolsTrigger.current?.getBoundingClientRect().top ?? window.innerHeight) + 8)}px`); } setToolsOpen(open); }}>
                 <DropdownMenuTrigger asChild><IconButton ref={toolsTrigger} className="icon-button toolbar-more" aria-label="More tools"><MoreHorizontal size={17} /></IconButton></DropdownMenuTrigger>
-                <DropdownMenuContent className="palette-menu" side="top" sideOffset={Math.max(12, toolbarHeight - 32)} align="end" aria-label="More tools" onCloseAutoFocus={event => { if (exportOpen || collapsed || panel) event.preventDefault(); }}>
+                <DropdownMenuContent className="palette-menu" data-previews-open={previewsOpen || undefined} side="top" sideOffset={Math.max(12, toolbarHeight - 32)} align="end" aria-label="More tools" onCloseAutoFocus={event => { if (exportOpen || collapsed || panel) event.preventDefault(); }}>
                   <DropdownMenuGroup className="mobile-tools">
                     <DropdownMenuItem onSelect={randomize}>Shuffle palette</DropdownMenuItem>
                     <DropdownMenuItem onSelect={toggleTheme}>{dark ? "Use light palette" : "Use dark palette"}</DropdownMenuItem>
@@ -861,7 +862,9 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                     <DropdownMenuSub open={previewsOpen} onOpenChange={setPreviewsOpen}>
                       <DropdownMenuSubTrigger>Previews</DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="palette-menu mobile-preview-menu" aria-label="Previews">
-                        {previewCatalog.map(site => <DropdownMenuItem asChild key={site.id}><Link prefetch={false} href={previewHref(site.path, palette, heading, body, elementRoles)}>{site.name}</Link></DropdownMenuItem>)}
+                        <DropdownMenuItem className="mobile-preview-back" onSelect={event => { event.preventDefault(); setPreviewsOpen(false); }}><ChevronLeft aria-hidden="true" />More tools</DropdownMenuItem>
+                        {["Homepages", "Dashboards"].map(category => <DropdownMenuGroup key={category}><DropdownMenuLabel>{category}</DropdownMenuLabel>{previewCatalog.filter(site => site.category === category).map(site => <DropdownMenuItem asChild key={site.id}><Link prefetch={false} href={previewHref(site.path, palette, heading, body, elementRoles)}>{site.name}</Link></DropdownMenuItem>)}</DropdownMenuGroup>)}
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem asChild><Link prefetch={false} href={previewHref("/", palette, heading, body, elementRoles)}>All sites</Link></DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>

@@ -1263,3 +1263,15 @@ body:has(.studio[data-comparison-toolbar]) .clipboard-tools { display: grid; }
 @keyframes preview-loading-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .preview-loading-spinner { animation: none; } }
 .preview-loading > .icon-button:is(:hover, :focus-visible) { background: color-mix(in srgb, currentColor 10%, transparent); }
+
+/* On phones the Previews submenu replaces the More tools menu instead of overlapping it. */
+.mobile-preview-menu a[role="menuitem"] { display: flex; align-items: center; text-decoration: none; }
+.mobile-preview-menu [role="group"] > div:first-child { padding: 8px 8px 4px; font-size: 12px; line-height: 16px; color: var(--color-muted-foreground); font-weight: 400; }
+.mobile-preview-menu .mobile-preview-back { display: flex; align-items: center; gap: 8px; }
+.mobile-preview-menu .mobile-preview-back > svg { width: 16px; height: 16px; }
+.mobile-preview-menu [role="separator"] { height: 1px; margin: 4px 0; background: var(--color-border); }
+@media (max-width: 1200px) {
+  [data-radix-popper-content-wrapper]:has(> .palette-menu[data-previews-open]) { visibility: hidden; }
+  [data-radix-popper-content-wrapper]:has(> .palette-menu.mobile-preview-menu) { visibility: visible; bottom: var(--tools-menu-bottom, calc(var(--keyboard-inset, 0px) + var(--toolbar-height, 60px) + 16px)) !important; }
+  .mobile-preview-menu { max-height: calc(var(--visible-height, 100dvh) - var(--toolbar-height, 60px) - 24px - env(safe-area-inset-bottom)); }
+}
