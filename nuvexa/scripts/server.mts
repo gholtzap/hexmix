@@ -1,5 +1,6 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import type {CapturedAsset} from '../../scripts/lib/assets.mts';
+import { previewCacheControl } from '../../scripts/lib/preview-cache.mts';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -23,7 +24,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const send = (status: number, body: string | Uint8Array) => {
-      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : body);
     };
     try {
@@ -54,7 +55,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (!info.isFile()) return send(404, 'Not found');
       if (file.endsWith('.html')) {
         const body = (await readFile(path, 'utf8')).replace('<head>', '<head><script type="importmap">{"imports":{"https://framer.com/edit/init.mjs":"/framer-editor-bar.js"}}</script>').replace('</head>', '<script src="/color-bridge.js" defer></script></head>').replaceAll('http://127.0.0.1:3000', '').replaceAll('/assets/framerusercontent.com/', '/render-assets/nuvexa/assets/framerusercontent.com/').replaceAll('/subpages.', '/render-assets/nuvexa/subpages.');
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': previewCacheControl(req.method, 200, 'text/html') });
         return res.end(req.method === 'HEAD' ? undefined : body);
       }
       let start = 0, end = info.size - 1, status = 200;
@@ -80,7 +81,7 @@ export async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           res.setHeader('Content-Range', `bytes ${start}-${end}/${info.size}`);
         }
       }
-      res.writeHead(status, { 'Content-Length': Math.max(0, end - start + 1) });
+      res.writeHead(status, { 'Content-Length': Math.max(0, end - start + 1), 'Cache-Control': previewCacheControl(req.method, status, String(res.getHeader('Content-Type'))) });
       if (req.method === 'HEAD' || info.size === 0) return res.end();
       await pipeline(createReadStream(path, { start, end }), res);
     } catch (error) {
