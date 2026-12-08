@@ -649,7 +649,10 @@ export function createImages(host: ImageHost) {
     };
     const list: (string | null)[] = [];
     if (el instanceof HTMLImageElement) {
-      list.push(absolute(el.currentSrc || el.getAttribute("src")));
+      // A page can draw an image from CSS content, such as a sharper picture for dense screens;
+      // that picture is the one on screen. The extension's own copy leads back to its picture.
+      const content = getComputedStyle(el).content.match(/^url\("(.+)"\)$/)?.[1];
+      list.push(absolute(content ?? (el.currentSrc || el.getAttribute("src"))));
     } else if (el.localName === "use") {
       const value = pageValue(el, "href");
       list.push(absolute(value?.split("#")[0] ?? null));

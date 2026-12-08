@@ -154,6 +154,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
 .menu.open::before { content: ""; display: block; width: 64px; height: 64px; background-image: url("img/flat.png?pseudo"); }
 .later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
+.dense { content: url("img/flat.png?dense"); }
 .tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
 </style></head><body><main>
@@ -174,6 +175,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="srcset" srcset="/img/logo.svg?one 1x, data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3Crect%20width='10'%20height='10'%20fill='%232563eb'/%3E%3C/svg%3E 2x" width="100" height="40" alt="">
 <div id="cssbg" class="cssbg"></div>
 <div id="tiled" class="tiled"></div>
+<img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
 <span id="before" class="before"></span>
@@ -679,6 +681,9 @@ try {
   assert.equal(frames.loops, Infinity, 'The animation still loops');
   assert.equal(frames.duration, 200_000, 'Frame timing is kept');
   near(frames.second, palette.primary, 'Animated graphic, second frame', 6);
+  // An image the page draws from CSS content is recolored from that picture, not its src.
+  await recolored('#dense');
+  near(await pixelOf(pics, '#dense', 0.2, 0.5), palette.primary, 'Image drawn from CSS content', 6);
   // A graphic wider than the largest redraw is recolored at a smaller size.
   await recolored('#wide');
   near(await pixelOf(pics, '#wide', 0.2, 0.5), palette.primary, 'Very wide graphic', 6);
@@ -839,6 +844,7 @@ try {
   assert.equal(await pics.locator('#logo').getAttribute('src'), originalSrc);
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x');
   assert.equal(await pics.locator('#logo').evaluate(el => getComputedStyle(el).content), 'normal', 'Images are drawn from their own pictures again');
+  assert.match(await pics.locator('#dense').evaluate(el => getComputedStyle(el).content), /img\/flat\.png\?dense/, 'The page’s own CSS content comes back');
   for (const id of ['#logocopy', '#photocopy', '#lastcopy']) {
     assert.equal(await pics.locator(id).evaluate(el => getComputedStyle(el).content), 'normal', `${id} is drawn from its own picture`);
     assert.equal(await pics.locator(id).evaluate(el => getComputedStyle(el).filter), 'none', `${id} loses the photo tone`);
