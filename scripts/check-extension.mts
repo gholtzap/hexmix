@@ -109,6 +109,10 @@ const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
 let seed = 7;
 const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
 const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
+// A shaded icon (a circle shaded across both directions) and a photo cut out in the same circle.
+const inCircle = (x: number, y: number) => (x - 31.5) ** 2 + (y - 31.5) ** 2 <= 28 ** 2;
+const shadedPNG = png(64, 64, (x, y) => inCircle(x, y) ? [20 + x * 1.5, 80 + y * 1.6, 235, 255].map(Math.round) as [number, number, number, number] : [0, 0, 0, 0]);
+const cutoutPNG = png(64, 64, (x, y) => inCircle(x, y) ? [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number] : [0, 0, 0, 0]);
 // An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
 const flatFrame = (mirror: boolean) => png(64, 64, (x, y) => (mirror ? x >= 34 : x < 30) ? [37, 99, 235, 255] : [255, 255, 255, 255]);
 const animatedPNG = (() => {
@@ -161,6 +165,8 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
 <img id="animated" src="/img/animated.png" width="64" height="64" alt="">
+<img id="shaded" src="/img/shaded.png" width="64" height="64" alt="">
+<img id="cutout" src="/img/cutout.png" width="64" height="64" alt="">
 <img id="huge" src="/img/huge.png" width="96" height="64" alt="">
 <picture><source srcset="/img/flat.png?a 1x, /img/flat.png?b 2x"><img id="pic" src="/img/flat.png?c" width="64" height="64" alt=""></picture>
 <picture><source media="(min-width: 800px)" srcset="/img/flat.png?wide"><img id="art" src="/img/white.png?narrow" width="64" height="64" alt=""></picture>
@@ -197,6 +203,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
+    if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
+    if (path === '/img/cutout.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(cutoutPNG); }
     // Sent with a generic type, as some servers do.
     if (path === '/img/animated.png') { res.writeHead(200, {'content-type': 'application/octet-stream'}); return res.end(animatedPNG); }
     if (path === '/img/wide.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(widePNG); }
@@ -633,6 +641,10 @@ try {
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x', 'Picture sources keep their addresses');
   assert.equal(await pics.evaluate(() => (document.getElementById('logo') as HTMLImageElement).src), `${site.url}/img/logo.svg`, 'Scripts read the page’s own address');
   // A narrower window picks another source, which is recolored in turn.
+  // A shaded icon is recolored; a photo cut out on a see-through background is not.
+  await recolored('#shaded');
+  assert(distance(await pixelOf(pics, '#shaded', 0.5, 0.5), '#4483eb') > 20, 'The shaded icon changes color');
+  assert.equal(await pics.locator('#cutout').evaluate(el => getComputedStyle(el).content), 'normal', 'A cut-out photo is not recolored as a graphic');
   // An animated graphic is recolored frame by frame and still animates.
   await recolored('#animated');
   near(await pixelOf(pics, '#animated', 0.2, 0.5), palette.primary, 'Animated graphic, first frame', 6);
@@ -745,7 +757,7 @@ try {
   assert.equal(await photosButton.getAttribute('aria-pressed'), 'false');
   await photosButton.click();
   assert.equal(await photosButton.getAttribute('aria-pressed'), 'true');
-  for (const selector of ['#photo', '#video', '#canvas', '#blockedimg', '#huge'])
+  for (const selector of ['#photo', '#video', '#canvas', '#blockedimg', '#huge', '#cutout'])
     await pics.waitForFunction(s => getComputedStyle(document.querySelector(s)!).filter.includes('hexmix-photo'), selector, {timeout: 8000})
       .catch(async e => { throw new Error(`${selector} is not toned: ${await pics.evaluate(() => ['#photo', '#video', '#canvas', '#blockedimg'].map(s => s + ' ' + getComputedStyle(document.querySelector(s)!).filter).join(' | '))}`, {cause: e}); });
   assert.doesNotMatch(await pics.locator('#flat').evaluate(el => getComputedStyle(el).filter), /hexmix/, 'Recolored graphics are not toned');
