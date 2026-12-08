@@ -788,7 +788,24 @@ function restyle(el: Element) {
   fixElement(el);
 }
 
+/**
+ * The page observer's attribute filter can't name xlink:href, so SVG pictures are watched one by
+ * one for a page swapping the picture they show.
+ */
+let xlinkWatcher: MutationObserver | null = null;
+let xlinkWatched = new WeakSet<Element>();
+function watchXlink(el: Element) {
+  if (!(el instanceof SVGElement) || !el.matches("image, use, feImage") || xlinkWatched.has(el)) return;
+  xlinkWatcher ??= new MutationObserver((records) => {
+    if (!applied) return;
+    for (const r of records) if (r.attributeNamespace === "http://www.w3.org/1999/xlink" && r.attributeName === "href") images.changed(r.target as Element, "xlink:href");
+  });
+  xlinkWatched.add(el);
+  xlinkWatcher.observe(el, { attributes: true });
+}
+
 function fixElement(el: Element) {
+  watchXlink(el);
   unclone(el);
   urlPending = false;
   withURLs(document.baseURI, true, () => fixColors(el));
@@ -1075,6 +1092,8 @@ function resetNow() {
   generation++;
   observer?.disconnect();
   observer = null;
+  xlinkWatcher?.disconnect();
+  xlinkWatched = new WeakSet();
   themeObserver?.disconnect();
   themeObserver = null;
   observed = new WeakSet();

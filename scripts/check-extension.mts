@@ -141,6 +141,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
 <div id="menu" class="menu"></div>
+<svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
 <img id="huge" src="/img/huge.png" width="96" height="64" alt="">
@@ -643,6 +644,12 @@ try {
   assert(ratio(heroText, heroAverage) >= 4.4, `Text on a recolored CSS picture is readable: ${heroText} on ${heroAverage}`);
   // An element added later that uses a rule whose picture wasn't needed before is recolored.
   await pics.evaluate(() => document.querySelector('main')!.append(Object.assign(document.createElement('div'), {id: 'laterbg', className: 'later-bg'})));
+  // An SVG picture set with xlink:href is recolored, and so is the one the page swaps in.
+  const xlinkOf = () => pics.evaluate(() => document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')!);
+  await pics.waitForFunction(() => document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')!.startsWith('blob:'), null, {timeout: 8000});
+  const firstCopy = await xlinkOf();
+  await pics.evaluate(() => document.querySelector('#svgpic image')!.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '/img/white.png?xlink'));
+  await pics.waitForFunction(first => { const href = document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')!; return href.startsWith('blob:') && href !== first; }, firstCopy, {timeout: 8000});
   // A ::before icon whose rule matches only once the page adds a class.
   await pics.evaluate(() => document.getElementById('menu')!.classList.add('open'));
   await pics.waitForFunction(() => getComputedStyle(document.getElementById('menu')!, '::before').backgroundImage.includes('blob:'), null, {timeout: 8000});
@@ -756,6 +763,7 @@ try {
   assert.equal(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), 'brightness(0) invert(1) drop-shadow(rgb(0, 0, 0) 0px 0px 1px)', 'Silhouette filter is restored');
   assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('cssbg')!).backgroundImage), /blob:/, 'CSS picture is restored');
   assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('menu')!, '::before').backgroundImage), /blob:/, 'The ::before picture is restored');
+  assert.equal(await pics.evaluate(() => document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')), '/img/white.png?xlink', 'The page’s swapped SVG picture is restored');
   await pics.close();
 
   // A page that refuses blob: documents in <object> gets the recolored SVG as a data: URL instead,
