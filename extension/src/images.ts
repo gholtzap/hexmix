@@ -83,7 +83,8 @@ export function createImages(host: ImageHost) {
   const filters = new Map<Document | ShadowRoot, SVGSVGElement>();
   /** Flat colors that silhouette filters draw, per root. */
   const fills = new Map<Document | ShadowRoot, Set<string>>();
-  const waiting = new Set<Element>();
+  /** Elements being handled, with the pass that handles them; a pass from before a reset doesn't hold up the next one. */
+  const waiting = new Map<Element, number>();
   /**
    * Images drawn from a recolored copy through CSS content, which leaves src and srcset alone:
    * page scripts still read the real address, and the browser still picks responsive sizes.
@@ -507,8 +508,8 @@ export function createImages(host: ImageHost) {
       el.addEventListener("load", () => { if (run === generation) void handle(el); }, { once: true });
       return;
     }
-    if (waiting.has(el)) return;
-    waiting.add(el);
+    if (waiting.get(el) === run) return;
+    waiting.set(el, run);
     try {
       if (el.localName === "use") return await handleUse(el, run);
       const [url] = urlsOf(el);
@@ -526,7 +527,7 @@ export function createImages(host: ImageHost) {
       tone(el, false);
       await swap(el, url, done.url, run);
     } finally {
-      waiting.delete(el);
+      if (waiting.get(el) === run) waiting.delete(el);
     }
   }
 
