@@ -194,6 +194,8 @@ const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c0
 // A plain page for checking the dock's own interface.
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
+// A gray page whose only color is its logo.
+const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
@@ -234,6 +236,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
       res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
       return res.end(cspPage);
     }
+    if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
@@ -849,6 +852,18 @@ try {
   assert.equal(await pics.evaluate(() => document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')), '/img/white.png?xlink', 'The page’s swapped SVG picture is restored');
   await pics.close();
 
+  // On a gray page, the logo's own colors still take the palette's brand colors.
+  {
+    const gray = await context.newPage();
+    gray.on('pageerror', e => errors.push(e.message));
+    await gray.goto(`${site.url}/neutral`);
+    await openDock(context, gray);
+    await gray.waitForFunction(() => getComputedStyle(document.getElementById('logo')!).content.includes('blob:'), null, {timeout: 8000});
+    near(await pixelOf(gray, '#logo', 0.2, 0.5), blueHour.primary, 'Logo on a gray page', 12);
+    await dockOf(gray).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(gray).waitFor({state: 'detached'});
+    await gray.close();
+  }
   // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
   {
     const strict = await context.newPage();

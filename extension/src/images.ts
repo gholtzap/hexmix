@@ -9,9 +9,9 @@ export type ImageHost = {
   /** Palette colors for a picture's own colors, most used first. */
   mapColors(colors: RGBA[], weights: number[]): RGBA[];
   /** Recolors one CSS value, such as an SVG fill. */
-  value(value: string, prop: string): string;
+  value(value: string, prop: string, map?: ColorMap): string;
   /** Recolors the color declarations of a style, such as a rule in an SVG's own stylesheet. */
-  style(style: CSSStyleDeclaration): void;
+  style(style: CSSStyleDeclaration, map?: ColorMap): void;
   /** Changes whenever the color mapping does. */
   key(): string;
   /** Dark, brand and light colors of the palette, for toning photos. */
@@ -35,6 +35,9 @@ type Result =
   | { kind: "photo" }
   | { kind: "unreadable"; origin: string | null }
   | { kind: "skip" };
+
+/** A color's replacement, or null to keep it. */
+export type ColorMap = (color: RGBA) => RGBA | null;
 
 type Source =
   | { kind: "svg"; text: string; url: string }
@@ -432,22 +435,53 @@ export function createImages(host: ImageHost) {
     const root = doc.documentElement;
     // Masks and clip paths shape other elements by their lightness, so they keep their colors.
     const shaping = (el: Element) => !!el.closest("mask, clipPath");
-    for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
-      if (el.localName === "style") {
-        el.textContent = recolorCSS(el.textContent ?? "");
-        continue;
+    const elements = [root, ...Array.from(root.querySelectorAll("*"))];
+    // Shapes with no color of their own draw black; that black follows the palette too.
+    const implicitBlack = standalone && !root.hasAttribute("fill") && !root.style?.getPropertyValue("fill");
+    const blackColor = standalone && !root.hasAttribute("color") && !root.style?.getPropertyValue("color");
+    // The picture's colors are mapped together, as a raster graphic's are, so a logo on a page with
+    // no brand colors of its own still takes the palette's brand colors.
+    const counts = new Map<string, { color: RGBA; n: number }>();
+    const keyOf = (c: RGBA) => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)}`;
+    const collect: ColorMap = (c) => {
+      const key = keyOf(c);
+      const entry = counts.get(key) ?? { color: { ...c, a: 1 }, n: 0 };
+      entry.n++;
+      counts.set(key, entry);
+      return null;
+    };
+    const walk = (map: ColorMap, write: boolean) => {
+      for (const el of elements) {
+        if (el.localName === "style") {
+          const next = recolorCSS(el.textContent ?? "", map);
+          if (write) el.textContent = next;
+          continue;
+        }
+        if (shaping(el)) continue;
+        for (const attr of svgColorAttrs) {
+          const value = el.getAttribute(attr);
+          if (!value) continue;
+          const next = host.value(value, attr, map);
+          if (write && next !== value) el.setAttribute(attr, next);
+        }
+        const style = (el as SVGElement).style;
+        if (style?.length) host.style(style, map);
       }
-      if (shaping(el)) continue;
-      for (const attr of svgColorAttrs) {
-        const value = el.getAttribute(attr);
-        if (!value) continue;
-        const next = host.value(value, attr);
-        if (next !== value) el.setAttribute(attr, next);
-      }
-      const style = (el as SVGElement).style;
-      if (style?.length) host.style(style);
-      // A document shown in an <object> can load other files; its links must not depend on where it came from.
-      if (base) {
+    };
+    walk(collect, false);
+    if (implicitBlack || blackColor) collect({ r: 0, g: 0, b: 0, a: 1 });
+    const found = [...counts.values()];
+    const total = found.reduce((sum, entry) => sum + entry.n, 0) || 1;
+    const targets = host.mapColors(found.map((entry) => entry.color), found.map((entry) => entry.n / total));
+    const mapped = new Map(found.map((entry, i) => [keyOf(entry.color), targets[i]]));
+    const map: ColorMap = (c) => {
+      const target = mapped.get(keyOf(c));
+      return target ? { ...target, a: c.a } : null;
+    };
+    walk(map, true);
+    // A document shown in an <object> can load other files; its links must not depend on where it came from.
+    if (base) {
+      for (const el of elements) {
         for (const name of ["href", "src"]) {
           const value = el.getAttribute(name) ?? (name === "href" ? el.getAttributeNS(xlink, "href") : null);
           if (!value || /^(#|data:|blob:|[a-z][a-z0-9+.-]*:)/i.test(value)) continue;
@@ -458,11 +492,10 @@ export function createImages(host: ImageHost) {
         }
       }
     }
-    // Shapes with no color of their own draw black; that black follows the palette too.
     if (standalone) {
-      const black = host.value("#000000", "fill");
-      if (!root.hasAttribute("fill") && !root.style?.getPropertyValue("fill")) root.setAttribute("fill", black);
-      if (!root.hasAttribute("color") && !root.style?.getPropertyValue("color")) root.setAttribute("color", black);
+      const black = host.value("#000000", "fill", map);
+      if (implicitBlack) root.setAttribute("fill", black);
+      if (blackColor) root.setAttribute("color", black);
       for (const mask of Array.from(root.querySelectorAll("mask"))) {
         if (!mask.hasAttribute("fill")) mask.setAttribute("fill", "#000");
         if (!mask.hasAttribute("color")) mask.setAttribute("color", "#000");
@@ -471,13 +504,13 @@ export function createImages(host: ImageHost) {
   }
 
   /** Recolors a stylesheet's text by parsing it, so names like `.text-white` stay untouched. */
-  function recolorCSS(css: string) {
+  function recolorCSS(css: string, map?: ColorMap) {
     try {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(css);
       const walk = (list: CSSRuleList) => {
         for (const rule of Array.from(list)) {
-          if ("style" in rule && rule.style instanceof CSSStyleDeclaration) host.style(rule.style);
+          if ("style" in rule && rule.style instanceof CSSStyleDeclaration) host.style(rule.style, map);
           if ("cssRules" in rule && rule.cssRules) walk(rule.cssRules as CSSRuleList);
         }
       };
