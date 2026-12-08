@@ -113,6 +113,9 @@ const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 3
 const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
 // A shaded icon (a circle shaded across both directions) and a photo cut out in the same circle.
 const inCircle = (x: number, y: number) => (x - 31.5) ** 2 + (y - 31.5) ** 2 <= 28 ** 2;
+// Line art on a dark square: a gray used enough to count as one of its colors, and a few lighter
+// pixels, like the bright core of a thin line, used too little to count.
+const ringPNG = png(160, 160, (x, y) => y < 5 ? [160, 160, 160, 255] : y === 150 && x <= 30 ? [240, 240, 240, 255] : [16, 16, 16, 255]);
 const shadedPNG = png(64, 64, (x, y) => inCircle(x, y) ? [20 + x * 1.5, 80 + y * 1.6, 235, 255].map(Math.round) as [number, number, number, number] : [0, 0, 0, 0]);
 const cutoutPNG = png(64, 64, (x, y) => inCircle(x, y) ? [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number] : [0, 0, 0, 0]);
 // An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
@@ -177,6 +180,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
 <div style="width:0;height:0;overflow:hidden"><img id="wideauto" src="/img/wide.png?auto" alt=""></div>
 <img id="animated" src="/img/animated.png" width="64" height="64" alt="">
+<img id="ring" src="/img/ring.png" width="160" height="160" alt="">
 <img id="shaded" src="/img/shaded.png" width="64" height="64" alt="">
 <img id="cutout" src="/img/cutout.png" width="64" height="64" alt="">
 <img id="huge" src="/img/huge.png" width="96" height="64" alt="">
@@ -242,6 +246,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
+    if (path === '/img/ring.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(ringPNG); }
     if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
     if (path === '/img/cutout.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(cutoutPNG); }
     // Sent with a generic type, as some servers do.
@@ -682,6 +687,10 @@ try {
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x', 'Picture sources keep their addresses');
   assert.equal(await pics.evaluate(() => (document.getElementById('logo') as HTMLImageElement).src), `${site.url}/img/logo.svg`, 'Scripts read the page’s own address');
   // A narrower window picks another source, which is recolored in turn.
+  // Thin lines in a logo stay clear of its background.
+  await recolored('#ring');
+  const ringBack = await pixelOf(pics, '#ring', 0.5, 0.5), ringGray = await pixelOf(pics, '#ring', 0.5, 2.5 / 160), ringCore = await pixelOf(pics, '#ring', 15.5 / 160, 150.5 / 160);
+  assert(ratio(ringBack, ringCore) >= ratio(ringBack, ringGray), `A line's light core stays further from the background than its gray edge: ${ringCore}, ${ringGray} on ${ringBack}`);
   // A shaded icon is recolored; a photo cut out on a see-through background is not.
   await recolored('#shaded');
   assert(distance(await pixelOf(pics, '#shaded', 0.5, 0.5), '#4483eb') > 20, 'The shaded icon changes color');

@@ -3,7 +3,8 @@
 // video, animations and pictures the extension can't read get a tone filter instead, only
 // when the user turns photos on, because toning a photo changes what it shows.
 
-import { toOklab, type RGBA } from "./color.ts";
+import { contrast } from "../../browser/public/palette-contrast.ts";
+import { fromOklab, hex, toOklab, type RGBA } from "./color.ts";
 
 export type ImageHost = {
   /** Palette colors for a picture's own colors, most used first. */
@@ -342,6 +343,31 @@ export function createImages(host: ImageHost) {
     return { kind: "photo" };
   }
 
+  /**
+   * The palette's colors for a graphic's colors. The page's grays follow one ramp from its background
+   * to its text, which can squeeze the grays of line art together; a gray that loses most of its
+   * contrast with the graphic's main color keeps its distance in lightness from it instead.
+   */
+  function targetsFor(graphic: Graphic) {
+    const targets = host.mapColors(graphic.centers, graphic.weights);
+    const main = graphic.weights.indexOf(Math.max(...graphic.weights));
+    const gray = (c: RGBA) => { const lab = toOklab(c); return Math.hypot(lab.a, lab.b) < 0.04; };
+    if (main === -1 || !gray(graphic.centers[main])) return targets;
+    const from = graphic.centers[main], to = targets[main];
+    const [before, after] = [toOklab(from).L, toOklab(to).L];
+    // A dark picture turned light, or a light one turned dark, turns its other grays the other way too.
+    const direction = (before < 0.5) === (after < 0.5) ? 1 : -1;
+    return targets.map((target, i) => {
+      const color = graphic.centers[i];
+      if (i === main || !gray(color)) return target;
+      const was = contrast(hex(from), hex(color)), now = contrast(hex(to), hex(target));
+      if (now >= was * 0.7) return target;
+      const lab = toOklab(target);
+      const L = Math.min(1, Math.max(0, after + direction * (toOklab(color).L - before)));
+      return fromOklab({ L, a: lab.a, b: lab.b }, target.a);
+    });
+  }
+
   async function recolorRaster(blob: Blob, graphic: Graphic) {
     let bitmap = await createImageBitmap(blob);
     const natural = [bitmap.width, bitmap.height];
@@ -360,7 +386,7 @@ export function createImages(host: ImageHost) {
       const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
       context.drawImage(bitmap, 0, 0);
       const image = context.getImageData(0, 0, width, height);
-      const targets = host.mapColors(graphic.centers, graphic.weights);
+      const targets = targetsFor(graphic);
       const average = remap(image.data, graphic.centers, targets);
       context.putImageData(image, 0, 0);
       let out = await context.canvas.convertToBlob({ type: "image/png" });
@@ -390,7 +416,7 @@ export function createImages(host: ImageHost) {
       await decoder.completed;
       const count = track?.frameCount ?? 0;
       if (count < 1) return null;
-      const targets = host.mapColors(graphic.centers, graphic.weights);
+      const targets = targetsFor(graphic);
       const frames: { png: Uint8Array; delay: number }[] = [];
       let average: RGBA | null = null;
       for (let i = 0; i < count; i++) {
@@ -1451,8 +1477,21 @@ function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA 
         if (d < d1) { second = first; d2 = d1; first = k; d1 = d; }
         else if (d < d2) { second = k; d2 = d; }
       }
-      const w1 = second === -1 || d1 + d2 === 0 ? 1 : d2 / (d1 + d2);
-      for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round(shift[first][c] * w1 + (second === -1 ? 0 : shift[second][c] * (1 - w1)));
+      // Where the pixel sits on the line from its nearest color to the next: 0 at the nearest, 1 at the next.
+      // Between the two, it blends their changes; past the nearest, as on the bright core of a thin
+      // light line around a gray center, it carries on the same way, so the picture's light-to-dark order holds.
+      let t = 0;
+      if (second !== -1) {
+        const a = centers[first], b = centers[second];
+        const dx = b.r - a.r, dy = b.g - a.g, dz = b.b - a.b, len2 = dx * dx + dy * dy + dz * dz;
+        if (len2 > 0) {
+          const along = ((cr - a.r) * dx + (cg - a.g) * dy + (cb - a.b) * dz) / len2;
+          const off = Math.hypot(cr - (a.r + along * dx), cg - (a.g + along * dy), cb - (a.b + along * dz));
+          // Off the line, like a color the picture uses too little to count, it only takes its nearest color's change.
+          t = along >= 0 ? Math.min(along, 1) : off <= 0.25 * Math.sqrt(len2) ? Math.max(along, -1) : 0;
+        }
+      }
+      for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round(shift[first][c] + (second === -1 ? 0 : t * (shift[second][c] - shift[first][c])));
     }
     data[i] = r + table[cell * 3];
     data[i + 1] = g + table[cell * 3 + 1];
