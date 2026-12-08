@@ -27,7 +27,7 @@ export default function Privacy() {
 
       <h2>What it downloads and opens</h2>
       <ul>
-        <li>When a page uses stylesheets or pictures from another domain, the extension may download them from the same address the page uses, without your cookies, so it can recolor them. Recolored pictures stay in your browser.</li>
+        <li>When a page uses stylesheets or pictures from another domain, the extension may download them from the same address the page uses so it can recolor them. Stylesheets and pictures from other sites are downloaded without your cookies. A picture from another address of the site you are on, such as your profile picture on the site’s image server, is downloaded with that site’s cookies, as the page itself downloads it. Recolored pictures stay in your browser.</li>
         <li>Open in Hexmix opens hexmix.dev with your palette and fonts in the link.</li>
       </ul>
 
