@@ -135,6 +135,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
 .menu.open::before { content: ""; display: block; width: 64px; height: 64px; background-image: url("img/flat.png?pseudo"); }
 .later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
+.tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
 </style></head><body><main>
 <span class="btn">Brand</span>
@@ -149,6 +150,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <picture><source media="(min-width: 800px)" srcset="/img/flat.png?wide"><img id="art" src="/img/white.png?narrow" width="64" height="64" alt=""></picture>
 <img id="srcset" srcset="/img/logo.svg?one 1x, data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3Crect%20width='10'%20height='10'%20fill='%232563eb'/%3E%3C/svg%3E 2x" width="100" height="40" alt="">
 <div id="cssbg" class="cssbg"></div>
+<div id="tiled" class="tiled"></div>
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
 <span id="before" class="before"></span>
@@ -740,6 +742,22 @@ try {
   }, [blueHour.accent], {timeout: 8000});
   await picsDock.getByRole('toolbar').waitFor();
   // The color panel stays open after picking.
+  await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
+  // Picking from a CSS picture follows its size, position and repeat: 110px in is 4px into the third blue tile.
+  await picsDock.getByRole('button', {name: 'Click an element to use Accent'}).click();
+  await pics.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
+  const tileBox = (await pics.locator('#tiled').boundingBox())!;
+  await pics.mouse.click(tileBox.x + 110, tileBox.y + 10);
+  await pics.waitForFunction(async ([expected]) => {
+    const url = getComputedStyle(document.getElementById('tiled')!).backgroundImage.match(/url\("([^"]+)/)?.[1];
+    if (!url?.startsWith('blob:')) return false;
+    const probe = new Image(); probe.src = url; try { await probe.decode(); } catch { return false; }
+    const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!;
+    c.drawImage(probe, 0, 0);
+    const [r, g, b] = c.getImageData(10, 20, 1, 1).data;
+    const [x, y, z] = [1, 3, 5].map(i => parseInt(expected.slice(i, i + 2), 16));
+    return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 6;
+  }, [blueHour.accent], {timeout: 8000});
   await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
   await pics.keyboard.press('Escape');
   await pics.screenshot({path: `${out}/images.png`});

@@ -1213,10 +1213,22 @@ function originalColorOf(el: Element) {
 
 /** The original color of a recolored picture under the pointer, such as a logo's brand color. */
 async function pictureColorAt(el: Element, x: number, y: number) {
-  if (!el.matches("img, input[type=image], image")) return null;
   try {
-    const color = await images.colorAt(el, x, y);
-    return color ? hex(color) : null;
+    if (el.matches("img, input[type=image], image")) {
+      const color = await images.colorAt(el, x, y);
+      return color ? hex(color) : null;
+    }
+    // A CSS picture: the element's own, or one showing through from behind it, such as a hero banner.
+    for (let node: Element | null = el; node; node = visualParent(node)) {
+      const style = getComputedStyle(node);
+      if (style.backgroundImage.includes("url(")) {
+        const color = await images.colorAt(node, x, y);
+        if (color) return hex(color);
+      }
+      // Text and solid backgrounds are picked by their own color.
+      if ((node === el && hasText(el)) || (parseColor(style.backgroundColor)?.a ?? 0) > 0.5) return null;
+    }
+    return null;
   } catch {
     return null;
   }

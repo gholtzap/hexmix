@@ -881,29 +881,48 @@ export function createImages(host: ImageHost) {
   // ---------- Picking ----------
 
   /** The picture's original color under a point on the screen, for picking a color from a logo. */
+  /**
+   * The original color of the picture under a point: an image's own picture, placed by object-fit
+   * and object-position, or the top CSS background picture, placed by background-size, -position,
+   * -origin and -repeat.
+   */
   async function colorAt(el: Element, x: number, y: number): Promise<RGBA | null> {
-    const url = urlsOf(el)[0];
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    const image = el.matches("img, input[type=image], image");
+    let url: string | undefined, layer = 0;
+    if (image) url = urlsOf(el)[0];
+    else {
+      const layers = splitLayers(style.backgroundImage);
+      layer = layers.findIndex((value) => /^url\(/i.test(value));
+      const raw = layer === -1 ? null : layers[layer].match(/^url\(\s*["']?(.*?)["']?\s*\)$/i)?.[1];
+      if (raw) url = originalOf(new URL(raw, document.baseURI).href);
+    }
     if (!url) return null;
     const found = await source(url);
-    let drawable: CanvasImageSource | null = null;
+    let drawable: ImageBitmap | HTMLImageElement | null = null;
     let width = 0, height = 0;
     if (found.kind === "raster") {
       const bitmap = await createImageBitmap(found.blob);
       [drawable, width, height] = [bitmap, bitmap.width, bitmap.height];
     } else if (found.kind === "svg") {
-      const image = new Image();
-      image.src = URL.createObjectURL(new Blob([found.text], { type: "image/svg+xml" }));
-      try { await image.decode(); } catch { return null; } finally { URL.revokeObjectURL(image.src); }
-      const box = el.getBoundingClientRect();
-      [drawable, width, height] = [image, Math.max(1, Math.round(box.width)), Math.max(1, Math.round(box.height))];
+      const picture = new Image();
+      picture.src = URL.createObjectURL(new Blob([found.text], { type: "image/svg+xml" }));
+      try { await picture.decode(); } catch { return null; } finally { URL.revokeObjectURL(picture.src); }
+      // An SVG without its own size fills the box it is drawn in.
+      [drawable, width, height] = [picture, picture.naturalWidth || Math.max(1, Math.round(box.width)), picture.naturalHeight || Math.max(1, Math.round(box.height))];
     }
     if (!drawable) return null;
-    const box = el.getBoundingClientRect();
-    const px = ((x - box.left) / box.width) * width, py = ((y - box.top) / box.height) * height;
-    const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
-    context.drawImage(drawable, -Math.floor(px), -Math.floor(py), width, height);
-    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-    return a < 128 ? null : { r, g, b, a: 1 };
+    try {
+      const at = image ? placeImage(el, style, box, width, height, x, y) : placeBackground(style, box, layer, width, height, x, y);
+      if (!at) return null;
+      const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(drawable, -Math.floor(at[0]), -Math.floor(at[1]), width, height);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return a < 128 ? null : { r, g, b, a: 1 };
+    } finally {
+      if (drawable instanceof ImageBitmap) drawable.close();
+    }
   }
 
   return { drawable, begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => made.has(url) };
@@ -919,6 +938,87 @@ export function createImages(host: ImageHost) {
       running < parallel ? start() : queue.push(start);
     });
   }
+}
+
+/** The layers of a computed background value, top first. */
+function splitLayers(value: string) {
+  const layers: string[] = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    else if (value[i] === ")") depth--;
+    else if (value[i] === "," && depth === 0) { layers.push(value.slice(from, i).trim()); from = i + 1; }
+  }
+  layers.push(value.slice(from).trim());
+  return layers;
+}
+
+/** A length or percentage of `whole`; null for auto. Simple calc() sums of the two are understood. */
+function lengthOf(token: string, whole: number): number | null {
+  token = token.trim();
+  if (!token || token === "auto") return null;
+  const sum = token.match(/^calc\((.*)\)$/i)?.[1];
+  if (sum) return sum.split(/\s+(?=[+-]\s)/).reduce((total, part) => {
+    const [, sign, rest] = part.match(/^([+-])?\s*(.*)$/)!;
+    return total + (sign === "-" ? -1 : 1) * (lengthOf(rest, whole) ?? 0);
+  }, 0);
+  return token.endsWith("%") ? (parseFloat(token) / 100) * whole : parseFloat(token) || 0;
+}
+
+/** Where a point falls in a picture of `width` by `height` pixels drawn at `size` and `offset` in `area`. */
+function pixelIn(area: DOMRect, size: [number, number], offset: [number, number], repeat: [boolean, boolean], width: number, height: number, x: number, y: number): [number, number] | null {
+  let lx = x - area.left - offset[0], ly = y - area.top - offset[1];
+  const [w, h] = size;
+  if (!(w > 0) || !(h > 0)) return null;
+  if (repeat[0]) lx = ((lx % w) + w) % w;
+  if (repeat[1]) ly = ((ly % h) + h) % h;
+  if (lx < 0 || ly < 0 || lx >= w || ly >= h) return null;
+  return [(lx / w) * width, (ly / h) * height];
+}
+
+/** The box a picture is placed in: the border, padding or content box. */
+function boxOf(style: CSSStyleDeclaration, box: DOMRect, which: string) {
+  const side = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
+  const inset = (kind: "border" | "padding") => kind === "border"
+    ? [side("border-top-width"), side("border-right-width"), side("border-bottom-width"), side("border-left-width")]
+    : [side("padding-top"), side("padding-right"), side("padding-bottom"), side("padding-left")];
+  const cut = which === "border-box" ? [0, 0, 0, 0] : which === "padding-box" ? inset("border") : inset("border").map((v, i) => v + inset("padding")[i]);
+  return new DOMRect(box.left + cut[3], box.top + cut[0], Math.max(0, box.width - cut[1] - cut[3]), Math.max(0, box.height - cut[0] - cut[2]));
+}
+
+function placeImage(el: Element, style: CSSStyleDeclaration, box: DOMRect, width: number, height: number, x: number, y: number) {
+  const area = el instanceof SVGElement ? box : boxOf(style, box, "content-box");
+  const fit = style.objectFit;
+  const contain = Math.min(area.width / width, area.height / height), cover = Math.max(area.width / width, area.height / height);
+  const k = fit === "contain" ? contain : fit === "cover" ? cover : fit === "none" ? 1 : fit === "scale-down" ? Math.min(1, contain) : 0;
+  const size: [number, number] = k ? [width * k, height * k] : [area.width, area.height];
+  const [px = "50%", py = "50%"] = style.objectPosition.split(/\s+/);
+  const offset: [number, number] = [lengthOf(px, area.width - size[0]) ?? 0, lengthOf(py, area.height - size[1]) ?? 0];
+  return pixelIn(area, size, offset, [false, false], width, height, x, y);
+}
+
+function placeBackground(style: CSSStyleDeclaration, box: DOMRect, layer: number, width: number, height: number, x: number, y: number) {
+  const pickLayer = (value: string) => { const list = splitLayers(value); return list[layer % list.length] ?? ""; };
+  const area = style.backgroundAttachment.split(",")[layer]?.trim() === "fixed"
+    ? new DOMRect(0, 0, innerWidth, innerHeight)
+    : boxOf(style, box, pickLayer(style.backgroundOrigin) || "padding-box");
+  const sizeValue = pickLayer(style.backgroundSize);
+  let size: [number, number];
+  if (sizeValue === "cover" || sizeValue === "contain") {
+    const k = (sizeValue === "cover" ? Math.max : Math.min)(area.width / width, area.height / height);
+    size = [width * k, height * k];
+  } else {
+    const [a = "auto", b = "auto"] = sizeValue.split(/\s+(?![^(]*\))/);
+    let w = lengthOf(a, area.width), h = lengthOf(b, area.height);
+    if (w === null && h === null) [w, h] = [width, height];
+    else if (w === null) w = (h! * width) / height;
+    else if (h === null) h = (w * height) / width;
+    size = [w, h!];
+  }
+  const offset: [number, number] = [lengthOf(pickLayer(style.backgroundPositionX), area.width - size[0]) ?? 0, lengthOf(pickLayer(style.backgroundPositionY), area.height - size[1]) ?? 0];
+  const repeat = pickLayer(style.backgroundRepeat).split(/\s+/);
+  const across = repeat[0] === "repeat-x" ? [true, false] : repeat[0] === "repeat-y" ? [false, true] : [repeat[0], repeat[1] ?? repeat[0]].map((v) => v !== "no-repeat");
+  return pixelIn(area, size, offset, across as [boolean, boolean], width, height, x, y);
 }
 
 let running = 0;
