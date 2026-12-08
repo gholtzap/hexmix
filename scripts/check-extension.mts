@@ -164,6 +164,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
+<div style="width:0;height:0;overflow:hidden"><img id="wideauto" src="/img/wide.png?auto" alt=""></div>
 <img id="animated" src="/img/animated.png" width="64" height="64" alt="">
 <img id="shaded" src="/img/shaded.png" width="64" height="64" alt="">
 <img id="cutout" src="/img/cutout.png" width="64" height="64" alt="">
@@ -682,6 +683,9 @@ try {
   await recolored('#wide');
   near(await pixelOf(pics, '#wide', 0.2, 0.5), palette.primary, 'Very wide graphic', 6);
   near(await pixelOf(pics, '#wide', 0.8, 0.5), palette.background, 'Very wide graphic background', 6);
+  // Without a set size, it keeps its own size rather than the smaller copy's.
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('wideauto')!).content.includes('blob:'), null, {timeout: 8000});
+  assert.deepEqual(await pics.locator('#wideauto').evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]), [5000, 40], 'A very wide graphic keeps its size');
   await recolored('#art');
   near(await pixelOf(pics, '#art', 0.2, 0.5), palette.primary, 'Wide art-directed source', 6);
   await pics.setViewportSize({width: 600, height: 900});

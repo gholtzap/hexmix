@@ -303,6 +303,7 @@ export function createImages(host: ImageHost) {
 
   async function recolorRaster(blob: Blob, graphic: Graphic) {
     let bitmap = await createImageBitmap(blob);
+    const natural = [bitmap.width, bitmap.height];
     // A very large graphic is redrawn at a size still sharp on any screen.
     const scale = maxSide / Math.max(bitmap.width, bitmap.height);
     if (scale < 1) {
@@ -321,7 +322,13 @@ export function createImages(host: ImageHost) {
       const targets = host.mapColors(graphic.centers, graphic.weights);
       const average = remap(image.data, graphic.centers, targets);
       context.putImageData(image, 0, 0);
-      const url = await publish(await context.canvas.convertToBlob({ type: "image/png" }));
+      let out = await context.canvas.convertToBlob({ type: "image/png" });
+      // The smaller copy keeps the picture's own size, so an image or background sized by its picture stays the same size.
+      if (scale < 1) {
+        const [w, h] = natural;
+        out = new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image href="${await dataURL(out)}" width="${w}" height="${h}" preserveAspectRatio="none"/></svg>`], { type: "image/svg+xml" });
+      }
+      const url = await publish(out);
       return url ? { url, average } : null;
     } finally {
       bitmap.close();
