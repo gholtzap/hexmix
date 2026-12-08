@@ -244,6 +244,7 @@ export function createImages(host: ImageHost) {
       const response = await fetch(parsed.href, own ? { credentials: "include" } : { credentials: "omit", mode: "cors" });
       if (response.ok || !web) return await response.blob();
     } catch { /* blocked by CORS or offline */ }
+    if (parsed.protocol === "blob:") return fromImage(parsed.href);
     if (!web) return null;
     try {
       const reply: { type: string; data: string } | null = await globalThis.chrome?.runtime?.sendMessage({ type: "fetch-image", url: parsed.href });
@@ -252,6 +253,24 @@ export function createImages(host: ImageHost) {
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       return new Blob([bytes], { type: reply.type });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Images showing a page's blob: URL; pages often let go of the URL once the picture has loaded. */
+  const blobImages = new Map<string, WeakRef<HTMLImageElement>>();
+
+  /** A picture's pixels, read from an image already showing it. */
+  async function fromImage(url: string): Promise<Blob | null> {
+    const img = blobImages.get(url)?.deref();
+    if (!img?.isConnected || !img.complete || !img.naturalWidth) return null;
+    try {
+      const bitmap = await createImageBitmap(img);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return await canvas.convertToBlob();
     } catch {
       return null;
     }
@@ -767,6 +786,10 @@ export function createImages(host: ImageHost) {
       if (el.localName === "use") return await handleUse(el, run);
       const [url] = urlsOf(el);
       if (!url) return;
+      if (el instanceof HTMLImageElement && url.startsWith("blob:")) {
+        blobImages.set(url, new WeakRef(el));
+        if (blobImages.size > maxSources) blobImages.delete(blobImages.keys().next().value!);
+      }
       const done = await result(url, "element");
       if (run !== generation || !active || urlsOf(el)[0] !== url) return;
       if (done.kind === "unreadable" && done.origin && !/\.jpe?g(\?|#|$)/i.test(url) && visible(el)) host.blocked(done.origin);
