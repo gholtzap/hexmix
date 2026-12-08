@@ -17,6 +17,8 @@ export type ImageHost = {
   /** Dark, brand and light colors of the palette, for toning photos. */
   tones(): [RGBA, RGBA, RGBA];
   setInline(el: Element, prop: string, value: string): void;
+  /** Takes back an inline declaration the extension wrote, putting back the page's own. */
+  removeInline(el: Element, prop: string): void;
   /** A site whose pictures the extension may not read. */
   blocked(origin: string): void;
   /** Pictures that now show recolored pixels; text drawn over them is checked again. */
@@ -46,7 +48,6 @@ type Tracked = {
   attrs: Map<string, string | null>;
   /** The values the extension last wrote, to tell its own writes from the page's. */
   mine: Map<string, string | null>;
-  sources: Map<Element, { srcset: string | null; mine: string | null }>;
   /** How often the page put its own picture back after a swap. */
   fights: number;
 };
@@ -83,6 +84,12 @@ export function createImages(host: ImageHost) {
   /** Flat colors that silhouette filters draw, per root. */
   const fills = new Map<Document | ShadowRoot, Set<string>>();
   const waiting = new Set<Element>();
+  /**
+   * Images drawn from a recolored copy through CSS content, which leaves src and srcset alone:
+   * page scripts still read the real address, and the browser still picks responsive sizes.
+   */
+  const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement }>();
+  const listening = new WeakSet<Element>();
   let cssWaiting = false;
   let cssTimer = 0;
   let swappedNow: Element[] = [];
@@ -425,6 +432,16 @@ export function createImages(host: ImageHost) {
     // Pictures known to be photos get their filter at once, so it doesn't flicker on every palette.
     const known = knownKind(el);
     if (known === "photo") tone(el, true);
+    if (el instanceof HTMLImageElement) {
+      // The last recolored copy stays on screen while the one for a new palette is made.
+      const last = shown.get(el);
+      if (last && last.from === urlsOf(el)[0]) showContent(el, last.url);
+      // A new responsive size or a new src loads a new picture.
+      if (!listening.has(el)) {
+        listening.add(el);
+        el.addEventListener("load", () => { if (active && !(shown.get(el)?.from === urlsOf(el)[0])) void handle(el); });
+      }
+    }
     near.observe(el);
   }
 
@@ -468,11 +485,7 @@ export function createImages(host: ImageHost) {
     };
     const list: (string | null)[] = [];
     if (el instanceof HTMLImageElement) {
-      list.push(absolute(el.currentSrc));
-      for (const holder of [...pictureSources(el), el]) {
-        for (const candidate of parseSrcset(pageValue(holder, "srcset") ?? "")) list.push(absolute(candidate.url));
-      }
-      list.push(absolute(pageValue(el, "src")));
+      list.push(absolute(el.currentSrc || el.getAttribute("src")));
     } else if (el.localName === "use") {
       const value = pageValue(el, "href");
       list.push(absolute(value?.split("#")[0] ?? null));
@@ -481,9 +494,6 @@ export function createImages(host: ImageHost) {
     }
     return [...new Set(list.filter((url): url is string => !!url && !url.startsWith("about:")))];
   }
-
-  const pictureSources = (img: HTMLImageElement) =>
-    img.parentElement instanceof HTMLPictureElement ? Array.from(img.parentElement.querySelectorAll(":scope > source")) : [];
 
   function externalUse(el: Element) {
     const href = el.getAttribute("href") ?? el.getAttributeNS(xlink, "href");
@@ -501,25 +511,20 @@ export function createImages(host: ImageHost) {
     waiting.add(el);
     try {
       if (el.localName === "use") return await handleUse(el, run);
-      const urls = urlsOf(el);
-      if (!urls.length) return;
-      // Many responsive candidates would each be fetched; past a few, the one showing now stands in for the rest.
-      const lock = urls.length > 8;
-      const wanted = lock ? urls.slice(0, 1) : urls;
-      const done = await Promise.all(wanted.map((url) => result(url, "element")));
-      if (run !== generation || !active) return;
-      const unreadable = done.find((d) => d.kind === "unreadable") as Extract<Result, { kind: "unreadable" }> | undefined;
-      if (unreadable?.origin && !/\.jpe?g(\?|#|$)/i.test(urls[0]) && visible(el)) host.blocked(unreadable.origin);
-      if (done.some((d) => d.kind !== "recolored")) {
+      const [url] = urlsOf(el);
+      if (!url) return;
+      const done = await result(url, "element");
+      if (run !== generation || !active || urlsOf(el)[0] !== url) return;
+      if (done.kind === "unreadable" && done.origin && !/\.jpe?g(\?|#|$)/i.test(url) && visible(el)) host.blocked(done.origin);
+      if (done.kind !== "recolored") {
         restore(el);
+        hide(el);
         // Photos, animations and pictures the extension can't read are toned instead; tiny or broken ones are left alone.
-        if (done.some((d) => d.kind === "photo" || d.kind === "unreadable")) tone(el, true);
+        if (done.kind === "photo" || done.kind === "unreadable") tone(el, true);
         return;
       }
-      const map = new Map<string, string>();
-      wanted.forEach((url, i) => map.set(url, (done[i] as Extract<Result, { kind: "recolored" }>).url));
       tone(el, false);
-      await swap(el, map, lock ? (done[0] as Extract<Result, { kind: "recolored" }>).url : null, run);
+      await swap(el, url, done.url, run);
     } finally {
       waiting.delete(el);
     }
@@ -530,49 +535,45 @@ export function createImages(host: ImageHost) {
     return rect.width * rect.height >= 16 || el instanceof HTMLLinkElement;
   };
 
-  /** Writes recolored URLs in place of the page's, keeping responsive candidates and art direction. */
-  async function swap(el: Element, map: Map<string, string>, fallback: string | null, run: number) {
-    const replace = (value: string | null) => {
-      if (!value) return value;
-      try {
-        const absolute = new URL(made.get(value)?.from ?? value, el.baseURI).href;
-        return map.get(absolute) ?? fallback ?? value;
-      } catch {
-        return value;
-      }
-    };
-    const replaceSet = (value: string | null) =>
-      value === null ? null : parseSrcset(value).map((c) => [replace(c.url), c.descriptor].filter(Boolean).join(" ")).join(", ");
-    const name = attrOf(el);
-    const next = replace(pageValue(el, name));
-    // Decoding first keeps the picture from flashing empty while the new one loads.
-    const showing = el instanceof HTMLImageElement ? replace(el.currentSrc) : null;
-    if (showing) {
-      const probe = new Image();
-      probe.src = showing;
-      try { await probe.decode(); } catch { return; }
-      if (run !== generation || !active) return;
-    }
-    const record = track(el);
-    write(el, record, name, next);
+  /** Shows the recolored picture: through CSS content for images, in place of the page's URL for everything else. */
+  async function swap(el: Element, from: string, url: string, run: number) {
     if (el instanceof HTMLImageElement) {
-      write(el, record, "srcset", replaceSet(pageValue(el, "srcset")));
-      for (const holder of pictureSources(el)) {
-        const page = record.sources.get(holder)?.srcset ?? holder.getAttribute("srcset");
-        const mine = replaceSet(page);
-        record.sources.set(holder, { srcset: page, mine });
-        if (holder.getAttribute("srcset") !== mine) mine === null ? holder.removeAttribute("srcset") : holder.setAttribute("srcset", mine);
-      }
+      // Decoding first keeps the picture from flashing empty while the new one loads.
+      const image = new Image();
+      image.src = url;
+      try { await image.decode(); } catch { return; }
+      if (run !== generation || !active || urlsOf(el)[0] !== from) return;
+      shown.set(el, { url, from, image });
+      showContent(el, url);
+    } else {
+      const record = track(el);
+      write(el, record, attrOf(el), url);
     }
     swappedNow.push(el);
     clearTimeout(swapTimer);
     swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; if (active) host.swapped(list); }, 60);
   }
 
+  function showContent(el: HTMLImageElement, url: string) {
+    if (getComputedStyle(el).content !== `url("${url}")`) host.setInline(el, "content", `url("${url}")`);
+  }
+
+  /** Stops drawing an image from a recolored copy. */
+  function hide(el: Element) {
+    if (!(el instanceof HTMLImageElement) || !shown.has(el)) return;
+    shown.delete(el);
+    host.removeInline(el, "content");
+  }
+
+  /** The recolored copy an image is drawn from, for reading its colors. */
+  function drawable(el: Element) {
+    return el instanceof HTMLImageElement ? shown.get(el)?.image ?? null : null;
+  }
+
   function track(el: Element) {
     let record = tracked.get(el);
     if (!record) {
-      record = { attrs: new Map(), mine: new Map(), sources: new Map(), fights: 0 };
+      record = { attrs: new Map(), mine: new Map(), fights: 0 };
       tracked.set(el, record);
     }
     return record;
@@ -603,10 +604,6 @@ export function createImages(host: ImageHost) {
       else if (xlinkOnly) el.setAttributeNS(xlink, "xlink:href", value);
       else el.setAttribute(name, value);
     }
-    for (const [holder, { srcset, mine }] of record.sources) {
-      if (holder.getAttribute("srcset") !== mine) continue;
-      srcset === null ? holder.removeAttribute("srcset") : holder.setAttribute("srcset", srcset);
-    }
   }
 
   /**
@@ -619,13 +616,10 @@ export function createImages(host: ImageHost) {
     const record = tracked.get(el);
     const value = name === "xlink:href" ? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
     const key = name === "xlink:href" ? "href" : name;
-    if (el instanceof HTMLSourceElement) {
-      const img = el.parentElement?.querySelector(":scope > img");
-      const owner = img && tracked.get(img);
-      if (!owner || !img) return;
-      const entry = owner.sources.get(el);
-      if (entry && value === entry.mine) return;
-      owner.sources.set(el, { srcset: value, mine: value });
+    // A new picture for an image: the old recolored copy goes at once, and the new one is recolored once it loads.
+    const img = el instanceof HTMLSourceElement ? el.parentElement?.querySelector(":scope > img") : el;
+    if (img instanceof HTMLImageElement) {
+      if (shown.get(img)?.from !== urlsOf(img)[0]) hide(img);
       return void handle(img);
     }
     if (record) {
@@ -763,6 +757,8 @@ export function createImages(host: ImageHost) {
     generation++;
     near.disconnect();
     for (const el of [...tracked.keys()]) restore(el);
+    // Their CSS content is undone with the page's other inline styles.
+    shown.clear();
     filtered.clear();
     for (const { holder } of sprites.values()) holder.remove();
     sprites.clear();
@@ -796,9 +792,9 @@ export function createImages(host: ImageHost) {
   }
 
   function inUse(url: string) {
+    for (const entry of shown.values()) if (entry.url === url) return true;
     for (const record of tracked.values()) {
       for (const value of record.mine.values()) if (value?.includes(url)) return true;
-      for (const { mine } of record.sources.values()) if (mine?.includes(url)) return true;
     }
     return false;
   }
@@ -831,7 +827,7 @@ export function createImages(host: ImageHost) {
     return a < 128 ? null : { r, g, b, a: 1 };
   }
 
-  return { begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => made.has(url) };
+  return { drawable, begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => made.has(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
@@ -957,7 +953,7 @@ function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA 
     if (!known[cell]) {
       known[cell] = 1;
       const cr = (r & 0xfc) + 2, cg = (g & 0xfc) + 2, cb = (b & 0xfc) + 2;
-      let first = 0, second = -1, d1 = Infinity, d2 = Infinity;
+      let first = -1, second = -1, d1 = Infinity, d2 = Infinity;
       for (let k = 0; k < centers.length; k++) {
         const c = centers[k];
         const d = Math.hypot(c.r - cr, c.g - cg, c.b - cb);
@@ -1037,32 +1033,6 @@ export function flatLevel(filter: string): { value: number; rest: string[] } | n
     else return null;
   }
   return value === null ? null : { value, rest };
-}
-
-/** Splits a srcset the way browsers do, so data: URLs with commas stay whole. */
-export function parseSrcset(value: string) {
-  const list: { url: string; descriptor: string }[] = [];
-  let i = 0;
-  while (i < value.length) {
-    while (i < value.length && /[\s,]/.test(value[i])) i++;
-    if (i >= value.length) break;
-    let start = i;
-    while (i < value.length && !/\s/.test(value[i])) i++;
-    let url = value.slice(start, i), descriptor = "";
-    if (/,+$/.test(url)) url = url.replace(/,+$/, "");
-    else {
-      start = i;
-      let depth = 0;
-      while (i < value.length && (value[i] !== "," || depth > 0)) {
-        if (value[i] === "(") depth++;
-        else if (value[i] === ")") depth--;
-        i++;
-      }
-      descriptor = value.slice(start, i).trim();
-    }
-    if (url) list.push({ url, descriptor });
-  }
-  return list;
 }
 
 /** Gives a copied sprite's ids a prefix, and its references to them, so they can't clash with the page's. */

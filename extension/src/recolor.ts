@@ -531,6 +531,7 @@ const images = createImages({
   key: mappingKey,
   tones,
   setInline,
+  removeInline,
   blocked(origin) {
     if (imageBlocked.has(origin)) return;
     imageBlocked.add(origin);
@@ -678,6 +679,19 @@ function setInline(el: Element, prop: string, value: string) {
   written.set(el, el.getAttribute("style"));
 }
 
+function removeInline(el: Element, prop: string) {
+  const own = ownInline.get(el);
+  const style = (el as HTMLElement).style;
+  if (!own?.has(prop) || !style) return;
+  own.delete(prop);
+  style.removeProperty(prop);
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", inlineEdits.get(el) ?? "");
+  const page = scratch.style.getPropertyValue(prop);
+  if (page) style.setProperty(prop, page, scratch.style.getPropertyPriority(prop));
+  written.set(el, el.getAttribute("style"));
+}
+
 /** The color declarations of a style attribute, to tell a color change from, say, an animated transform. */
 function colorDeclarations(styleText: string | null) {
   const scratch = document.createElement("i");
@@ -809,8 +823,10 @@ let sampler: CanvasRenderingContext2D | null = null;
  */
 function pictureColor(picture: Element, text: Element): RGBA | undefined {
   const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+  // A recolored image is drawn from its copy; its own pixels are the original ones.
+  const drawn: CanvasImageSource | null = (source && images.drawable(source)) ?? (source as CanvasImageSource | null);
   let width = 0, height = 0;
-  if (source instanceof HTMLImageElement && source.complete) [width, height] = [source.naturalWidth, source.naturalHeight];
+  if (drawn instanceof HTMLImageElement && drawn.complete) [width, height] = [drawn.naturalWidth, drawn.naturalHeight];
   else if (source instanceof HTMLCanvasElement) [width, height] = [source.width, source.height];
   else if (source instanceof HTMLVideoElement && source.readyState >= 2) [width, height] = [source.videoWidth, source.videoHeight];
   if (!width || !height) return undefined;
@@ -833,7 +849,7 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
       if (px < 0 || py < 0 || px >= width || py >= height) continue;
       sampler.clearRect(0, 0, 1, 1);
       // Drawn whole and shifted rather than cropped: Chrome draws nothing for a cropped SVG image.
-      sampler.drawImage(source as CanvasImageSource, -Math.floor(px), -Math.floor(py), width, height);
+      sampler.drawImage(drawn!, -Math.floor(px), -Math.floor(py), width, height);
       const [r, g, b, a] = sampler.getImageData(0, 0, 1, 1).data;
       sum.r += r * a; sum.g += g * a; sum.b += b * a; sum.a += a;
     }
