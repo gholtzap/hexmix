@@ -105,6 +105,8 @@ const flatPNG = png(64, 64, (x, y) => {
   return [Math.round(37 + (255 - 37) * t), Math.round(99 + (255 - 99) * t), Math.round(235 + (255 - 235) * t), 255];
 });
 const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
+// A 1-pixel-wide gradient strip, repeated across a header as older sites do.
+const stripPNG = png(1, 40, (x, y) => [37, Math.round(99 - y), Math.round(235 - y * 2), 255]);
 // A photo: smooth light and noise in every pixel.
 let seed = 7;
 const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
@@ -154,6 +156,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
 .menu.open::before { content: ""; display: block; width: 64px; height: 64px; background-image: url("img/flat.png?pseudo"); }
 .later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
+.strip { width: 120px; height: 40px; background: url("img/strip.png") repeat-x; }
 .dense { content: url("img/flat.png?dense"); }
 .tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
@@ -175,6 +178,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="srcset" srcset="/img/logo.svg?one 1x, data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3Crect%20width='10'%20height='10'%20fill='%232563eb'/%3E%3C/svg%3E 2x" width="100" height="40" alt="">
 <div id="cssbg" class="cssbg"></div>
 <div id="tiled" class="tiled"></div>
+<div id="strip" class="strip"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
@@ -218,6 +222,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
+    if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
     if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
     if (path === '/img/cutout.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(cutoutPNG); }
@@ -681,6 +686,8 @@ try {
   assert.equal(frames.loops, Infinity, 'The animation still loops');
   assert.equal(frames.duration, 200_000, 'Frame timing is kept');
   near(frames.second, palette.primary, 'Animated graphic, second frame', 6);
+  // A 1-pixel-wide gradient strip is recolored too.
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('strip')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
   // An image the page draws from CSS content is recolored from that picture, not its src.
   await recolored('#dense');
   near(await pixelOf(pics, '#dense', 0.2, 0.5), palette.primary, 'Image drawn from CSS content', 6);

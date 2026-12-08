@@ -61,7 +61,6 @@ const maxBytes = 20 * 1024 * 1024;
 const maxSide = 4096;
 const maxFrames = 400;
 const maxAnimationPixels = 80_000_000;
-const tinyArea = 64;
 const svgColorAttrs = ["fill", "stroke", "stop-color", "flood-color", "lighting-color", "color", "solid-color"];
 const xlink = "http://www.w3.org/1999/xlink";
 const svgNS = "http://www.w3.org/2000/svg";
@@ -220,7 +219,8 @@ export function createImages(host: ImageHost) {
     let bitmap: ImageBitmap;
     try { bitmap = await createImageBitmap(blob); } catch { return { kind: "skip" }; }
     try {
-      if (bitmap.width * bitmap.height < tinyArea) return { kind: "skip" };
+      // Even a 1-pixel picture can show: a gradient strip repeated across a header, or a color used as a background.
+      if (!bitmap.width || !bitmap.height) return { kind: "skip" };
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
       // An animation is judged by its first frame.
       const graphic = analyze(bitmap);
