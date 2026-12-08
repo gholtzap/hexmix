@@ -58,6 +58,12 @@ const inlineEdits = new Map<Element, string | null>();
 /** The inline declarations the extension wrote on each element, and the style attribute after its last write. */
 const ownInline = new Map<Element, Map<string, string>>();
 const written = new WeakMap<Element, string | null>();
+/**
+ * What the page had under each declaration the extension wrote, by property and written value.
+ * A page that copies a changed element, such as a carousel cloning its slides, copies these
+ * declarations too; they are taken off the copy so it is recolored, and restored, like the page's own.
+ */
+const wroteOver = new Map<string, Set<string>>();
 const replacements = new Map<CSSStyleSheet, HTMLStyleElement>();
 const blocked = new Map<CSSStyleSheet, string>();
 let processed = new WeakSet<CSSStyleDeclaration>();
@@ -673,10 +679,48 @@ function setInline(el: Element, prop: string, value: string) {
   const style = (el as HTMLElement).style;
   if (!style) return;
   if (!inlineEdits.has(el)) inlineEdits.set(el, el.getAttribute("style"));
+  const page = pageDeclaration(el, prop);
   style.setProperty(prop, value, "important");
+  const key = `${prop}:${style.getPropertyValue(prop)}`;
+  if (!wroteOver.has(key)) wroteOver.set(key, new Set());
+  wroteOver.get(key)!.add(page);
   if (!ownInline.has(el)) ownInline.set(el, new Map());
   ownInline.get(el)!.set(prop, style.getPropertyValue(prop));
   written.set(el, el.getAttribute("style"));
+}
+
+/** The page's own inline declaration of a property, as value and priority. */
+function pageDeclaration(el: Element, prop: string) {
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", inlineEdits.get(el) ?? "");
+  const value = scratch.style.getPropertyValue(prop);
+  return value ? `${value}\n${scratch.style.getPropertyPriority(prop)}` : "";
+}
+
+/** Takes the extension's declarations off a copy of an element it changed, leaving the page's own. */
+function unclone(el: Element) {
+  const text = el.getAttribute("style");
+  if (inlineEdits.has(el) || !text?.includes("important")) return;
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", text);
+  let found = false;
+  for (const prop of Array.from(scratch.style)) {
+    if (scratch.style.getPropertyPriority(prop) !== "important") continue;
+    const under = wroteOver.get(`${prop}:${scratch.style.getPropertyValue(prop)}`);
+    if (!under) continue;
+    found = true;
+    scratch.style.removeProperty(prop);
+    // Two page values under one written value can't be told apart; the stylesheet's value then shows.
+    const [only] = under.size === 1 ? under : [""];
+    if (only) {
+      const [value, priority] = only.split("\n");
+      scratch.style.setProperty(prop, value, priority);
+    }
+  }
+  if (!found) return;
+  const page = scratch.style.length ? scratch.getAttribute("style") : null;
+  page === null ? el.removeAttribute("style") : el.setAttribute("style", page);
+  written.set(el, page);
 }
 
 function removeInline(el: Element, prop: string) {
@@ -722,6 +766,7 @@ function restyle(el: Element) {
 }
 
 function fixElement(el: Element) {
+  unclone(el);
   urlPending = false;
   withURLs(document.baseURI, true, () => fixColors(el));
   if (urlPending) cssPendingElements.add(el);
@@ -901,6 +946,9 @@ function withoutTransitions(task: () => void) {
 function undo(keepReplacements: boolean) {
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
   variableEdits.length = 0;
+  // Copies the page made since the last change still carry the extension's declarations.
+  for (const root of roots()) root.querySelectorAll('[style*="important"]').forEach(unclone);
+  wroteOver.clear();
   for (const [el, value] of inlineEdits) {
     value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
     written.set(el, value);

@@ -688,8 +688,12 @@ try {
   const originalPixel = await pixelOf(pics, '#photo', 40 / 96, 30 / 64);
   assert(distance('#' + tonedPixel.map(v => v.toString(16).padStart(2, '0')).join(''), originalPixel) > 12, `Toned photo differs on screen: ${tonedPixel} vs ${originalPixel}`);
   await pics.screenshot({path: `${out}/images-photos.png`});
+  // A copy of a toned photo is toned, and loses the tone with the photo.
+  await pics.evaluate(() => document.getElementById('photo')!.after(Object.assign(document.getElementById('photo')!.cloneNode(true) as Element, {id: 'photocopy'})));
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('photocopy')!).filter.includes('hexmix-photo'), null, {timeout: 8000});
   await photosButton.click();
   await pics.waitForFunction(() => !getComputedStyle(document.getElementById('photo')!).filter.includes('hexmix'), null, {timeout: 5000});
+  assert.equal(await pics.locator('#photocopy').evaluate(el => getComputedStyle(el).filter), 'none', 'The copied photo loses its tone');
   // Picking a color from a picture gives that color's family a role.
   await picsDock.getByRole('button', {name: 'Accent color'}).click();
   await picsDock.getByRole('button', {name: 'Click an element to use Accent'}).click();
@@ -710,12 +714,21 @@ try {
   await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
   await pics.keyboard.press('Escape');
   await pics.screenshot({path: `${out}/images.png`});
+  // A page copying a changed element, as carousels do, gets a copy that is recolored and restored like its own.
+  await pics.evaluate(() => document.getElementById('logo')!.after(Object.assign(document.getElementById('logo')!.cloneNode(true) as Element, {id: 'logocopy'})));
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('logocopy')!).content.includes('blob:'), null, {timeout: 8000});
+  // A copy made just before closing, before the extension sees it.
+  await pics.evaluate(() => document.getElementById('logo')!.after(Object.assign(document.getElementById('logo')!.cloneNode(true) as Element, {id: 'lastcopy'})));
   // Closing puts every picture back.
   await picsDock.getByRole('button', {name: 'Restore original colors and close'}).click();
   await picsDock.waitFor({state: 'detached'});
   assert.equal(await pics.locator('#logo').getAttribute('src'), originalSrc);
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x');
   assert.equal(await pics.locator('#logo').evaluate(el => getComputedStyle(el).content), 'normal', 'Images are drawn from their own pictures again');
+  for (const id of ['#logocopy', '#photocopy', '#lastcopy']) {
+    assert.equal(await pics.locator(id).evaluate(el => getComputedStyle(el).content), 'normal', `${id} is drawn from its own picture`);
+    assert.equal(await pics.locator(id).evaluate(el => getComputedStyle(el).filter), 'none', `${id} loses the photo tone`);
+  }
   assert.equal(await pics.locator('#pic').getAttribute('src'), '/img/flat.png?c');
   assert.equal(await pics.locator('#swapped').getAttribute('src'), '/img/logo.svg?second', 'The page’s own later picture is restored');
   assert.equal(await pics.locator('#sprite use').getAttribute('href'), '/img/sprite.svg#dot');
