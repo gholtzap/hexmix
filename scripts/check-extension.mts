@@ -133,12 +133,14 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .before::before { content: url("img/logo.svg?before"); }
 .unused-on-this-page { background-image: url("img/never.png"); }
 .cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
+.menu.open::before { content: ""; display: block; width: 64px; height: 64px; background-image: url("img/flat.png?pseudo"); }
 .later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
 </style></head><body><main>
 <span class="btn">Brand</span>
 <img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
+<div id="menu" class="menu"></div>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
 <img id="huge" src="/img/huge.png" width="96" height="64" alt="">
@@ -641,6 +643,9 @@ try {
   assert(ratio(heroText, heroAverage) >= 4.4, `Text on a recolored CSS picture is readable: ${heroText} on ${heroAverage}`);
   // An element added later that uses a rule whose picture wasn't needed before is recolored.
   await pics.evaluate(() => document.querySelector('main')!.append(Object.assign(document.createElement('div'), {id: 'laterbg', className: 'later-bg'})));
+  // A ::before icon whose rule matches only once the page adds a class.
+  await pics.evaluate(() => document.getElementById('menu')!.classList.add('open'));
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('menu')!, '::before').backgroundImage.includes('blob:'), null, {timeout: 8000});
   await pics.waitForFunction(() => getComputedStyle(document.getElementById('laterbg')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
   // A rule for elements not on this page isn't downloaded.
   assert.match(await pics.evaluate(() => [...document.styleSheets[0].cssRules].map(r => r.cssText).join('\n')), /img\/never\.png/, 'Unused rule keeps its picture');
@@ -750,6 +755,7 @@ try {
   assert.equal(await pics.locator('svg[data-hexmix-ui]').count(), 0, 'Sprite and filter holders are removed');
   assert.equal(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), 'brightness(0) invert(1) drop-shadow(rgb(0, 0, 0) 0px 0px 1px)', 'Silhouette filter is restored');
   assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('cssbg')!).backgroundImage), /blob:/, 'CSS picture is restored');
+  assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('menu')!, '::before').backgroundImage), /blob:/, 'The ::before picture is restored');
   await pics.close();
 
   // A page that refuses blob: documents in <object> gets the recolored SVG as a data: URL instead,
