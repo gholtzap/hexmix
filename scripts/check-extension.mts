@@ -182,6 +182,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <div id="cssbg" class="cssbg"></div>
 <div id="tiled" class="tiled"></div>
 <div id="strip" class="strip"></div>
+<img id="dense2x" srcset="/img/flat.png?retina 2x" alt="">
 <img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
@@ -691,6 +692,10 @@ try {
   assert.equal(frames.loops, Infinity, 'The animation still loops');
   assert.equal(frames.duration, 200_000, 'Frame timing is kept');
   near(frames.second, palette.primary, 'Animated graphic, second frame', 6);
+  // A picture for dense screens, with no set size, keeps its size.
+  await recolored('#dense2x');
+  assert.deepEqual(await pics.locator('#dense2x').evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]), [32, 32], 'A 2x picture keeps its size');
+  near(await pixelOf(pics, '#dense2x', 0.2, 0.5), palette.primary, '2x picture', 6);
   // An icon from an icon stack keeps its fragment, so only that icon shows.
   await recolored('#stack');
   assert.match(await pics.locator('#stack').evaluate(el => getComputedStyle(el).content), /^url\("blob:[^"]+#mark"\)$/, 'The stack icon keeps its fragment');
