@@ -95,7 +95,7 @@ export function createImages(host: ImageHost) {
    * Images drawn from a recolored copy through CSS content, which leaves src and srcset alone:
    * page scripts still read the real address, and the browser still picks responsive sizes.
    */
-  const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement }>();
+  const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement; density: number }>();
   const listening = new WeakSet<Element>();
   /**
    * Kinds of address the page's security policy refused, such as "object-src blob". An embedded
@@ -615,7 +615,7 @@ export function createImages(host: ImageHost) {
     if (el instanceof HTMLImageElement) {
       // The last recolored copy stays on screen while the one for a new palette is made.
       const last = shown.get(el);
-      if (last && last.from === urlsOf(el)[0]) showContent(el, last.url);
+      if (last && last.from === urlsOf(el)[0]) showContent(el, last.url, last.density);
       // A new responsive size or a new src loads a new picture.
       if (!listening.has(el)) {
         listening.add(el);
@@ -728,8 +728,14 @@ export function createImages(host: ImageHost) {
       image.src = shownURL;
       try { await image.decode(); } catch { return; }
       if (run !== generation || !active || urlsOf(el)[0] !== from) return;
-      shown.set(el, { url: shownURL, from, image });
-      showContent(el, shownURL);
+      // A picture chosen for a dense screen, like one marked 2x in srcset, shows at a fraction of its
+      // pixel size; the copy says the same, or an image with no set size would grow.
+      let source = "";
+      try { source = new URL(el.currentSrc || el.src, el.baseURI).href; } catch { /* no picture */ }
+      const ratio = from === source && el.naturalWidth && image.naturalWidth ? image.naturalWidth / el.naturalWidth : 1;
+      const density = Math.abs(ratio - 1) < 0.01 ? 1 : Math.round(ratio * 1000) / 1000;
+      shown.set(el, { url: shownURL, from, image, density });
+      showContent(el, shownURL, density);
     } else {
       const shownURL = await allowed(el, url);
       if (run !== generation || !active || urlsOf(el)[0] !== from) return;
@@ -741,8 +747,10 @@ export function createImages(host: ImageHost) {
     swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; if (active) host.swapped(list); }, 60);
   }
 
-  function showContent(el: HTMLImageElement, url: string) {
-    if (getComputedStyle(el).content !== `url("${url}")`) host.setInline(el, "content", `url("${url}")`);
+  function showContent(el: HTMLImageElement, url: string, density: number) {
+    const now = getComputedStyle(el).content;
+    if (now.includes(`"${url}"`) && now.startsWith("image-set") === (density !== 1)) return;
+    host.setInline(el, "content", density === 1 ? `url("${url}")` : `image-set(url("${url}") ${density}x)`);
   }
 
   /** Stops drawing an image from a recolored copy. */
