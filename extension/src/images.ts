@@ -1216,10 +1216,21 @@ function analyze(bitmap: ImageBitmap): Graphic | null {
   context.drawImage(bitmap, 0, 0, width, height);
   const data = context.getImageData(0, 0, width, height).data;
   const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
-  let opaque = 0;
+  let opaque = 0, pairs = 0, smoothPairs = 0, vivid = 0;
+  const hues = new Array<number>(12).fill(0);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] < 128) continue;
     opaque++;
+    // Shaded icons change gradually from pixel to pixel; photos are full of texture and noise.
+    if ((i / 4) % width > 0 && data[i - 1] >= 128) {
+      pairs++;
+      if (Math.max(Math.abs(data[i] - data[i - 4]), Math.abs(data[i + 1] - data[i - 3]), Math.abs(data[i + 2] - data[i - 2])) <= 12) smoothPairs++;
+    }
+    const lab = toOklab({ r: data[i], g: data[i + 1], b: data[i + 2], a: 1 });
+    if (Math.hypot(lab.a, lab.b) > 0.04) {
+      vivid++;
+      hues[Math.floor(((Math.atan2(lab.b, lab.a) / Math.PI + 1) * 6)) % 12]++;
+    }
     const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
     const bin = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
     bin.n++; bin.r += data[i]; bin.g += data[i + 1]; bin.b += data[i + 2];
@@ -1228,7 +1239,11 @@ function analyze(bitmap: ImageBitmap): Graphic | null {
   if (!opaque) return { centers: [], weights: [] };
   const sorted = [...bins.values()].sort((a, b) => b.n - a.n);
   const covered = sorted.slice(0, 48).reduce((sum, bin) => sum + bin.n, 0) / opaque;
-  if (covered < 0.85) return null;
+  // Too many colors for a flat graphic. A shaded or gradient icon still counts: it has a see-through
+  // background, changes smoothly, and keeps to a few hues, where a cut-out photo has texture and many hues.
+  const families = hues.filter((n) => n > vivid * 0.05).length;
+  const shaded = 1 - opaque / (data.length / 4) >= 0.1 && pairs > 0 && smoothPairs / pairs >= 0.9 && families <= 3;
+  if (covered < 0.85 && !shaded) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {
