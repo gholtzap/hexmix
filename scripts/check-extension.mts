@@ -160,6 +160,7 @@ const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c0
 </body></html>`;
 // A plain page for checking the dock's own interface.
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
+const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
@@ -173,6 +174,11 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
     if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
+    // Pages whose policy refuses blob: documents in <object>, and one that also refuses data:.
+    if (path === '/csp-data' || path === '/csp-none') {
+      res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
+      return res.end(cspPage);
+    }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
@@ -720,6 +726,28 @@ try {
   assert.equal(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), 'brightness(0) invert(1) drop-shadow(rgb(0, 0, 0) 0px 0px 1px)', 'Silhouette filter is restored');
   assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('cssbg')!).backgroundImage), /blob:/, 'CSS picture is restored');
   await pics.close();
+
+  // A page that refuses blob: documents in <object> gets the recolored SVG as a data: URL instead,
+  // and one that refuses both keeps its own document rather than an empty frame.
+  for (const [path, expected] of [['/csp-data', 'data:'], ['/csp-none', 'original']] as const) {
+    const strict = await context.newPage();
+    strict.on('pageerror', e => errors.push(e.message));
+    await strict.goto(`${site.url}${path}`);
+    await openDock(context, strict);
+    await strict.waitForFunction(() => getComputedStyle(document.getElementById('logo')!).content.includes('blob:'), null, {timeout: 8000});
+    if (expected === 'data:') {
+      await strict.waitForFunction(() => document.getElementById('obj')!.getAttribute('data')!.startsWith('data:image/svg'), null, {timeout: 8000})
+        .catch(async e => { throw new Error(`object shows ${(await strict.locator('#obj').getAttribute('data'))?.slice(0, 40)}`, {cause: e}); });
+    } else {
+      await strict.waitForFunction(() => document.getElementById('obj')!.getAttribute('data') === '/img/logo.svg?cspobj', null, {timeout: 8000});
+      await strict.waitForTimeout(1000);
+      assert.equal(await strict.locator('#obj').getAttribute('data'), '/img/logo.svg?cspobj', 'A page refusing both kinds keeps its own document');
+    }
+    await dockOf(strict).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(strict).waitFor({state: 'detached'});
+    assert.equal(await strict.locator('#obj').getAttribute('data'), '/img/logo.svg?cspobj', `${path} restores its document`);
+    await strict.close();
+  }
 
   // The dock's interface, on a plain page, at mobile and desktop sizes.
   const plain = await context.newPage();
