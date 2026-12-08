@@ -30,6 +30,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 > • Lock colors you like and shuffle the rest.
 > • Pick an element on the page to set which color it uses.
 > • Try heading and body font pairs.
+> • Logos, icons and illustrations take on the palette too, and photos and video can be toned to match.
 > • Hold the eye button to compare with the original colors. Undo and redo any change.
 > • Save palettes, and copy or download them as CSS, Tailwind, JSON or an AI prompt.
 > • Keep a palette on a site, so it opens recolored every time.
@@ -55,8 +56,8 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 
 - `activeTab`: Recolors the page the user is viewing, only after they click the Hexmix icon or press its shortcut.
 - `scripting`: Adds the recoloring code and the dock to that page.
-- `storage`: Keeps the user's saved palettes, last palette and fonts, element picks and kept sites on their device.
-- Optional host access (`<all_urls>`): Requested only when the user turns on Keep for a site, or allows recoloring stylesheets served from another domain. Chrome asks the user for each site.
+- `storage`: Keeps the user's saved palettes, last palette, fonts and photo setting, element picks and kept sites on their device.
+- Optional host access (`<all_urls>`): Requested only when the user turns on Keep for a site, or allows recoloring stylesheets and pictures served from another domain. Chrome asks the user for each site.
 
 **Remote code:** No. All code is in the package.
 

@@ -1,0 +1,1095 @@
+// Recolors pictures. SVG files and flat-color images (logos, icons, illustrations) get the
+// palette exactly: every color in them moves the way the page's own colors move. Photos,
+// video, animations and pictures the extension can't read get a tone filter instead, only
+// when the user turns photos on, because toning a photo changes what it shows.
+
+import { toOklab, type RGBA } from "./color.ts";
+
+export type ImageHost = {
+  /** Palette colors for a picture's own colors, most used first. */
+  mapColors(colors: RGBA[], weights: number[]): RGBA[];
+  /** Recolors one CSS value, such as an SVG fill. */
+  value(value: string, prop: string): string;
+  /** Recolors the color declarations of a style, such as a rule in an SVG's own stylesheet. */
+  style(style: CSSStyleDeclaration): void;
+  /** Changes whenever the color mapping does. */
+  key(): string;
+  /** Dark, brand and light colors of the palette, for toning photos. */
+  tones(): [RGBA, RGBA, RGBA];
+  setInline(el: Element, prop: string, value: string): void;
+  /** A site whose pictures the extension may not read. */
+  blocked(origin: string): void;
+  /** Pictures that now show recolored pixels; text drawn over them is checked again. */
+  swapped(els: Element[]): void;
+  /** Recolored CSS images are ready; declarations waiting for them are written again. */
+  cssReady(): void;
+};
+
+/** What a picture became for one color mapping. */
+type Result =
+  | { kind: "recolored"; url: string; average: RGBA | null }
+  | { kind: "photo" }
+  | { kind: "unreadable"; origin: string | null }
+  | { kind: "skip" };
+
+type Source =
+  | { kind: "svg"; text: string; url: string }
+  | { kind: "raster"; blob: Blob; animated: boolean; graphic: Graphic | null }
+  | { kind: "unreadable"; origin: string | null }
+  | { kind: "skip" };
+
+/** A flat-color picture's own colors and how many pixels use each. */
+type Graphic = { centers: RGBA[]; weights: number[] };
+
+type Tracked = {
+  /** The page's own attribute values, restored on reset. */
+  attrs: Map<string, string | null>;
+  /** The values the extension last wrote, to tell its own writes from the page's. */
+  mine: Map<string, string | null>;
+  sources: Map<Element, { srcset: string | null; mine: string | null }>;
+  /** How often the page put its own picture back after a swap. */
+  fights: number;
+};
+
+const maxBytes = 20 * 1024 * 1024;
+const maxSide = 4096;
+const tinyArea = 64;
+const svgColorAttrs = ["fill", "stroke", "stop-color", "flood-color", "lighting-color", "color", "solid-color"];
+const xlink = "http://www.w3.org/1999/xlink";
+const svgNS = "http://www.w3.org/2000/svg";
+const filterId = "hexmix-photo";
+/** Attributes the page may change to show another picture. */
+export const imageAttributes = ["src", "srcset", "href", "xlink:href", "poster", "data"];
+const parallel = 4;
+const fightLimit = 5;
+const keptKeys = 3;
+const maxSources = 300;
+
+export function createImages(host: ImageHost) {
+  let photos = false;
+  let active = false;
+  let generation = 0;
+  const sources = new Map<string, Promise<Source>>();
+  /** Results by picture URL and color mapping. */
+  const results = new Map<string, Promise<Result>>();
+  const settled = new Map<string, Result>();
+  const keysSeen: string[] = [];
+  /** Every URL the extension made, with the picture it came from and the mapping it belongs to. */
+  const made = new Map<string, { from: string; key: string; average: RGBA | null }>();
+  const tracked = new Map<Element, Tracked>();
+  const filtered = new Set<Element>();
+  const sprites = new Map<Document | ShadowRoot, { holder: SVGSVGElement; prefixes: Map<string, string> }>();
+  const filters = new Map<Document | ShadowRoot, SVGSVGElement>();
+  /** Flat colors that silhouette filters draw, per root. */
+  const fills = new Map<Document | ShadowRoot, Set<string>>();
+  const waiting = new Set<Element>();
+  let cssWaiting = false;
+  let cssTimer = 0;
+  let swappedNow: Element[] = [];
+  let swapTimer = 0;
+
+  // ---------- Reading pictures ----------
+
+  let mode: Promise<"blob" | "data" | "none"> | null = null;
+  /** Pages can forbid blob: or data: pictures; the extension uses the first kind the page allows. */
+  function urlMode() {
+    mode ??= (async () => {
+      const png = await fetch("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=").then((r) => r.blob());
+      const loads = (url: string) => new Promise<boolean>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(true);
+        image.onerror = () => resolve(false);
+        image.src = url;
+      });
+      const blob = URL.createObjectURL(png);
+      const ok = await loads(blob);
+      URL.revokeObjectURL(blob);
+      if (ok) return "blob";
+      return (await loads(await dataURL(png))) ? "data" : "none";
+    })();
+    return mode;
+  }
+
+  async function publish(blob: Blob) {
+    const kind = await urlMode();
+    return kind === "blob" ? URL.createObjectURL(blob) : kind === "data" ? await dataURL(blob) : null;
+  }
+
+  function source(url: string) {
+    let found = sources.get(url);
+    if (!found) {
+      found = read(url).catch((): Source => ({ kind: "skip" }));
+      sources.set(url, found);
+      // Long sessions on one page see many pictures; the oldest downloads go first.
+      if (sources.size > maxSources) sources.delete(sources.keys().next().value!);
+    }
+    return found;
+  }
+
+  async function read(url: string): Promise<Source> {
+    let blob = await bytesOf(url);
+    if (!blob) {
+      let origin: string | null = null;
+      try { origin = /^https?:$/.test(new URL(url).protocol) ? new URL(url).origin : null; } catch { /* invalid URL */ }
+      return { kind: "unreadable", origin };
+    }
+    if (blob.size > maxBytes || !blob.size) return { kind: "skip" };
+    let head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+    // Compressed SVG (.svgz).
+    if (head[0] === 0x1f && head[1] === 0x8b) {
+      try {
+        blob = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+        head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+      } catch {
+        return { kind: "skip" };
+      }
+    }
+    if (isSVG(blob.type, head)) return { kind: "svg", text: await blob.text(), url };
+    let bitmap: ImageBitmap;
+    try { bitmap = await createImageBitmap(blob); } catch { return { kind: "skip" }; }
+    try {
+      if (bitmap.width * bitmap.height < tinyArea) return { kind: "skip" };
+      const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
+      const graphic = !animated && Math.max(bitmap.width, bitmap.height) <= maxSide ? analyze(bitmap) : null;
+      return { kind: "raster", blob, animated, graphic };
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  /** The picture's bytes: directly when the browser allows it, otherwise through the extension on sites the user allowed. */
+  async function bytesOf(url: string): Promise<Blob | null> {
+    let parsed: URL;
+    try { parsed = new URL(url, location.href); } catch { return null; }
+    const web = /^https?:$/.test(parsed.protocol);
+    const own = !web || parsed.origin === location.origin;
+    try {
+      const response = await fetch(parsed.href, own ? { credentials: "include" } : { credentials: "omit", mode: "cors" });
+      if (response.ok || !web) return await response.blob();
+    } catch { /* blocked by CORS or offline */ }
+    if (!web) return null;
+    try {
+      const reply: { type: string; data: string } | null = await globalThis.chrome?.runtime?.sendMessage({ type: "fetch-image", url: parsed.href });
+      if (!reply) return null;
+      const binary = atob(reply.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Blob([bytes], { type: reply.type });
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------- Recoloring one picture ----------
+
+  /** What a picture looks like under the current mapping, computed once per picture and mapping. */
+  function result(url: string, purpose: "element" | "css"): Promise<Result> {
+    const key = `${host.key()}|${photos && purpose === "css" ? "toned" : "plain"}`;
+    const id = `${url}\n${key}`;
+    let found = results.get(id);
+    if (!found) {
+      remember(key);
+      found = limit(() => render(url, key, purpose)).catch((): Result => ({ kind: "skip" }));
+      found.then((value) => {
+        settled.set(id, value);
+        if (value.kind === "recolored") made.set(value.url, { from: url, key, average: value.average });
+      });
+      results.set(id, found);
+    }
+    return found;
+  }
+
+  async function render(url: string, key: string, purpose: "element" | "css"): Promise<Result> {
+    const found = await source(url);
+    if (found.kind === "skip") return found;
+    if (found.kind === "unreadable") return found;
+    if (found.kind === "svg") {
+      const text = await recolorSVG(found.text, { standalone: true, base: url });
+      if (text === null) return { kind: "skip" };
+      const out = await publish(new Blob([text], { type: "image/svg+xml" }));
+      return out ? { kind: "recolored", url: out, average: null } : { kind: "skip" };
+    }
+    if (found.graphic) {
+      const out = await recolorRaster(found.blob, found.graphic);
+      return out ? { kind: "recolored", ...out } : { kind: "skip" };
+    }
+    // Photos in CSS can't take a filter without toning the text on top, so they are toned pixel by pixel.
+    if (purpose === "css" && key.endsWith("|toned") && !found.animated) {
+      const out = await tonePhoto(found.blob);
+      return out ? { kind: "recolored", ...out } : { kind: "skip" };
+    }
+    return { kind: "photo" };
+  }
+
+  async function recolorRaster(blob: Blob, graphic: Graphic) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(bitmap, 0, 0);
+      const image = context.getImageData(0, 0, width, height);
+      const targets = host.mapColors(graphic.centers, graphic.weights);
+      const average = remap(image.data, graphic.centers, targets);
+      context.putImageData(image, 0, 0);
+      const url = await publish(await context.canvas.convertToBlob({ type: "image/png" }));
+      return url ? { url, average } : null;
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  async function tonePhoto(blob: Blob) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+      const width = Math.round(bitmap.width * scale), height = Math.round(bitmap.height * scale);
+      const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+      context.drawImage(bitmap, 0, 0, width, height);
+      const image = context.getImageData(0, 0, width, height);
+      const tone = toneTable(host.tones());
+      const data = image.data;
+      let opaque = true, sr = 0, sg = 0, sb = 0, n = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 255) opaque = false;
+        const l = Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
+        for (let c = 0; c < 3; c++) data[i + c] = Math.round(tone[l * 3 + c] * toneShare + data[i + c] * (1 - toneShare));
+        if (i % 64 === 0) { sr += data[i]; sg += data[i + 1]; sb += data[i + 2]; n++; }
+      }
+      context.putImageData(image, 0, 0);
+      const out = await context.canvas.convertToBlob(opaque ? { type: "image/jpeg", quality: 0.9 } : { type: "image/png" });
+      const url = await publish(out);
+      return url ? { url, average: n ? { r: sr / n, g: sg / n, b: sb / n, a: 1 } : null } : null;
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  // ---------- SVG ----------
+
+  /**
+   * Recolors an SVG document. A standalone file draws black where it sets no color, so that
+   * black is recolored too; a sprite drawn by <use> inherits the page's colors instead.
+   */
+  async function recolorSVG(text: string, options: { standalone: boolean; base?: string }): Promise<string | null> {
+    const doc = parseSVG(text);
+    if (!doc) return null;
+    recolorDocument(doc, options);
+    // Pictures embedded in the SVG; an SVG shown as an image can't load any others.
+    for (const image of Array.from(doc.querySelectorAll("image, feImage"))) {
+      const href = image.getAttribute("href") ?? image.getAttributeNS(xlink, "href");
+      if (!href?.startsWith("data:image/") || /^data:image\/svg/i.test(href)) continue;
+      const found = await source(href);
+      if (found.kind !== "raster" || !found.graphic) continue;
+      const out = await recolorRaster(found.blob, found.graphic);
+      if (!out) continue;
+      const inline = out.url.startsWith("blob:") ? await dataURL(await (await fetch(out.url)).blob()) : out.url;
+      if (out.url.startsWith("blob:")) URL.revokeObjectURL(out.url);
+      image.hasAttribute("href") ? image.setAttribute("href", inline) : image.setAttributeNS(xlink, "xlink:href", inline);
+    }
+    return new XMLSerializer().serializeToString(doc);
+  }
+
+  /** The same, for SVG drawn from CSS data URLs, which must be recolored at once. */
+  function recolorSVGNow(text: string): string | null {
+    const doc = parseSVG(text);
+    if (!doc) return null;
+    recolorDocument(doc, { standalone: true });
+    return new XMLSerializer().serializeToString(doc);
+  }
+
+  function recolorDocument(doc: XMLDocument, { standalone, base }: { standalone: boolean; base?: string }) {
+    const root = doc.documentElement;
+    // Masks and clip paths shape other elements by their lightness, so they keep their colors.
+    const shaping = (el: Element) => !!el.closest("mask, clipPath");
+    for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+      if (el.localName === "style") {
+        el.textContent = recolorCSS(el.textContent ?? "");
+        continue;
+      }
+      if (shaping(el)) continue;
+      for (const attr of svgColorAttrs) {
+        const value = el.getAttribute(attr);
+        if (!value) continue;
+        const next = host.value(value, attr);
+        if (next !== value) el.setAttribute(attr, next);
+      }
+      const style = (el as SVGElement).style;
+      if (style?.length) host.style(style);
+      // A document shown in an <object> can load other files; its links must not depend on where it came from.
+      if (base) {
+        for (const name of ["href", "src"]) {
+          const value = el.getAttribute(name) ?? (name === "href" ? el.getAttributeNS(xlink, "href") : null);
+          if (!value || /^(#|data:|blob:|[a-z][a-z0-9+.-]*:)/i.test(value)) continue;
+          try {
+            const absolute = new URL(value, base).href;
+            el.hasAttribute(name) ? el.setAttribute(name, absolute) : el.setAttributeNS(xlink, "xlink:href", absolute);
+          } catch { /* invalid URL */ }
+        }
+      }
+    }
+    // Shapes with no color of their own draw black; that black follows the palette too.
+    if (standalone) {
+      const black = host.value("#000000", "fill");
+      if (!root.hasAttribute("fill") && !root.style?.getPropertyValue("fill")) root.setAttribute("fill", black);
+      if (!root.hasAttribute("color") && !root.style?.getPropertyValue("color")) root.setAttribute("color", black);
+      for (const mask of Array.from(root.querySelectorAll("mask"))) {
+        if (!mask.hasAttribute("fill")) mask.setAttribute("fill", "#000");
+        if (!mask.hasAttribute("color")) mask.setAttribute("color", "#000");
+      }
+    }
+  }
+
+  /** Recolors a stylesheet's text by parsing it, so names like `.text-white` stay untouched. */
+  function recolorCSS(css: string) {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      const walk = (list: CSSRuleList) => {
+        for (const rule of Array.from(list)) {
+          if ("style" in rule && rule.style instanceof CSSStyleDeclaration) host.style(rule.style);
+          if ("cssRules" in rule && rule.cssRules) walk(rule.cssRules as CSSRuleList);
+        }
+      };
+      walk(sheet.cssRules);
+      return Array.from(sheet.cssRules).map((rule) => rule.cssText).join("\n");
+    } catch {
+      return css;
+    }
+  }
+
+  // ---------- Pictures in CSS ----------
+
+  /**
+   * The recolored picture for a CSS url(): its URL once ready, null when it stays as it is,
+   * or undefined while it is being made (the declaration is written again when it is).
+   */
+  function cssURL(url: string, wanted: boolean): string | null | undefined {
+    if (!active) return null;
+    if (made.has(url)) {
+      // A value the extension already wrote, read back from the page: move it to the current mapping.
+      url = made.get(url)!.from;
+    }
+    const key = `${host.key()}|${photos ? "toned" : "plain"}`;
+    const done = settled.get(`${url}\n${key}`);
+    if (done) {
+      if (done.kind === "unreadable" && done.origin && !/\.jpe?g(\?|#|$)/i.test(url)) host.blocked(done.origin);
+      return done.kind === "recolored" ? done.url : null;
+    }
+    if (!wanted) return null;
+    void result(url, "css").then(() => {
+      if (!active) return;
+      cssWaiting = true;
+      clearTimeout(cssTimer);
+      cssTimer = window.setTimeout(() => { if (cssWaiting) { cssWaiting = false; host.cssReady(); } }, 30);
+    });
+    return undefined;
+  }
+
+  /** The average color of a recolored picture, for text drawn on it. */
+  function averageOf(url: string) {
+    return made.get(url)?.average ?? null;
+  }
+
+  /** The picture a recolored URL was made from. */
+  function originalOf(url: string) {
+    return made.get(url)?.from ?? url;
+  }
+
+  // ---------- Pictures in the page ----------
+
+  const near = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      near.unobserve(entry.target);
+      void handle(entry.target);
+    }
+  }, { rootMargin: "1500px" });
+
+  const kinds = "img, input[type=image], video, canvas, image, feImage, object, embed, use";
+
+  /** Recolors a picture element, or tones it when it is a photo and photos are on. */
+  function consider(el: Element) {
+    if (!active) return;
+    if (silhouette(el)) return;
+    if (el instanceof HTMLLinkElement) {
+      if (/\bicon\b/i.test(el.rel)) void handle(el);
+      return;
+    }
+    if (!el.matches(kinds)) return;
+    if (el instanceof HTMLCanvasElement) return tone(el, true);
+    // A video's poster and frames are toned together.
+    if (el instanceof HTMLVideoElement) return tone(el, true);
+    if (el.localName === "use" && !externalUse(el)) return;
+    if (el instanceof HTMLObjectElement && !el.getAttribute("data")) return;
+    if (el instanceof HTMLEmbedElement && !el.getAttribute("src")) return;
+    // Pictures known to be photos get their filter at once, so it doesn't flicker on every palette.
+    const known = knownKind(el);
+    if (known === "photo") tone(el, true);
+    near.observe(el);
+  }
+
+  /** Favicons, which live in the head. */
+  function considerIcons() {
+    if (!active) return;
+    for (const link of Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon" i], link[rel="apple-touch-icon" i], link[rel="mask-icon" i]'))) {
+      if (link.closest("[data-hexmix-ui]")) continue;
+      void handle(link);
+    }
+  }
+
+  function knownKind(el: Element) {
+    const url = urlsOf(el)[0];
+    if (!url) return null;
+    const done = settled.get(`${url}\n${host.key()}|plain`);
+    return done?.kind === "photo" || done?.kind === "unreadable" ? "photo" : null;
+  }
+
+  const attrOf = (el: Element) =>
+    el instanceof HTMLImageElement || el instanceof HTMLInputElement || el instanceof HTMLEmbedElement ? "src"
+    : el instanceof HTMLVideoElement ? "poster"
+    : el instanceof HTMLObjectElement ? "data"
+    : "href";
+
+  /** The element's own attribute, before the extension changed it. */
+  function pageValue(el: Element, name: string) {
+    const record = tracked.get(el);
+    if (record?.attrs.has(name)) return record.attrs.get(name)!;
+    const value = name === "href" ? el.getAttribute("href") ?? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
+    // A copy of an element the extension changed, such as a cloned carousel slide.
+    return value && made.has(value) ? made.get(value)!.from : value;
+  }
+
+  /** Every picture an element may show, as absolute URLs; the one showing now comes first. */
+  function urlsOf(el: Element): string[] {
+    const absolute = (value: string | null) => {
+      if (!value) return null;
+      const original = made.get(value)?.from ?? value;
+      try { return new URL(original, el.baseURI).href; } catch { return null; }
+    };
+    const list: (string | null)[] = [];
+    if (el instanceof HTMLImageElement) {
+      list.push(absolute(el.currentSrc));
+      for (const holder of [...pictureSources(el), el]) {
+        for (const candidate of parseSrcset(pageValue(holder, "srcset") ?? "")) list.push(absolute(candidate.url));
+      }
+      list.push(absolute(pageValue(el, "src")));
+    } else if (el.localName === "use") {
+      const value = pageValue(el, "href");
+      list.push(absolute(value?.split("#")[0] ?? null));
+    } else {
+      list.push(absolute(pageValue(el, attrOf(el))));
+    }
+    return [...new Set(list.filter((url): url is string => !!url && !url.startsWith("about:")))];
+  }
+
+  const pictureSources = (img: HTMLImageElement) =>
+    img.parentElement instanceof HTMLPictureElement ? Array.from(img.parentElement.querySelectorAll(":scope > source")) : [];
+
+  function externalUse(el: Element) {
+    const href = el.getAttribute("href") ?? el.getAttributeNS(xlink, "href");
+    return !!href && !href.startsWith("#") && href.includes("#");
+  }
+
+  async function handle(el: Element) {
+    const run = generation;
+    if (!active || !el.isConnected) return;
+    if (el instanceof HTMLImageElement && !el.complete) {
+      el.addEventListener("load", () => { if (run === generation) void handle(el); }, { once: true });
+      return;
+    }
+    if (waiting.has(el)) return;
+    waiting.add(el);
+    try {
+      if (el.localName === "use") return await handleUse(el, run);
+      const urls = urlsOf(el);
+      if (!urls.length) return;
+      // Many responsive candidates would each be fetched; past a few, the one showing now stands in for the rest.
+      const lock = urls.length > 8;
+      const wanted = lock ? urls.slice(0, 1) : urls;
+      const done = await Promise.all(wanted.map((url) => result(url, "element")));
+      if (run !== generation || !active) return;
+      const unreadable = done.find((d) => d.kind === "unreadable") as Extract<Result, { kind: "unreadable" }> | undefined;
+      if (unreadable?.origin && !/\.jpe?g(\?|#|$)/i.test(urls[0]) && visible(el)) host.blocked(unreadable.origin);
+      if (done.some((d) => d.kind !== "recolored")) {
+        restore(el);
+        // Photos, animations and pictures the extension can't read are toned instead; tiny or broken ones are left alone.
+        if (done.some((d) => d.kind === "photo" || d.kind === "unreadable")) tone(el, true);
+        return;
+      }
+      const map = new Map<string, string>();
+      wanted.forEach((url, i) => map.set(url, (done[i] as Extract<Result, { kind: "recolored" }>).url));
+      tone(el, false);
+      await swap(el, map, lock ? (done[0] as Extract<Result, { kind: "recolored" }>).url : null, run);
+    } finally {
+      waiting.delete(el);
+    }
+  }
+
+  const visible = (el: Element) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width * rect.height >= 16 || el instanceof HTMLLinkElement;
+  };
+
+  /** Writes recolored URLs in place of the page's, keeping responsive candidates and art direction. */
+  async function swap(el: Element, map: Map<string, string>, fallback: string | null, run: number) {
+    const replace = (value: string | null) => {
+      if (!value) return value;
+      try {
+        const absolute = new URL(made.get(value)?.from ?? value, el.baseURI).href;
+        return map.get(absolute) ?? fallback ?? value;
+      } catch {
+        return value;
+      }
+    };
+    const replaceSet = (value: string | null) =>
+      value === null ? null : parseSrcset(value).map((c) => [replace(c.url), c.descriptor].filter(Boolean).join(" ")).join(", ");
+    const name = attrOf(el);
+    const next = replace(pageValue(el, name));
+    // Decoding first keeps the picture from flashing empty while the new one loads.
+    const showing = el instanceof HTMLImageElement ? replace(el.currentSrc) : null;
+    if (showing) {
+      const probe = new Image();
+      probe.src = showing;
+      try { await probe.decode(); } catch { return; }
+      if (run !== generation || !active) return;
+    }
+    const record = track(el);
+    write(el, record, name, next);
+    if (el instanceof HTMLImageElement) {
+      write(el, record, "srcset", replaceSet(pageValue(el, "srcset")));
+      for (const holder of pictureSources(el)) {
+        const page = record.sources.get(holder)?.srcset ?? holder.getAttribute("srcset");
+        const mine = replaceSet(page);
+        record.sources.set(holder, { srcset: page, mine });
+        if (holder.getAttribute("srcset") !== mine) mine === null ? holder.removeAttribute("srcset") : holder.setAttribute("srcset", mine);
+      }
+    }
+    swappedNow.push(el);
+    clearTimeout(swapTimer);
+    swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; if (active) host.swapped(list); }, 60);
+  }
+
+  function track(el: Element) {
+    let record = tracked.get(el);
+    if (!record) {
+      record = { attrs: new Map(), mine: new Map(), sources: new Map(), fights: 0 };
+      tracked.set(el, record);
+    }
+    return record;
+  }
+
+  function write(el: Element, record: Tracked, name: string, value: string | null) {
+    const xlinkOnly = name === "href" && !el.hasAttribute("href") && el.hasAttributeNS(xlink, "href");
+    const current = xlinkOnly ? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
+    if (!record.attrs.has(name)) record.attrs.set(name, current !== null && made.has(current) ? made.get(current)!.from : current);
+    record.mine.set(name, value);
+    if (current === value) return;
+    if (value === null) el.removeAttribute(name);
+    else if (xlinkOnly) el.setAttributeNS(xlink, "xlink:href", value);
+    else el.setAttribute(name, value);
+  }
+
+  /** Puts the page's own pictures back on one element. */
+  function restore(el: Element) {
+    const record = tracked.get(el);
+    if (!record) return;
+    tracked.delete(el);
+    for (const [name, value] of record.attrs) {
+      const xlinkOnly = name === "href" && !el.hasAttribute("href") && el.hasAttributeNS(xlink, "href");
+      const current = xlinkOnly ? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
+      // The page changed it since; its own value stays.
+      if (current !== record.mine.get(name)) continue;
+      if (value === null) el.removeAttribute(name);
+      else if (xlinkOnly) el.setAttributeNS(xlink, "xlink:href", value);
+      else el.setAttribute(name, value);
+    }
+    for (const [holder, { srcset, mine }] of record.sources) {
+      if (holder.getAttribute("srcset") !== mine) continue;
+      srcset === null ? holder.removeAttribute("srcset") : holder.setAttribute("srcset", srcset);
+    }
+  }
+
+  /**
+   * The page changed a picture attribute. Writes the extension made itself are ignored; the
+   * page's own become the values to restore, and the picture is recolored again. A page that keeps
+   * putting its own picture back wins, so the two don't trade it forever.
+   */
+  function changed(el: Element, name: string) {
+    if (!active) return;
+    const record = tracked.get(el);
+    const value = name === "xlink:href" ? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
+    const key = name === "xlink:href" ? "href" : name;
+    if (el instanceof HTMLSourceElement) {
+      const img = el.parentElement?.querySelector(":scope > img");
+      const owner = img && tracked.get(img);
+      if (!owner || !img) return;
+      const entry = owner.sources.get(el);
+      if (entry && value === entry.mine) return;
+      owner.sources.set(el, { srcset: value, mine: value });
+      return void handle(img);
+    }
+    if (record) {
+      if (record.mine.get(key) === value) return;
+      record.attrs.set(key, value !== null && made.has(value) ? made.get(value)!.from : value);
+      record.mine.set(key, value);
+      if (++record.fights > fightLimit) {
+        restore(el);
+        tone(el, false);
+        given.add(el);
+        return;
+      }
+    }
+    if (given.has(el)) return;
+    if (value && made.has(value)) return;
+    if (!el.matches(kinds) && !(el instanceof HTMLLinkElement)) return;
+    void handle(el);
+  }
+  const given = new WeakSet<Element>();
+
+  // ---------- <use> sprites ----------
+
+  /** An icon drawn from another SVG file is copied, recolored, into the page so the page can draw it. */
+  async function handleUse(el: Element, run: number) {
+    const value = pageValue(el, "href");
+    if (!value) return;
+    const [file, id] = value.split("#");
+    let url: string;
+    try { url = new URL(file, el.baseURI).href; } catch { return; }
+    // Browsers only draw sprites from the page's own site.
+    if (new URL(url).origin !== location.origin) return;
+    const found = await source(url);
+    if (found.kind !== "svg" || run !== generation || !active) return;
+    const root = el.getRootNode() as Document | ShadowRoot;
+    let holder = sprites.get(root);
+    if (!holder) {
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("data-hexmix-ui", "");
+      svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+      (root instanceof Document ? root.body ?? root.documentElement : root).append(svg);
+      holder = { holder: svg, prefixes: new Map() };
+      sprites.set(root, holder);
+    }
+    const key = `${url}\n${host.key()}`;
+    let prefix = holder.prefixes.get(key);
+    if (!prefix) {
+      const text = await recolorSVG(found.text, { standalone: false });
+      if (!text || run !== generation || !active) return;
+      prefix = `hexmix${sprites.size}-${holder.prefixes.size}-`;
+      const doc = parseSVG(text)!;
+      const group = document.createElementNS(svgNS, "g");
+      group.dataset.from = url;
+      for (const node of Array.from(doc.documentElement.childNodes)) group.append(document.importNode(node, true));
+      prefixIds(group, prefix);
+      // The previous mapping's copy of the same file goes.
+      holder.holder.querySelector(`g[data-from="${CSS.escape(url)}"]`)?.remove();
+      for (const [k] of holder.prefixes) if (k.startsWith(`${url}\n`)) holder.prefixes.delete(k);
+      holder.holder.append(group);
+      holder.prefixes.set(key, prefix);
+    }
+    const record = track(el);
+    write(el, record, "href", `#${prefix}${id}`);
+  }
+
+  // ---------- Silhouettes ----------
+
+  /**
+   * A CSS filter like `brightness(0) invert(1)` draws a picture as one flat color, often a
+   * white logo for a dark header. That color follows the palette like any other.
+   */
+  function silhouette(el: Element) {
+    const filter = getComputedStyle(el).filter;
+    if (!filter.includes("brightness(0") || filter.includes("hexmix")) return false;
+    const level = flatLevel(filter);
+    if (!level) return false;
+    const value = Math.round(level.value * 255);
+    const [color] = host.mapColors([{ r: value, g: value, b: value, a: 1 }], [1]);
+    const id = `hexmix-fill-${hexOf(color)}`;
+    const root = el.getRootNode() as Document | ShadowRoot;
+    if (!fills.has(root)) fills.set(root, new Set());
+    fills.get(root)!.add(hexOf(color));
+    ensureFilter(root);
+    host.setInline(el, "filter", [`url("#${id}")`, ...level.rest].join(" "));
+    return true;
+  }
+
+  // ---------- Photos ----------
+
+  /** Tones a photo, video or canvas with the palette, or takes the tone off. */
+  function tone(el: Element, on: boolean) {
+    if (!on || !photos) {
+      // Its inline filter is undone with the rest of the page's inline styles.
+      filtered.delete(el);
+      return;
+    }
+    const root = el.getRootNode() as Document | ShadowRoot;
+    ensureFilter(root);
+    const own = getComputedStyle(el).filter;
+    const base = own && own !== "none" && !own.includes(filterId) ? ` ${own}` : "";
+    host.setInline(el, "filter", `url("#${filterId}")${base}`);
+    filtered.add(el);
+  }
+
+  function ensureFilter(root: Document | ShadowRoot) {
+    let svg = filters.get(root);
+    if (!svg?.isConnected) {
+      svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("data-hexmix-ui", "");
+      svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none";
+      (root instanceof Document ? root.body ?? root.documentElement : root).append(svg);
+      filters.set(root, svg);
+    }
+    svg.innerHTML = filterMarkup(host.tones()) + [...(fills.get(root) ?? [])].map(fillMarkup).join("");
+  }
+
+  // ---------- Lifecycle ----------
+
+  /** Starts or restarts recoloring pictures for the current mapping. */
+  function begin() {
+    active = true;
+    generation++;
+    for (const [root] of filters) ensureFilter(root);
+    // Elements already recolored for an older mapping keep showing it until the new one is ready.
+    for (const el of tracked.keys()) if (el.isConnected) near.observe(el);
+  }
+
+  function setPhotos(on: boolean) {
+    photos = on;
+  }
+
+  function reset() {
+    active = false;
+    generation++;
+    near.disconnect();
+    for (const el of [...tracked.keys()]) restore(el);
+    filtered.clear();
+    for (const { holder } of sprites.values()) holder.remove();
+    sprites.clear();
+    for (const svg of filters.values()) svg.remove();
+    filters.clear();
+    fills.clear();
+    // Pictures the extension couldn't read may be readable after the user allows their site.
+    for (const [url, found] of sources) void found.then((s) => { if (s.kind === "unreadable") sources.delete(url); });
+    for (const [id, value] of settled) if (value.kind === "unreadable") { settled.delete(id); results.delete(id); }
+  }
+
+  /** Keeps the pictures of the last few mappings, so comparing and undo don't redo the work. */
+  function remember(key: string) {
+    const base = key.split("|")[0];
+    const at = keysSeen.indexOf(base);
+    if (at !== -1) keysSeen.splice(at, 1);
+    keysSeen.push(base);
+    while (keysSeen.length > keptKeys) {
+      const old = keysSeen.shift()!;
+      for (const [id, value] of settled) {
+        if (!id.split("\n")[1].startsWith(`${old}|`)) continue;
+        settled.delete(id);
+        results.delete(id);
+        // A picture still shown somewhere stays; it is replaced when it scrolls into view.
+        if (value.kind === "recolored" && !inUse(value.url)) {
+          made.delete(value.url);
+          if (value.url.startsWith("blob:")) URL.revokeObjectURL(value.url);
+        }
+      }
+    }
+  }
+
+  function inUse(url: string) {
+    for (const record of tracked.values()) {
+      for (const value of record.mine.values()) if (value?.includes(url)) return true;
+      for (const { mine } of record.sources.values()) if (mine?.includes(url)) return true;
+    }
+    return false;
+  }
+
+  // ---------- Picking ----------
+
+  /** The picture's original color under a point on the screen, for picking a color from a logo. */
+  async function colorAt(el: Element, x: number, y: number): Promise<RGBA | null> {
+    const url = urlsOf(el)[0];
+    if (!url) return null;
+    const found = await source(url);
+    let drawable: CanvasImageSource | null = null;
+    let width = 0, height = 0;
+    if (found.kind === "raster") {
+      const bitmap = await createImageBitmap(found.blob);
+      [drawable, width, height] = [bitmap, bitmap.width, bitmap.height];
+    } else if (found.kind === "svg") {
+      const image = new Image();
+      image.src = URL.createObjectURL(new Blob([found.text], { type: "image/svg+xml" }));
+      try { await image.decode(); } catch { return null; } finally { URL.revokeObjectURL(image.src); }
+      const box = el.getBoundingClientRect();
+      [drawable, width, height] = [image, Math.max(1, Math.round(box.width)), Math.max(1, Math.round(box.height))];
+    }
+    if (!drawable) return null;
+    const box = el.getBoundingClientRect();
+    const px = ((x - box.left) / box.width) * width, py = ((y - box.top) / box.height) * height;
+    const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(drawable, -Math.floor(px), -Math.floor(py), width, height);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    return a < 128 ? null : { r, g, b, a: 1 };
+  }
+
+  return { begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => made.has(url) };
+
+  // ---------- Helpers that need nothing from the page ----------
+
+  function limit<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const start = () => {
+        running++;
+        task().then(resolve, reject).finally(() => { running--; queue.shift()?.(); });
+      };
+      running < parallel ? start() : queue.push(start);
+    });
+  }
+}
+
+let running = 0;
+const queue: (() => void)[] = [];
+
+const toneShare = 0.7;
+
+function parseSVG(text: string): XMLDocument | null {
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  if (doc.querySelector("parsererror") || doc.documentElement?.localName !== "svg") return null;
+  return doc;
+}
+
+function isSVG(type: string, head: Uint8Array) {
+  if (/svg/i.test(type)) return true;
+  const text = new TextDecoder().decode(head).replace(/^﻿/, "").trimStart();
+  return text.startsWith("<") && /<svg[\s>]/i.test(text);
+}
+
+/** Whether the file holds more than one frame: GIF, PNG (APNG), WebP and AVIF animations. */
+function isAnimated(head: Uint8Array, bytes: Uint8Array) {
+  const ascii = (at: number, length: number) => String.fromCharCode(...head.subarray(at, at + length));
+  const has = (text: string, within = bytes) => {
+    const codes = Array.from(text, (c) => c.charCodeAt(0));
+    outer: for (let i = 0; i <= within.length - codes.length; i++) {
+      for (let j = 0; j < codes.length; j++) if (within[i + j] !== codes[j]) continue outer;
+      return i;
+    }
+    return -1;
+  };
+  if (ascii(0, 4) === "GIF8") return has("NETSCAPE2.0") !== -1 || has("ANIMEXTS1.0") !== -1 || gifFrames(bytes) > 1;
+  if (head[0] === 0x89 && ascii(1, 3) === "PNG") {
+    const actl = has("acTL"), idat = has("IDAT");
+    return actl !== -1 && (idat === -1 || actl < idat);
+  }
+  if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") return ascii(12, 4) === "VP8X" ? (head[20] & 0x02) !== 0 : false;
+  if (ascii(4, 4) === "ftyp") return ascii(8, 4) === "avis" || has("avis", head) !== -1;
+  return false;
+}
+
+/** Counts image descriptors in the part of a GIF read so far. */
+function gifFrames(bytes: Uint8Array) {
+  let frames = 0;
+  for (let i = 13; i < bytes.length - 1; i++) {
+    if (bytes[i] === 0x21 && bytes[i + 1] === 0xf9) frames++;
+    if (frames > 1) break;
+  }
+  return frames;
+}
+
+/**
+ * Decides whether a picture is a flat-color graphic and finds its colors. Photos spread over
+ * thousands of shades; logos, icons and illustrations use a few, plus anti-aliasing between them.
+ */
+function analyze(bitmap: ImageBitmap): Graphic | null {
+  const scale = Math.min(1, 160 / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+  // Nearest-neighbor sampling keeps edges from inventing in-between colors.
+  context.imageSmoothingEnabled = false;
+  context.drawImage(bitmap, 0, 0, width, height);
+  const data = context.getImageData(0, 0, width, height).data;
+  const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
+  let opaque = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    opaque++;
+    const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+    const bin = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+    bin.n++; bin.r += data[i]; bin.g += data[i + 1]; bin.b += data[i + 2];
+    bins.set(key, bin);
+  }
+  if (!opaque) return { centers: [], weights: [] };
+  const sorted = [...bins.values()].sort((a, b) => b.n - a.n);
+  const covered = sorted.slice(0, 48).reduce((sum, bin) => sum + bin.n, 0) / opaque;
+  if (covered < 0.85) return null;
+  // Neighboring shades merge into one color, weighted by use.
+  const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
+  for (const bin of sorted) {
+    const color = { r: bin.r / bin.n, g: bin.g / bin.n, b: bin.b / bin.n, a: 1 };
+    const lab = toOklab(color);
+    const close = centers.find((c) => Math.hypot(c.lab.L - lab.L, c.lab.a - lab.a, c.lab.b - lab.b) < 0.035);
+    if (close) {
+      const total = close.n + bin.n;
+      close.color = { r: (close.color.r * close.n + color.r * bin.n) / total, g: (close.color.g * close.n + color.g * bin.n) / total, b: (close.color.b * close.n + color.b * bin.n) / total, a: 1 };
+      close.lab = toOklab(close.color);
+      close.n = total;
+    } else if (centers.length < 24 && bin.n / opaque > 0.002) {
+      centers.push({ color, lab, n: bin.n });
+    }
+  }
+  return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque) };
+}
+
+/**
+ * Moves every pixel by the change of the colors it sits between. A pixel blending two colors,
+ * like an anti-aliased edge, moves by the same blend of their changes, so edges stay smooth.
+ * Returns the average color of the result.
+ */
+function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA | null {
+  if (!centers.length) return null;
+  const shift = centers.map((c, i) => [targets[i].r - c.r, targets[i].g - c.g, targets[i].b - c.b]);
+  // Shifts for each 6-bit color cell, worked out the first time a pixel needs one.
+  const table = new Int16Array(3 * 262144);
+  const known = new Uint8Array(262144);
+  let sr = 0, sg = 0, sb = 0, sa = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const cell = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+    if (!known[cell]) {
+      known[cell] = 1;
+      const cr = (r & 0xfc) + 2, cg = (g & 0xfc) + 2, cb = (b & 0xfc) + 2;
+      let first = 0, second = -1, d1 = Infinity, d2 = Infinity;
+      for (let k = 0; k < centers.length; k++) {
+        const c = centers[k];
+        const d = Math.hypot(c.r - cr, c.g - cg, c.b - cb);
+        if (d < d1) { second = first; d2 = d1; first = k; d1 = d; }
+        else if (d < d2) { second = k; d2 = d; }
+      }
+      const w1 = second === -1 || d1 + d2 === 0 ? 1 : d2 / (d1 + d2);
+      for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round(shift[first][c] * w1 + (second === -1 ? 0 : shift[second][c] * (1 - w1)));
+    }
+    data[i] = r + table[cell * 3];
+    data[i + 1] = g + table[cell * 3 + 1];
+    data[i + 2] = b + table[cell * 3 + 2];
+    const a = data[i + 3];
+    sr += data[i] * a; sg += data[i + 1] * a; sb += data[i + 2] * a; sa += a;
+  }
+  return sa ? { r: sr / sa, g: sg / sa, b: sb / sa, a: 1 } : null;
+}
+
+/** Light-to-color tables for toning: dark tone, brand color in the middle, light tone. */
+function toneTable([dark, brand, light]: [RGBA, RGBA, RGBA]) {
+  const table = new Float32Array(256 * 3);
+  const mid = Math.min(0.75, Math.max(0.25, luminance(brand)));
+  for (let l = 0; l < 256; l++) {
+    const t = l / 255;
+    const [from, to, f] = t < mid ? [dark, brand, t / mid] : [brand, light, (t - mid) / (1 - mid)];
+    table[l * 3] = from.r + (to.r - from.r) * f;
+    table[l * 3 + 1] = from.g + (to.g - from.g) * f;
+    table[l * 3 + 2] = from.b + (to.b - from.b) * f;
+  }
+  return table;
+}
+
+const luminance = ({ r, g, b }: RGBA) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+/** The same toning as an SVG filter, for pictures the extension can't or shouldn't redraw. */
+function filterMarkup(tones: [RGBA, RGBA, RGBA]) {
+  const table = toneTable(tones);
+  const steps = 17;
+  const channel = (c: number) => Array.from({ length: steps }, (_, i) => (table[Math.round((i / (steps - 1)) * 255) * 3 + c] / 255).toFixed(3)).join(" ");
+  const k = toneShare;
+  return `<filter id="${filterId}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">`
+    + `<feColorMatrix type="matrix" values=".2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 .2126 .7152 .0722 0 0 0 0 0 1 0" result="gray"/>`
+    + `<feComponentTransfer in="gray" result="toned"><feFuncR type="table" tableValues="${channel(0)}"/><feFuncG type="table" tableValues="${channel(1)}"/><feFuncB type="table" tableValues="${channel(2)}"/></feComponentTransfer>`
+    + `<feComposite in="toned" in2="SourceGraphic" operator="arithmetic" k1="0" k2="${k}" k3="${1 - k}" k4="0"/>`
+    + `</filter>`;
+}
+
+const hexOf = ({ r, g, b }: RGBA) => [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+
+function fillMarkup(hex: string) {
+  return `<filter id="hexmix-fill-${hex}" color-interpolation-filters="sRGB"><feFlood flood-color="#${hex}"/><feComposite in2="SourceAlpha" operator="in"/></filter>`;
+}
+
+/**
+ * The gray level a filter chain that starts with brightness(0) leaves every pixel at, and the
+ * functions after it that keep their effect, like opacity() and drop-shadow(). Null when the
+ * chain doesn't end in one flat color.
+ */
+export function flatLevel(filter: string): { value: number; rest: string[] } | null {
+  const parts = filter.match(/[a-z-]+\((?:[^()]|\([^()]*\))*\)/gi) ?? [];
+  let value: number | null = null;
+  const rest: string[] = [];
+  for (const part of parts) {
+    const [, name, arg] = part.match(/^([a-z-]+)\((.*)\)$/i)!;
+    const amount = arg.trim() === "" ? 1 : arg.trim().endsWith("%") ? parseFloat(arg) / 100 : parseFloat(arg);
+    if (name === "opacity" || name === "drop-shadow") { rest.push(part); continue; }
+    if (name === "brightness") {
+      if (amount === 0) value = 0;
+      else if (value !== null) value = Math.min(1, value * amount);
+      else return null;
+    } else if (value === null) {
+      // Changes before brightness(0) don't matter; it erases them.
+      continue;
+    } else if (name === "invert") value = amount * (1 - value) + (1 - amount) * value;
+    else if (name === "contrast") value = Math.min(1, Math.max(0, (value - 0.5) * amount + 0.5));
+    else if (name === "grayscale" || name === "saturate" || name === "hue-rotate") continue;
+    else return null;
+  }
+  return value === null ? null : { value, rest };
+}
+
+/** Splits a srcset the way browsers do, so data: URLs with commas stay whole. */
+export function parseSrcset(value: string) {
+  const list: { url: string; descriptor: string }[] = [];
+  let i = 0;
+  while (i < value.length) {
+    while (i < value.length && /[\s,]/.test(value[i])) i++;
+    if (i >= value.length) break;
+    let start = i;
+    while (i < value.length && !/\s/.test(value[i])) i++;
+    let url = value.slice(start, i), descriptor = "";
+    if (/,+$/.test(url)) url = url.replace(/,+$/, "");
+    else {
+      start = i;
+      let depth = 0;
+      while (i < value.length && (value[i] !== "," || depth > 0)) {
+        if (value[i] === "(") depth++;
+        else if (value[i] === ")") depth--;
+        i++;
+      }
+      descriptor = value.slice(start, i).trim();
+    }
+    if (url) list.push({ url, descriptor });
+  }
+  return list;
+}
+
+/** Gives a copied sprite's ids a prefix, and its references to them, so they can't clash with the page's. */
+function prefixIds(root: Element, prefix: string) {
+  const ids = new Set<string>();
+  for (const el of Array.from(root.querySelectorAll("[id]"))) {
+    ids.add(el.id);
+    el.id = prefix + el.id;
+  }
+  if (!ids.size) return;
+  const reference = /url\(\s*(["']?)#([^"')]+)\1\s*\)/g;
+  const rename = (text: string) => text.replace(reference, (match, quote, id) => (ids.has(id) ? `url(${quote}#${prefix}${id}${quote})` : match));
+  for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if ((attr.localName === "href") && attr.value.startsWith("#") && ids.has(attr.value.slice(1))) attr.value = `#${prefix}${attr.value.slice(1)}`;
+      else if (attr.value.includes("url(")) attr.value = rename(attr.value);
+    }
+    if (el.localName === "style" && el.textContent) el.textContent = rename(el.textContent).replace(/#([\w-]+)/g, (match, id) => (ids.has(id) ? `#${prefix}${id}` : match));
+  }
+}
+
+function dataURL(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+

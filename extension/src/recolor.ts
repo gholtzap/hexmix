@@ -5,7 +5,8 @@
 import { contrast, foregroundForSurface } from "../../browser/public/palette-contrast.ts";
 import type { Palette, Role } from "../../src/lib/palette.ts";
 import { setFonts } from "./page-fonts.ts";
-import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklch, type OKLCH, type RGBA } from "./color.ts";
+import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
+import { createImages, imageAttributes } from "./images.ts";
 
 type Overrides = Record<string, Role>;
 type Stat = { color: RGBA; area: number; text: number };
@@ -16,7 +17,7 @@ type Root = Document | ShadowRoot;
 // Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
 const singleProps = ["background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "text-decoration-color", "column-rule-color", "-webkit-text-stroke-color", "caret-color", "text-emphasis-color"];
 const svgProps = ["fill", "stroke", "stop-color", "flood-color", "lighting-color"];
-const layeredProps = ["background-image", "box-shadow", "text-shadow"];
+const layeredProps = ["background-image", "box-shadow", "text-shadow", "list-style-image", "border-image-source"];
 const elementProps = [...singleProps, ...svgProps, ...layeredProps];
 const colorProperty = /color|background|border|shadow|fill|stroke|outline|caret|decoration|emphasis|column-rule|filter|list-style|^content$|^--/;
 const functional = "(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\((?:[^()]|\\([^()]*\\))*\\)";
@@ -68,6 +69,19 @@ const themeMetas = new Map<HTMLMetaElement, string | null>();
 let originalDark = false;
 let generation = 0;
 let themeSignature = "";
+/** Where relative URLs in the value being recolored point, and whether its picture is on the page. Null leaves pictures alone. */
+let urlBase: string | null = null;
+let urlWanted = true;
+/** Set when a value names a picture still being recolored. */
+let urlPending = false;
+/** Declarations and elements to write again once their pictures are recolored. */
+const cssPending: { style: CSSStyleDeclaration; prop: string; value: string; priority: string; base: string; selector: string | null }[] = [];
+const cssPendingElements = new Set<Element>();
+let wantedRules = new WeakMap<CSSRule, boolean>();
+/** Sites whose pictures the extension may not read. */
+const imageBlocked = new Set<string>();
+type Status = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean };
+const watchers = new Set<(status: Status) => void>();
 
 // ---------- Reading the page ----------
 
@@ -82,7 +96,7 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
     }
   }
   return value.replace(custom ? tokens : tokensWithNames, (token: string): string => {
-    if (/^url\(/i.test(token)) return recolorSvgURL(token, fn);
+    if (/^url\(/i.test(token)) return recolorURL(token, fn);
     const color = parseColor(token);
     if (!color || color.a === 0) return token;
     const next = fn(color);
@@ -111,14 +125,61 @@ function resolveLightDark(value: string) {
   return value;
 }
 
-/** Recolors SVG images embedded in CSS as data URLs, such as icons and select arrows. */
-function recolorSvgURL(token: string, fn: (color: RGBA) => RGBA | null): string {
-  const match = token.match(/^url\(\s*(["']?)data:image\/svg\+xml(;base64)?,([\s\S]*)\1\s*\)$/i);
-  if (!match) return token;
-  let svg: string;
-  try { svg = match[2] ? atob(match[3]) : decodeURIComponent(match[3]); } catch { return token; }
-  const next: string = visit(svg, "x", fn);
-  return next === svg ? token : `url("data:image/svg+xml,${encodeURIComponent(next)}")`;
+/**
+ * Recolors a picture named by url(). SVG embedded as a data URL, such as icons and select
+ * arrows, changes at once; other pictures are recolored in the background.
+ */
+function recolorURL(token: string, fn: (color: RGBA) => RGBA | null): string {
+  const svgData = token.match(/^url\(\s*(["']?)data:image\/svg\+xml(;[^,]*)?,([\s\S]*)\1\s*\)$/i);
+  if (svgData) {
+    let svg: string;
+    try { svg = svgData[2]?.includes("base64") ? atob(svgData[3]) : decodeURIComponent(svgData[3]); } catch { return token; }
+    const next: string = fn === mapColor ? images.recolorSVGNow(svg) ?? visit(svg, "x", fn) : visit(svg, "x", fn);
+    return next === svg ? token : `url("data:image/svg+xml,${encodeURIComponent(next)}")`;
+  }
+  if (fn !== mapColor || urlBase === null) return token;
+  const raw = token.match(/^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)$/i);
+  const value = raw && (raw[1] ?? raw[2] ?? raw[3]);
+  if (!value || value.startsWith("#")) return token;
+  let absolute: string;
+  try { absolute = new URL(value, urlBase).href; } catch { return token; }
+  const next = images.cssURL(absolute, urlWanted);
+  if (next === undefined) {
+    urlPending = true;
+    return token;
+  }
+  return next ? `url("${next}")` : token;
+}
+
+/** Runs a recoloring step with pictures resolved against `base`, or with pictures left alone when it is null. */
+function withURLs<T>(base: string | null, wanted: boolean, task: () => T): T {
+  const saved = [urlBase, urlWanted] as const;
+  urlBase = base;
+  urlWanted = wanted;
+  try { return task(); } finally { [urlBase, urlWanted] = saved; }
+}
+
+/**
+ * Whether a rule's pictures show on the page now, ignoring states like hover. Pictures of rules
+ * for other pages aren't downloaded; an element that matches later is recolored on its own.
+ */
+function ruleWanted(rule: CSSRule, sheet: CSSStyleSheet) {
+  if (!(rule instanceof CSSStyleRule)) return true;
+  let wanted = wantedRules.get(rule);
+  if (wanted === undefined) {
+    const selector = rule.selectorText
+      .replace(/::?(before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|-webkit-[\w-]+|-moz-[\w-]+)(\([^)]*\))?/gi, "")
+      .replace(/:(hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|checked|indeterminate|disabled|enabled|placeholder-shown|autofill|open|popover-open)\b/gi, "");
+    const root = (sheet.ownerNode?.getRootNode() as Root | undefined) ?? document;
+    try { wanted = !selector.trim() || !!root.querySelector(selector); } catch { wanted = true; }
+    wantedRules.set(rule, wanted);
+  }
+  return wanted;
+}
+
+/** The URLs in a value, to notice a picture change where no color changed. */
+function urlsIn(value: string) {
+  return (value.match(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/gi) ?? []).map((token) => token.replace(/^url\(\s*["']?|["']?\s*\)$/g, "")).join(" ");
 }
 
 /** The colors in a value, comparable across serializations. */
@@ -244,7 +305,11 @@ function effectiveBackground(el: Element | null): RGBA | null {
       if (/url\(|image-set\(|element\(/.test(style.backgroundImage)) {
         // A picture filling the box, like a hero photo, is the surface. A smaller one, like an
         // icon or a texture, sits on the background color or on whatever is behind the box.
-        if (/cover|100%/.test(style.backgroundSize)) return null;
+        if (/cover|100%/.test(style.backgroundSize)) {
+          // A recolored picture's own average color stands in for it.
+          const url = style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1];
+          return (url && images.averageOf(url)) || null;
+        }
         if (base && base.a > 0.5) return base;
         continue;
       }
@@ -401,13 +466,7 @@ function mapColor(color: RGBA): RGBA {
       const t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (lch.l - bg.l) / span));
       next = mix(target.background, target.text, t);
     } else {
-      const cluster = nearestCluster(clusters, lch)!;
-      const role = toOklch(target[cluster.role]);
-      next = fromOklch({
-        l: Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
-        c: role.c * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
-        h: role.h,
-      });
+      next = toCluster(lch, nearestCluster(clusters, lch)!);
     }
     mapped.set(key, next);
     produced.set(hex(next), key);
@@ -415,17 +474,139 @@ function mapColor(color: RGBA): RGBA {
   return { ...next, a: color.a };
 }
 
+/** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
+function toCluster(lch: OKLCH, cluster: Cluster) {
+  const role = toOklch(model!.target[cluster.role]);
+  return fromOklch({
+    l: Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
+    c: role.c * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
+    h: role.h,
+  });
+}
+
+/**
+ * Palette colors for a picture's colors. On a page with no brand colors of its own, a picture's
+ * vivid colors, like a logo's, still take the palette's brand colors instead of turning gray.
+ */
+function mapColors(colors: RGBA[], weights: number[]) {
+  if (model!.clusters.length) return colors.map(mapColor);
+  const local: Cluster[] = [];
+  colors
+    .map((color, i) => ({ lch: toOklch(color), weight: weights[i] * toOklch(color).c, key: hex(color) }))
+    .filter((c) => !isNeutral(c.lch) && !overrides[c.key])
+    .sort((a, b) => b.weight - a.weight)
+    .forEach(({ lch }) => {
+      const found = local.find((c) => hueDistance(c.rep.h, lch.h) < hueTolerance);
+      if (found) found.members++;
+      else local.push({ rep: lch, members: 1, role: brandRoles[local.length % brandRoles.length] });
+    });
+  return colors.map((color) => {
+    const lch = toOklch(color);
+    return isNeutral(lch) || !local.length || overrides[hex(color)] ? mapColor(color) : { ...toCluster(lch, nearestCluster(local, lch)!), a: color.a };
+  });
+}
+
+/** Identifies the current color mapping, so pictures recolored for it can be reused. */
+function mappingKey() {
+  if (!model || !palette) return "";
+  const { bg, text, clusters } = model;
+  const swatch = (c: OKLCH) => hex(fromOklch(c));
+  return [Object.values(palette).join(","), swatch(bg), swatch(text), clusters.map((c) => `${c.role}:${swatch(c.rep)}`).join(","), Object.entries(overrides).sort().join(",")].join(";").replace(/\|/g, "");
+}
+
+/** The palette's darkest and lightest colors and its main brand color, for toning photos. */
+function tones(): [RGBA, RGBA, RGBA] {
+  const { target } = model!;
+  const darkFirst = toOklab(target.background).L <= toOklab(target.text).L;
+  return darkFirst ? [target.background, target.primary, target.text] : [target.text, target.primary, target.background];
+}
+
+const images = createImages({
+  mapColors,
+  value: (value, prop) => withURLs(null, false, () => visit(value, prop, mapColor)),
+  style: (style) => withURLs(null, false, () => eachDeclaration(style, (prop, value) => {
+    const next = visit(value, prop, mapColor);
+    if (next !== value) style.setProperty(prop, next, style.getPropertyPriority(prop));
+  })),
+  key: mappingKey,
+  tones,
+  setInline,
+  blocked(origin) {
+    if (imageBlocked.has(origin)) return;
+    imageBlocked.add(origin);
+    notify();
+  },
+  swapped(els) {
+    void serial(async () => {
+      if (!applied) return;
+      const changed = new Set(els);
+      withoutTransitions(() => {
+        for (const el of pageElements()) {
+          if (!hasText(el)) continue;
+          const below = pictureUnder(el);
+          if (below && (changed.has(below) || [...changed].some((c) => below.contains(c)))) fixContrast(el, originals.get(el)?.textContrast);
+        }
+      });
+    });
+  },
+  cssReady() {
+    void serial(async () => {
+      if (!applied) return;
+      withoutTransitions(() => {
+        for (const entry of cssPending.splice(0)) {
+          urlPending = false;
+          const next = withURLs(entry.base, true, () => visit(entry.value, entry.prop, mapColor));
+          if (urlPending) cssPending.push(entry);
+          if (next === entry.style.getPropertyValue(entry.prop)) continue;
+          if (!ruleEdits.some((e) => e.style === entry.style && e.prop === entry.prop)) ruleEdits.push({ style: entry.style, prop: entry.prop, value: entry.value, priority: entry.priority });
+          entry.style.setProperty(entry.prop, next, entry.priority);
+          if (entry.prop.startsWith("--")) variableEdits.push({ selector: entry.selector ?? ":root", prop: entry.prop, value: next });
+        }
+        const elements = [...cssPendingElements];
+        cssPendingElements.clear();
+        for (const el of elements) if (el.isConnected) fixElement(el);
+        // Text drawn on a CSS picture is checked again on the recolored picture.
+        for (const el of pageElements()) {
+          if (hasText(el) && urlsIn(getComputedStyle(surfaceOf(el)).backgroundImage).split(" ").some(images.isMade)) fixContrast(el, originals.get(el)?.textContrast);
+        }
+      });
+    });
+  },
+});
+
+function notify() {
+  const now = status();
+  for (const watcher of watchers) watcher(now);
+}
+
+/** Calls back whenever the page's status changes outside of an apply, such as when a picture turns out to be unreadable. */
+function watch(fn: (status: Status) => void) {
+  watchers.add(fn);
+  return () => void watchers.delete(fn);
+}
+
+/** Whether photos, video and pictures that can't be recolored exactly are toned with the palette. Takes effect at the next apply. */
+function setPhotos(on: boolean) {
+  return serial(async () => {
+    images.setPhotos(on);
+    return status();
+  });
+}
+
 // ---------- Writing the page ----------
 
 /** Rewrites every declaration not yet rewritten, including rules a page inserts later (CSS-in-JS). */
 function rewriteSheet(sheet: CSSStyleSheet) {
+  const base = sheet.href ?? document.baseURI;
   walkRules(sheet.cssRules, (style, rule) => {
     if (processed.has(style)) return;
     processed.add(style);
     eachDeclaration(style, (prop, value) => {
-      const next = visit(value, prop, mapColor);
-      if (next === value) return;
+      urlPending = false;
+      const next = value.includes("url(") ? withURLs(base, ruleWanted(rule, sheet), () => visit(value, prop, mapColor)) : visit(value, prop, mapColor);
       const priority = style.getPropertyPriority(prop);
+      if (urlPending) cssPending.push({ style, prop, value, priority, base, selector: (rule as CSSStyleRule).selectorText ?? null });
+      if (next === value) return;
       ruleEdits.push({ style, prop, value, priority });
       style.setProperty(prop, next, priority);
       if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
@@ -527,8 +708,17 @@ function restyle(el: Element) {
 }
 
 function fixElement(el: Element) {
+  urlPending = false;
+  withURLs(document.baseURI, true, () => fixColors(el));
+  if (urlPending) cssPendingElements.add(el);
+  images.consider(el);
+}
+
+function fixColors(el: Element) {
   const style = (el as HTMLElement).style;
   if (style?.length) eachDeclaration(style, (prop, value) => {
+    // The extension's own declarations are already recolored.
+    if (ownInline.get(el)?.get(prop) === value) return;
     const next = visit(value, prop, mapColor);
     if (next !== value) setInline(el, prop, next);
   });
@@ -548,11 +738,12 @@ function fixElement(el: Element) {
   for (const prop of layeredProps) {
     const now = computed.getPropertyValue(prop);
     const nowColors = colorsIn(now);
-    if (!nowColors.length && !original) continue;
+    // A picture alone counts too: an element added later may use a rule whose picture wasn't downloaded yet.
+    if (!nowColors.length && !original && !now.includes("url(")) continue;
     const before = original ? original.colors[prop] : nowColors.some((c) => produced.has(c.slice(0, 7))) ? null : now;
     if (!before || before === "none") continue;
     const expected = visit(before, prop, mapColor);
-    if (colorsIn(expected).join() !== nowColors.join()) setInline(el, prop, expected);
+    if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) setInline(el, prop, expected);
   }
   keepScrim(el, original);
   if (hasText(el)) fixContrast(el, original?.textContrast);
@@ -701,6 +892,9 @@ function undo(keepReplacements: boolean) {
   inlineEdits.clear();
   ownInline.clear();
   processed = new WeakSet();
+  cssPending.length = 0;
+  cssPendingElements.clear();
+  wantedRules = new WeakMap();
   if (!keepReplacements) {
     for (const [sheet, style] of replacements) { style.remove(); sheet.disabled = false; }
     replacements.clear();
@@ -709,6 +903,8 @@ function undo(keepReplacements: boolean) {
     defaults = null;
     for (const [meta, content] of themeMetas) content === null ? meta.remove() : (meta.content = content);
     themeMetas.clear();
+    images.reset();
+    imageBlocked.clear();
   }
 }
 
@@ -744,9 +940,11 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
   const elements = pageElements();
   withoutTransitions(() => {
     undo(true);
+    images.begin();
     writeDefaults(sheets);
     for (const sheet of sheets) rewriteSheet(sheet);
     for (const el of elements.slice(0, elementLimit)) fixElement(el);
+    images.considerIcons();
   });
   fixLater(elements.slice(elementLimit));
   applied = true;
@@ -839,6 +1037,10 @@ function observe() {
         if (r.type !== "attributes") continue;
         const el = r.target as Element;
         if (el.closest("[data-hexmix-ui]")) continue;
+        if (r.attributeName !== "style" && imageAttributes.includes(r.attributeName!)) {
+          images.changed(el, r.attributeNamespace === "http://www.w3.org/1999/xlink" ? "xlink:href" : r.attributeName!);
+          continue;
+        }
         if (r.attributeName === "style") {
           const now = el.getAttribute("style");
           if (now === written.get(el) || colorDeclarations(now) === colorDeclarations(r.oldValue)) continue;
@@ -873,7 +1075,7 @@ function observeRoots() {
   for (const root of roots()) {
     if (observed.has(root)) continue;
     observed.add(root);
-    observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "fill", "stroke", "color", "bgcolor"] });
+    observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "fill", "stroke", "color", "bgcolor", ...imageAttributes.filter((a) => !a.includes(":"))] });
   }
 }
 
@@ -888,6 +1090,17 @@ function originalColorOf(el: Element) {
   const color = parseColor(value);
   if (!color) return null;
   return original ? hex(color) : produced.get(hex(color)) ?? hex(color);
+}
+
+/** The original color of a recolored picture under the pointer, such as a logo's brand color. */
+async function pictureColorAt(el: Element, x: number, y: number) {
+  if (!el.matches("img, input[type=image], image")) return null;
+  try {
+    const color = await images.colorAt(el, x, y);
+    return color ? hex(color) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Lets the user click an element to give its color family a role. Resolves true once picked, false if cancelled. */
@@ -911,8 +1124,9 @@ function pick(role: Role, label: string): Promise<boolean> {
   const click = async (event: MouseEvent) => {
     event.preventDefault();
     event.stopImmediatePropagation();
-    const key = originalColorOf(targetOf(event));
+    const target = targetOf(event);
     stop();
+    const key = (await pictureColorAt(target, event.clientX, event.clientY)) ?? originalColorOf(target);
     if (!key || !palette) return done(false);
     overrides = { ...overrides, [key]: role };
     await globalThis.chrome?.storage?.local.set({ [overridesKey()]: overrides });
@@ -972,7 +1186,7 @@ function describe() {
 const overridesKey = () => `overrides:${location.origin}`;
 /** Other sites the page's colors come from that the extension can't reach without permission. */
 function otherSites() {
-  const origins = new Set(blocked.values());
+  const origins = new Set([...blocked.values(), ...imageBlocked]);
   for (const frame of Array.from(document.querySelectorAll("iframe"))) {
     const rect = frame.getBoundingClientRect();
     if (rect.width < 40 || rect.height < 40) continue;
@@ -984,10 +1198,10 @@ function otherSites() {
   return [...origins];
 }
 
-const status = () => ({ applied, picks: Object.keys(overrides).length, otherSites: otherSites(), origin: location.origin });
+const status = (): Status => ({ applied, picks: Object.keys(overrides).length, otherSites: otherSites(), origin: location.origin, photos: images.photos() });
 
 declare global {
   interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
 }
 
-window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe, setFonts };
+window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };

@@ -43,14 +43,17 @@ Click the toolbar icon (or press Alt+Shift+H) to open the Hexmix dock at the bot
 - **Browse**: all 353 palettes, with search and filters by theme, color and style. Hovering a palette previews it on the page; clicking applies it. Arrow keys step through them.
 - **Edit**: click a color to change it with a picker, a hex value, the eyedropper or nearby shades, and see its contrast. Lock a color to keep it when you shuffle. **Pick an element** chooses an element on the page for that role; picks are saved for each site.
 - **Fonts**: try a heading and body font pair on the page.
+- **Recolor photos and video**: tones photos, video, canvas drawings and animated images with the palette. Off by default; logos, icons and illustrations are recolored either way.
 - **Hold to compare** shows the original colors while you hold the eye button. Undo and redo go back through every change.
 - **Save and export**: save the palette to your library, copy or download it as CSS, Tailwind, JSON, an AI prompt or this page's changed CSS variables, or open it in Hexmix.
 - **Keep on a site**: applies the palette and fonts whenever you open that site, without the dock. Chrome asks for access to the site first.
-- **Allow changing colors from another site**: when a page's styles come from a domain that blocks reading them, the dock offers to let the extension fetch them so they can be recolored too, including frames from that domain.
+- **Allow changing colors from another site**: when a page's styles or pictures come from a domain that blocks reading them, the dock offers to let the extension fetch them so they can be recolored too, including frames from that domain.
 
 Close the dock to restore the page's original colors. While Hexmix is on a page, Alt+Shift+S shuffles and Alt+Shift+← and → step through palettes, even with the dock hidden.
 
-It recolors stylesheets, CSS variables, inline styles, gradients, shadows, SVG icons in CSS, `light-dark()` colors, registered properties, open and closed shadow roots, same-site frames, the browser bar color and browser defaults such as form controls, scrollbars and text selection. Content added later, inline colors set by scripts and frames that load later are recolored too, and the page starts over when the site switches its own theme. Text over a photo keeps a color that is readable on the photo.
+It recolors stylesheets, CSS variables, inline styles, gradients, shadows, `light-dark()` colors, registered properties, open and closed shadow roots, same-site frames, the browser bar color and browser defaults such as form controls, scrollbars and text selection. Content added later, inline colors set by scripts and frames that load later are recolored too, and the page starts over when the site switches its own theme. Text over a photo keeps a color that is readable on the photo.
+
+Pictures are recolored too. SVG files and flat-color images such as logos, icons and illustrations move every color the way the page's own colors move, in `<img>` (with `srcset` and `<picture>` sources), CSS backgrounds, `image-set()`, `::before` content, list and border images, `<use>` sprites, SVG `<image>`, `<object>` and `<embed>`, favicons and shadow roots. Pictures far down the page are recolored as they come near, and pictures a script swaps in later are recolored again. A logo drawn as a silhouette with a CSS filter such as `brightness(0) invert(1)` takes the palette's matching color. Photos stay as they are unless photos are turned on.
 
 - `npm run test:extension` loads the extension in Chromium and checks a fixture page.
 - `npm run evaluate:extension` runs the recoloring on 50 real sites and saves before/after screenshots to `artifacts/extension-sites/`.
@@ -58,7 +61,8 @@ It recolors stylesheets, CSS variables, inline styles, gradients, shadows, SVG i
 
 Limits:
 
-- Images, video, canvas drawings and SVG files loaded as images keep their colors.
+- Photos, video, canvas drawings and animated images are toned, not recolored color by color, and only when photos are turned on. A photo in a CSS background that the extension can't read keeps its colors.
+- Pictures from another domain that blocks reading them keep their colors until you allow that domain. Sprites from another domain aren't drawn by browsers at all, so they keep their colors.
 - Stylesheets from domains you haven't allowed are overridden element by element, so their hover colors stay the original ones. The same applies to text whose color was changed to keep it readable.
 - A kept palette is applied once the page has loaded, so the original colors can show briefly.
 - Saved palettes stay in the extension and aren't shared with the Hexmix web app.

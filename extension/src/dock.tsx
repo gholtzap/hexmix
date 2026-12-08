@@ -22,8 +22,8 @@ async function mount() {
   shadow.append(container);
 
   const key = siteKey(location.origin);
-  const stored = await chrome.storage.local.get([key, "palette", "fonts", "saved"]);
-  const look = readLook(stored[key]) ?? readLook({ palette: stored.palette, fonts: stored.fonts }) ?? { palette: initialPalette, fonts: null };
+  const stored = await chrome.storage.local.get([key, "palette", "fonts", "photos", "saved"]);
+  const look = readLook(stored[key]) ?? readLook({ palette: stored.palette, fonts: stored.fonts, photos: stored.photos }) ?? { palette: initialPalette, fonts: null, photos: false };
   let saved: SavedPalette[] = [];
   try { saved = restorePalettes(stored.saved ?? []); } catch { /* Ignore an unreadable collection. */ }
 
