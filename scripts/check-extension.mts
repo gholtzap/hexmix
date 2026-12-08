@@ -162,6 +162,8 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .strip { width: 120px; height: 40px; background: url("img/strip.png") repeat-x; }
 .dense { content: url("img/flat.png?dense"); }
 .denseset { content: image-set(url("/img/flat.png?set1") 1x, url("/img/white.png?set2") 2x); }
+.themed { content: url("/img/logo.svg?light"); }
+.themed.night { content: url("/img/white.png?night"); }
 .denseonly { content: -webkit-image-set(url("/img/flat.png?only") 2x); }
 .tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
@@ -188,6 +190,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <img id="denseset" class="denseset" src="/img/white.png?denseset" width="64" height="64" alt="">
+<img id="themed" class="themed" src="/img/flat.png?themed" width="64" height="64" alt="">
 <img id="denseonly" class="denseonly" src="/img/white.png?denseonly" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
@@ -713,6 +716,12 @@ try {
   // CSS content can offer pictures for several screen densities; the one this screen uses is recolored, at its size.
   await recolored('#denseset');
   near(await pixelOf(pics, '#denseset', 0.2, 0.5), palette.primary, 'Image drawn from a CSS image set', 6);
+  // A page that switches an image's CSS picture, like a theme toggle, gets the new picture recolored.
+  await recolored('#themed');
+  const dayCopy = await pics.locator('#themed').evaluate(el => getComputedStyle(el).content);
+  await pics.locator('#themed').evaluate(el => el.classList.add('night'));
+  await pics.waitForFunction(old => { const c = getComputedStyle(document.querySelector('#themed')!).content; return c !== old && c.includes('blob:'); }, dayCopy, {timeout: 8000})
+    .catch(() => { throw new Error('An image whose CSS picture changed still shows the old copy'); });
   await recolored('#denseonly');
   assert.deepEqual(await pics.locator('#denseonly').evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]), [32, 32], 'A 2x CSS picture keeps its size');
   near(await pixelOf(pics, '#denseonly', 0.2, 0.5), palette.primary, '2x CSS picture', 6);

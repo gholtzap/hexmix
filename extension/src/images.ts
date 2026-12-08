@@ -97,6 +97,8 @@ export function createImages(host: ImageHost) {
    */
   /** Images the page itself draws from CSS content, with the screen density of the picture it shows. */
   const pageContent = new WeakMap<HTMLImageElement, number>();
+  /** The same images, checked again when the page's styles or the screen's density change. */
+  const contentImages = new Set<HTMLImageElement>();
   const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement; density: number }>();
   const listening = new WeakSet<Element>();
   /**
@@ -671,9 +673,12 @@ export function createImages(host: ImageHost) {
       // that picture is the one on screen. The extension's own copy leads back to its picture.
       // The extension's own copy stands for a CSS picture only when the page set one; otherwise the
       // image's src is what's on screen underneath, and it can change.
-      const content = cssPicture(el);
-      if (content && !entryOf(content.url)) pageContent.set(el, content.density);
-      const picked = content && pageContent.has(el) ? content.url : null;
+      const content = pagePicture(el);
+      if (content) {
+        pageContent.set(el, content.density);
+        contentImages.add(el);
+      } else pageContent.delete(el);
+      const picked = content?.url ?? null;
       list.push(absolute(picked ?? (el.currentSrc || el.getAttribute("src"))));
     } else if (el.localName === "use") {
       const value = pageValue(el, "href");
@@ -683,6 +688,49 @@ export function createImages(host: ImageHost) {
     }
     return [...new Set(list.filter((url): url is string => !!url && !url.startsWith("about:")))];
   }
+
+  /**
+   * The picture the page's own CSS content shows on an image. The extension's copy covers it, so
+   * for an image the page draws from CSS the copy is lifted for a moment to read what's underneath.
+   */
+  function pagePicture(el: HTMLImageElement) {
+    const inline = el.style.getPropertyValue("content").match(/url\("([^"]+)"\)/)?.[1];
+    // The page's stylesheets may name a recolored copy too; it leads back to the page's picture.
+    const original = (picture: { url: string; density: number } | null) => picture && { ...picture, url: fromOf(picture.url) ?? picture.url };
+    if (!inline || !entryOf(inline)) return original(cssPicture(el));
+    if (!pageContent.has(el)) return null;
+    const attr = el.getAttribute("style");
+    el.style.removeProperty("content");
+    try {
+      return original(cssPicture(el));
+    } finally {
+      // The same text as before, so the page's observers and the extension's own see no change.
+      if (attr === null) el.removeAttribute("style");
+      else el.setAttribute("style", attr);
+    }
+  }
+
+  /** Recolors images whose CSS picture changed, after a new class or a new screen density. */
+  function recheckContent() {
+    if (!active) return;
+    for (const el of contentImages) {
+      if (!el.isConnected) { contentImages.delete(el); continue; }
+      const now = urlsOf(el)[0];
+      const last = shown.get(el);
+      if (last && last.from === now) continue;
+      if (last) hide(el);
+      void handle(el);
+    }
+  }
+  // Zooming or moving to another screen changes which picture of an image set shows.
+  let resolution: MediaQueryList | null = null;
+  const watchResolution = () => {
+    resolution?.removeEventListener("change", onResolution);
+    resolution = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    resolution.addEventListener("change", onResolution);
+  };
+  const onResolution = () => { watchResolution(); recheckContent(); };
+  watchResolution();
 
   /** The picture an image's CSS content shows, if any: one URL, or the one an image set picks for this screen. */
   function cssPicture(el: HTMLImageElement): { url: string; density: number } | null {
@@ -978,6 +1026,7 @@ export function createImages(host: ImageHost) {
     for (const el of [...tracked.keys()]) restore(el);
     // Their CSS content is undone with the page's other inline styles.
     shown.clear();
+    contentImages.clear();
     filtered.clear();
     for (const { holder } of sprites.values()) holder.remove();
     sprites.clear();
@@ -1068,7 +1117,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawable, begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawable, begin, reset, consider, considerIcons, changed, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
