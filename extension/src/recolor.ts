@@ -534,6 +534,7 @@ function tones(): [RGBA, RGBA, RGBA] {
 
 const images = createImages({
   mapColors,
+  refresh: () => { if (applied) void rescan(); },
   value: (value, prop) => withURLs(null, false, () => visit(value, prop, mapColor)),
   style: (style) => withURLs(null, false, () => eachDeclaration(style, (prop, value) => {
     const next = visit(value, prop, mapColor);
