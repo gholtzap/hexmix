@@ -169,7 +169,7 @@ const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c0
 </body></html>`;
 // A plain page for checking the dock's own interface.
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
-const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object></body></html>`;
+const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
@@ -186,6 +186,11 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
     if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
     // Pages whose policy refuses blob: documents in <object>, and one that also refuses data:.
+    // A page that allows pictures only from its own server: no blob: or data: copies at all.
+    if (path === '/csp-images' || path === '/csp-images-data') {
+      res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `img-src 'self'${path === '/csp-images-data' ? ' data:' : ''}`});
+      return res.end(cspPage);
+    }
     if (path === '/csp-data' || path === '/csp-none') {
       res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
       return res.end(cspPage);
@@ -766,6 +771,35 @@ try {
   assert.equal(await pics.evaluate(() => document.querySelector('#svgpic image')!.getAttributeNS('http://www.w3.org/1999/xlink', 'href')), '/img/white.png?xlink', 'The page’s swapped SVG picture is restored');
   await pics.close();
 
+  // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
+  {
+    const strict = await context.newPage();
+    strict.on('pageerror', e => errors.push(e.message));
+    await strict.goto(`${site.url}/csp-images`);
+    await openDock(context, strict);
+    const dock = dockOf(strict);
+    await dock.getByRole('button', {name: 'Recolor photos and video'}).click();
+    await strict.waitForFunction(() => getComputedStyle(document.getElementById('logo')!).filter.includes('hexmix-photo'), null, {timeout: 8000});
+    assert.equal(await strict.locator('#logo').evaluate(el => getComputedStyle(el).content), 'normal', 'No blocked copy is shown');
+    assert.doesNotMatch(await strict.locator('#bg').evaluate(el => getComputedStyle(el).backgroundImage), /blob:|data:/, 'No blocked CSS copy is shown');
+    await dock.getByRole('button', {name: 'Recolor photos and video'}).click();
+    await dock.getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dock.waitFor({state: 'detached'});
+    assert.equal(await strict.locator('#logo').evaluate(el => getComputedStyle(el).filter), 'none');
+    await strict.close();
+  }
+  // A page that allows data: pictures but not blob: ones gets data: copies, in CSS too.
+  {
+    const strict = await context.newPage();
+    strict.on('pageerror', e => errors.push(e.message));
+    await strict.goto(`${site.url}/csp-images-data`);
+    await openDock(context, strict);
+    await strict.waitForFunction(() => getComputedStyle(document.getElementById('logo')!).content.includes('data:image/svg'), null, {timeout: 8000});
+    await strict.waitForFunction(() => getComputedStyle(document.getElementById('bg')!).backgroundImage.includes('data:image/png'), null, {timeout: 8000});
+    await dockOf(strict).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(strict).waitFor({state: 'detached'});
+    await strict.close();
+  }
   // A page that refuses blob: documents in <object> gets the recolored SVG as a data: URL instead,
   // and one that refuses both keeps its own document rather than an empty frame.
   for (const [path, expected] of [['/csp-data', 'data:'], ['/csp-none', 'original']] as const) {

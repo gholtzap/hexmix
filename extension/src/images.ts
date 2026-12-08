@@ -25,6 +25,8 @@ export type ImageHost = {
   swapped(els: Element[]): void;
   /** Recolored CSS images are ready; declarations waiting for them are written again. */
   cssReady(): void;
+  /** Applies the palette again from the start. */
+  refresh(): void;
 };
 
 /** What a picture became for one color mapping. */
@@ -153,6 +155,16 @@ export function createImages(host: ImageHost) {
     const directive = event.effectiveDirective === "object-src" ? "object-src" : "img-src";
     if (!scheme || refused.has(`${directive} ${scheme}`)) return;
     refused.add(`${directive} ${scheme}`);
+    // The probe runs where the page's policy doesn't reach, so the page's own refusal decides. Pictures
+    // and CSS backgrounds all follow it: the page is redone with the next kind of URL it allows, or none.
+    if (directive === "img-src") {
+      mode = Promise.resolve(!refused.has("img-src blob") ? "blob" : !refused.has("img-src data") ? "data" : "none");
+      for (const [id, value] of settled) {
+        if (value.kind === "recolored" && schemeOf(value.url) === scheme) { settled.delete(id); results.delete(id); }
+      }
+      if (active) host.refresh();
+      return;
+    }
     const affected = [
       ...[...shown.entries()].filter(([, entry]) => schemeOf(entry.url) === scheme).map(([el]) => el),
       ...[...tracked.entries()].filter(([, record]) => [...record.mine.values()].some((value) => value !== null && schemeOf(value) === scheme)).map(([el]) => el),
@@ -258,6 +270,8 @@ export function createImages(host: ImageHost) {
     const found = await source(url);
     if (found.kind === "skip") return found;
     if (found.kind === "unreadable") return found;
+    // A page that allows neither blob: nor data: pictures can't show a recolored copy; the picture is toned like a photo.
+    if (await urlMode() === "none") return { kind: "photo" };
     if (found.kind === "svg") {
       const text = await recolorSVG(found.text, { standalone: true, base: url });
       if (text === null) return { kind: "skip" };
