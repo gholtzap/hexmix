@@ -1130,6 +1130,7 @@ function observe() {
         }
         for (const el of changed) if (el.isConnected) restyle(el);
         if (recheck && skippedURLs.length) recheckSkipped();
+        if (recheck) images.recheckContent();
       });
       observeRoots();
     };
