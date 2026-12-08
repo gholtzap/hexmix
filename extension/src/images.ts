@@ -91,6 +91,13 @@ export function createImages(host: ImageHost) {
    */
   const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement }>();
   const listening = new WeakSet<Element>();
+  /**
+   * Kinds of address the page's security policy refused, such as "object-src blob". An embedded
+   * SVG document can be refused even where images are allowed, so each element is checked by its own rule.
+   */
+  const refused = new Set<string>();
+  /** Recolored copies as data: URLs, for elements that refuse blob: URLs. */
+  const inlined = new Map<string, Promise<string>>();
   let cssWaiting = false;
   let cssTimer = 0;
   let swappedNow: Element[] = [];
@@ -117,6 +124,44 @@ export function createImages(host: ImageHost) {
     })();
     return mode;
   }
+
+  const directiveOf = (el: Element) => el instanceof HTMLObjectElement || el instanceof HTMLEmbedElement ? "object-src" : "img-src";
+  const schemeOf = (url: string) => url.startsWith("blob:") ? "blob" : url.startsWith("data:") ? "data" : "";
+
+  /** The recolored copy in a form the page allows for this element, or null when it allows none. */
+  async function allowed(el: Element, url: string) {
+    const directive = directiveOf(el);
+    if (!refused.has(`${directive} ${schemeOf(url)}`)) return url;
+    if (!url.startsWith("blob:") || refused.has(`${directive} data`)) return null;
+    let inline = inlined.get(url);
+    if (!inline) {
+      inline = fetch(url).then((r) => r.blob()).then(dataURL).then((data) => {
+        const entry = made.get(url);
+        if (entry) made.set(data, entry);
+        return data;
+      });
+      inlined.set(url, inline);
+    }
+    return inline.catch(() => null);
+  }
+
+  // A recolored copy the page's policy blocks is shown in another form, or the page's own picture comes back.
+  // Chrome reports some of these on the document rather than the element, so every element under the refused rule is redone.
+  document.addEventListener("securitypolicyviolation", (event) => {
+    if (event.disposition !== "enforce") return;
+    const scheme = event.blockedURI.startsWith("blob") ? "blob" : event.blockedURI.startsWith("data") ? "data" : "";
+    const directive = event.effectiveDirective === "object-src" ? "object-src" : "img-src";
+    if (!scheme || refused.has(`${directive} ${scheme}`)) return;
+    refused.add(`${directive} ${scheme}`);
+    const affected = [
+      ...[...shown.entries()].filter(([, entry]) => schemeOf(entry.url) === scheme).map(([el]) => el),
+      ...[...tracked.entries()].filter(([, record]) => [...record.mine.values()].some((value) => value !== null && schemeOf(value) === scheme)).map(([el]) => el),
+    ].filter((el) => directiveOf(el) === directive);
+    for (const el of affected) {
+      hide(el);
+      if (active) void handle(el);
+    }
+  }, true);
 
   async function publish(blob: Blob) {
     const kind = await urlMode();
@@ -541,14 +586,18 @@ export function createImages(host: ImageHost) {
     if (el instanceof HTMLImageElement) {
       // Decoding first keeps the picture from flashing empty while the new one loads.
       const image = new Image();
-      image.src = url;
+      const shownURL = await allowed(el, url);
+      if (!shownURL) return;
+      image.src = shownURL;
       try { await image.decode(); } catch { return; }
       if (run !== generation || !active || urlsOf(el)[0] !== from) return;
-      shown.set(el, { url, from, image });
-      showContent(el, url);
+      shown.set(el, { url: shownURL, from, image });
+      showContent(el, shownURL);
     } else {
-      const record = track(el);
-      write(el, record, attrOf(el), url);
+      const shownURL = await allowed(el, url);
+      if (run !== generation || !active || urlsOf(el)[0] !== from) return;
+      if (!shownURL) return restore(el);
+      write(el, track(el), attrOf(el), shownURL);
     }
     swappedNow.push(el);
     clearTimeout(swapTimer);
@@ -784,8 +833,11 @@ export function createImages(host: ImageHost) {
         settled.delete(id);
         results.delete(id);
         // A picture still shown somewhere stays; it is replaced when it scrolls into view.
+        const inline = value.kind === "recolored" ? inlined.get(value.url) : undefined;
         if (value.kind === "recolored" && !inUse(value.url)) {
           made.delete(value.url);
+          inlined.delete(value.url);
+          void inline?.then((data) => { if (!inUse(data)) made.delete(data); }, () => {});
           if (value.url.startsWith("blob:")) URL.revokeObjectURL(value.url);
         }
       }
