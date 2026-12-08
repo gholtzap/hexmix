@@ -901,7 +901,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                       <DropdownMenuSubTrigger><AppWindow aria-hidden="true" />Previews</DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="palette-menu mobile-preview-menu" aria-label="Previews">
                         <DropdownMenuItem className="mobile-preview-back" onSelect={event => { event.preventDefault(); setPreviewsOpen(false); }}><ChevronLeft aria-hidden="true" />More tools</DropdownMenuItem>
-                        {["Homepages", "Dashboards"].map(category => <DropdownMenuGroup key={category}><DropdownMenuLabel>{category}</DropdownMenuLabel>{previewCatalog.filter(site => site.category === category).map(site => <DropdownMenuItem asChild key={site.id}><Link prefetch={false} href={previewHref(site.path, palette, heading, body, elementRoles)}>{site.name}</Link></DropdownMenuItem>)}</DropdownMenuGroup>)}
+                        {["Homepages", "Dashboards"].map(category => <DropdownMenuGroup key={category}><DropdownMenuLabel>{category}</DropdownMenuLabel>{previewCatalog.filter(site => site.category === category).map(site => <DropdownMenuItem asChild key={site.id}><Link prefetch={false} href={previewHref(site.path, palette, heading, body, elementRoles)} onPointerEnter={() => router.prefetch(site.path)} onFocus={() => router.prefetch(site.path)}>{site.name}</Link></DropdownMenuItem>)}</DropdownMenuGroup>)}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild><Link prefetch={false} href={previewHref("/", palette, heading, body, elementRoles)}>All sites</Link></DropdownMenuItem>
                       </DropdownMenuSubContent>

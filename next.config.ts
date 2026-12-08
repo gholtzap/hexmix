@@ -17,7 +17,11 @@ const config: NextConfig = {
     { source: "/assets/framerusercontent.com/:path*", destination: "/api/preview/nuvexa/assets/framerusercontent.com/:path*" },
     { source: "/assets/fonts.gstatic.com/:path*", destination: "/api/preview/nuvexa/assets/fonts.gstatic.com/:path*" },
   ] }; },
-  async headers() { return ["preview-contrast.js", "palette-contrast.js", "font-catalog.js", "fonts/:path*"].map(file => ({ source: `/${file}`, headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] })); },
+  async headers() { return [
+    ...["preview-contrast.js", "palette-contrast.js", "font-catalog.js", "fonts/:path*"].map(file => ({ source: `/${file}`, headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] })),
+    // These editor pages are static and read their query in the browser, so a page prefetched from the site menu still matches after the query changes.
+    ...["/:site(avenlo|tervix|orvian|nuvexa)", "/dashboards/:path*"].map(source => ({ source, headers: [{ key: "No-Vary-Search", value: "params" }] })),
+  ]; },
   transpilePackages: ["@aicss/react"],
   turbopack: { root: process.cwd() },
 };
