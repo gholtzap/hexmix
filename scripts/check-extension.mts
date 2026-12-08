@@ -109,6 +109,21 @@ const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
 let seed = 7;
 const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
 const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
+// An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
+const flatFrame = (mirror: boolean) => png(64, 64, (x, y) => (mirror ? x >= 34 : x < 30) ? [37, 99, 235, 255] : [255, 255, 255, 255]);
+const animatedPNG = (() => {
+  const chunksOf = (file: Buffer) => { const list: {type: string; data: Buffer}[] = []; for (let at = 8; at < file.length;) { const length = file.readUInt32BE(at); list.push({type: file.toString('latin1', at + 4, at + 8), data: file.subarray(at + 8, at + 8 + length)}); at += 12 + length; } return list; };
+  const chunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
+  const [a, b] = [flatFrame(false), flatFrame(true)].map(chunksOf);
+  const control = (sequence: number) => { const data = Buffer.alloc(26); data.writeUInt32BE(sequence); data.writeUInt32BE(64, 4); data.writeUInt32BE(64, 8); data.writeUInt16BE(200, 20); data.writeUInt16BE(1000, 22); return chunk('fcTL', data); };
+  const idat = (list: typeof a) => list.filter(c => c.type === 'IDAT').map(c => c.data);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', a[0].data), chunk('acTL', Buffer.from([0, 0, 0, 2, 0, 0, 0, 0])),
+    control(0), ...idat(a).map(d => chunk('IDAT', d)),
+    control(1), ...idat(b).map((d, i) => chunk('fdAT', Buffer.concat([Buffer.from([0, 0, 0, 2 + i]), d]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+})();
 // A graphic too wide to redraw at full size, and a photo too big to redraw at all.
 const widePNG = png(5000, 40, x => x < 2500 ? [37, 99, 235, 255] : [255, 255, 255, 255]);
 const pngChunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
@@ -145,6 +160,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
 <img id="wide" src="/img/wide.png" width="500" height="4" alt="">
+<img id="animated" src="/img/animated.png" width="64" height="64" alt="">
 <img id="huge" src="/img/huge.png" width="96" height="64" alt="">
 <picture><source srcset="/img/flat.png?a 1x, /img/flat.png?b 2x"><img id="pic" src="/img/flat.png?c" width="64" height="64" alt=""></picture>
 <picture><source media="(min-width: 800px)" srcset="/img/flat.png?wide"><img id="art" src="/img/white.png?narrow" width="64" height="64" alt=""></picture>
@@ -181,6 +197,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
+    // Sent with a generic type, as some servers do.
+    if (path === '/img/animated.png') { res.writeHead(200, {'content-type': 'application/octet-stream'}); return res.end(animatedPNG); }
     if (path === '/img/wide.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(widePNG); }
     if (path === '/img/huge.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(hugePNG); }
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
@@ -615,6 +633,25 @@ try {
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x', 'Picture sources keep their addresses');
   assert.equal(await pics.evaluate(() => (document.getElementById('logo') as HTMLImageElement).src), `${site.url}/img/logo.svg`, 'Scripts read the page’s own address');
   // A narrower window picks another source, which is recolored in turn.
+  // An animated graphic is recolored frame by frame and still animates.
+  await recolored('#animated');
+  near(await pixelOf(pics, '#animated', 0.2, 0.5), palette.primary, 'Animated graphic, first frame', 6);
+  const frames = await pics.locator('#animated').evaluate(async el => {
+    const url = getComputedStyle(el).content.match(/url\("([^"]+)/)![1];
+    const blob = await (await fetch(url)).blob();
+    const decoder = new ImageDecoder({data: blob.stream(), type: 'image/png'});
+    await decoder.completed;
+    const track = decoder.tracks.selectedTrack!;
+    const {image} = await decoder.decode({frameIndex: 1});
+    const c = new OffscreenCanvas(64, 64).getContext('2d')!;
+    c.drawImage(image, 0, 0);
+    const [r, g, b] = c.getImageData(50, 32, 1, 1).data;
+    return {count: track.frameCount, loops: track.repetitionCount, duration: image.duration, second: '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')};
+  });
+  assert.equal(frames.count, 2, 'Both frames are kept');
+  assert.equal(frames.loops, Infinity, 'The animation still loops');
+  assert.equal(frames.duration, 200_000, 'Frame timing is kept');
+  near(frames.second, palette.primary, 'Animated graphic, second frame', 6);
   // A graphic wider than the largest redraw is recolored at a smaller size.
   await recolored('#wide');
   near(await pixelOf(pics, '#wide', 0.2, 0.5), palette.primary, 'Very wide graphic', 6);
