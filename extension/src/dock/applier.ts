@@ -5,11 +5,12 @@
 import { sameLook, type SiteLook } from "../look.ts";
 
 type Target = SiteLook | null;
-export type PageStatus = { applied: boolean; picks: number; otherSites: string[]; origin: string };
+export type PageStatus = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean };
 type Engine = {
   apply(palette: SiteLook["palette"]): Promise<PageStatus>;
   reset(): Promise<PageStatus>;
   setFonts(fonts: SiteLook["fonts"]): Promise<void>;
+  setPhotos(on: boolean): Promise<PageStatus>;
 };
 
 const same = (a: Target | undefined, b: Target) => a !== undefined && (a === null || b === null ? a === b : sameLook(a, b));
@@ -26,10 +27,12 @@ export function createApplier(engine: Engine, onStatus: (status: PageStatus) => 
       frames([["setFonts", [null]], ["reset", []]]);
       return;
     }
+    // Photos are set first so the apply that follows tones them, without a second pass.
+    await engine.setPhotos(target.photos);
     const status = await engine.apply(target.palette);
     await engine.setFonts(target.fonts);
     onStatus(status);
-    frames([["apply", [target.palette]], ["setFonts", [target.fonts]]]);
+    frames([["setPhotos", [target.photos]], ["apply", [target.palette]], ["setFonts", [target.fonts]]]);
   }
 
   async function drain() {

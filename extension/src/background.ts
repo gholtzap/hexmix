@@ -64,14 +64,15 @@ async function recolorFrames(tabId: number) {
   const probes: { frameId: number; result: boolean }[] = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => !!(window as any).__hexmix });
   const frameIds = probes.filter((p) => !p.result).map((p) => p.frameId);
   if (!frameIds.length) return;
-  const { palette, fonts } = await chrome.storage.local.get(["palette", "fonts"]);
+  const { palette, fonts, photos } = await chrome.storage.local.get(["palette", "fonts", "photos"]);
   if (!palette) return;
   await chrome.scripting.executeScript({ target: { tabId, frameIds }, files: ["dist/recolor.js"] });
-  await run(tabId, frameIds, [["apply", [palette]], ["setFonts", [fonts ?? null]]]);
+  await run(tabId, frameIds, [["setPhotos", [photos === true]], ["apply", [palette]], ["setFonts", [fonts ?? null]]]);
 }
 
 type Message =
   | { type: "fetch-css"; url: string }
+  | { type: "fetch-image"; url: string }
   | { type: "recolor-frames" }
   | { type: "frames"; commands: Command[] }
   | { type: "site"; origin: string; otherSites: string[] }
@@ -86,6 +87,10 @@ chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: nu
       fetch(message.url, { credentials: "omit" })
         .then((response) => (response.ok ? response.text() : null))
         .then(respond, () => respond(null));
+      return true;
+    case "fetch-image":
+      // Pictures the page can't read for the same reason, sent back as base64. Works only for sites the user allowed.
+      fetchImage(message.url).then(respond, () => respond(null));
       return true;
     case "recolor-frames":
       if (tabId !== undefined) recolorFrames(tabId).catch(() => {});
@@ -104,6 +109,18 @@ chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: nu
   }
   return false;
 });
+
+const maxImageBytes = 20 * 1024 * 1024;
+
+async function fetchImage(url: string) {
+  const response = await fetch(url, { credentials: "omit" });
+  if (!response.ok) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > maxImageBytes) return null;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { type: response.headers.get("content-type") ?? "", data: btoa(binary) };
+}
 
 /** Whether the palette is kept on the site, and which other sites still need permission. */
 async function siteAccess(origin: string, otherSites: string[]) {

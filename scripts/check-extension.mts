@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync} from 'node:crypto';
 import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
+import {deflateSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium, type BrowserContext, type Page, type Worker} from 'playwright';
@@ -86,6 +87,75 @@ customElements.define('x-card', class extends HTMLElement {
 </body></html>`;
 const cdn = `.cdn { color: #16a34a; background: #18181b; padding: 2px 6px; }`;
 const blockedCSS = `.grad { background-image: linear-gradient(90deg, #2563eb, #1d4ed8); box-shadow: 0 0 0 4px #93c5fd; color: #fff; padding: 8px; margin: 8px 0; }`;
+// Pictures of every kind, for image recoloring.
+/** Encodes RGBA pixels as a PNG. */
+function png(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]) {
+  const crcTable = Array.from({length: 256}, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (bytes: Buffer) => { let c = 0xffffffff; for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(pixel(x, y), y * (width * 4 + 1) + 1 + x * 4);
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width); ihdr.writeUInt32BE(height, 4); ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+// A flat graphic: a blue square with a soft edge on white, transparent corners.
+const flatPNG = png(64, 64, (x, y) => {
+  if (x < 4 && y < 4) return [0, 0, 0, 0];
+  const t = Math.min(1, Math.max(0, (x - 30) / 2));
+  return [Math.round(37 + (255 - 37) * t), Math.round(99 + (255 - 99) * t), Math.round(235 + (255 - 235) * t), 255];
+});
+// A photo: smooth light and noise in every pixel.
+let seed = 7;
+const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
+const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
+// A logo like many sites draw: brand fills, a gradient, a shape with no fill (black), a mask and a stylesheet.
+const logoSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
+<style>.text-white { fill: #f5c05a; }</style>
+<defs><linearGradient id="g"><stop offset="0" stop-color="#2563eb"/><stop offset="1" style="stop-color:#1d4ed8"/></linearGradient>
+<mask id="m"><rect width="100" height="40" fill="#fff"/><circle cx="90" cy="20" r="6" fill="#000"/></mask></defs>
+<rect width="40" height="40" fill="#2563eb"/>
+<rect x="40" width="20" height="40" class="text-white"/>
+<rect x="60" width="20" height="40"/>
+<rect x="80" width="20" height="40" fill="url(#g)" mask="url(#m)"/>
+</svg>`;
+const spriteSVG = `<svg xmlns="http://www.w3.org/2000/svg"><symbol id="dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#2563eb"/></symbol></svg>`;
+const imagesPage = `<!doctype html><html><head><title>Images</title><link rel="icon" href="/img/flat.png?icon">
+<style>
+body { margin: 0; background: #ffffff; color: #18181b; font: 16px/1.5 sans-serif; }
+main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: start; }
+.btn { background: #2563eb; color: #fff; padding: 8px; }
+.sheetbg { width: 100px; height: 40px; background-image: image-set(url("img/logo.svg?set") 1x); }
+.before::before { content: url("img/logo.svg?before"); }
+.unused-on-this-page { background-image: url("img/never.png"); }
+.cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
+.later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
+.hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
+</style></head><body><main>
+<span class="btn">Brand</span>
+<img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
+<img id="flat" src="/img/flat.png" width="64" height="64" alt="">
+<img id="photo" src="/img/photo.png" width="96" height="64" alt="">
+<picture><source srcset="/img/flat.png?a 1x, /img/flat.png?b 2x"><img id="pic" src="/img/flat.png?c" width="64" height="64" alt=""></picture>
+<img id="srcset" srcset="/img/logo.svg?one 1x, data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3Crect%20width='10'%20height='10'%20fill='%232563eb'/%3E%3C/svg%3E 2x" width="100" height="40" alt="">
+<div id="cssbg" class="cssbg"></div>
+<div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
+<div id="sheetbg" class="sheetbg"></div>
+<span id="before" class="before"></span>
+<svg id="sprite" width="20" height="20"><use href="/img/sprite.svg#dot"/></svg>
+<object id="obj" data="/img/logo.svg?obj" type="image/svg+xml" width="100" height="40"></object>
+<img id="blockedimg" src="BLOCKED/img/flat.png" width="64" height="64" alt="">
+<video id="video" width="96" height="64" poster="/img/photo.png?poster"></video>
+<canvas id="canvas" width="40" height="40"></canvas>
+<x-pictures></x-pictures>
+<img id="swapped" src="/img/flat.png?first" width="64" height="64" alt="">
+<img id="silhouette" src="/img/flat.png?white" width="32" height="32" style="filter: brightness(0) invert(1) drop-shadow(0 0 1px #000)" alt="">
+</main>
+<img id="lazy" loading="lazy" src="/img/flat.png?lazy" width="64" height="64" style="display:block;margin-top:2400px" alt="">
+<script>customElements.define('x-pictures', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<img id="inner" src="/img/logo.svg?shadow" width="100" height="40" alt="">'; }
+});
+const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c05030'; c.fillRect(0, 0, 40, 40);</script>
+</body></html>`;
 // A plain page for checking the dock's own interface.
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
@@ -94,6 +164,12 @@ const frame = `<!doctype html><body style="margin:0"><style>body { background: #
 const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Promise<{url: string; close: () => void}>(resolve => {
   const server = createServer((req, res) => {
     if (kind === 'cdn') { res.writeHead(200, {'content-type': 'text/css', 'access-control-allow-origin': '*'}); return res.end(cdn); }
+    const path = (req.url ?? '').split('?')[0];
+    if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
+    if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
+    if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
+    if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
+    if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
@@ -163,6 +239,15 @@ const lightness = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 
 const toHex = (value: string) => { const [r, g, b] = value.match(/[\d.]+/g)!.map(Number); return '#' + [r, g, b].map(v => Math.round(v).toString(16).padStart(2, '0')).join(''); };
 const color = async (target: Page, selector: string, prop = 'background-color') => toHex(await target.locator(selector).evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop));
 const luminance = (hex: string) => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+/** The color of an image element's pixel at a fraction of its size, as the page draws it. */
+const pixelOf = (target: Page, selector: string, fx: number, fy: number) => target.locator(selector).first().evaluate(async (img: HTMLImageElement, [fx, fy]) => {
+  const probe = new Image(); probe.src = img.currentSrc || img.src; await probe.decode();
+  const w = img.width || probe.naturalWidth, h = img.height || probe.naturalHeight;
+  const c = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d')!;
+  c.drawImage(probe, 0, 0, w, h);
+  const [r, g, b] = c.getImageData(Math.floor(w * fx), Math.floor(h * fy), 1, 1).data;
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+}, [fx, fy] as [number, number]);
 const ratio = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 
 try {
@@ -188,8 +273,12 @@ try {
 
   // Variable-driven and HSL-triplet colors, neutrals and the main brand color.
   near(await color(fixture, 'body'), palette.background, 'Page background');
+  // The SVG picture under the text is recolored too, and the text follows it.
+  await fixture.waitForFunction(() => document.querySelector<HTMLImageElement>('#onpicture')!.previousElementSibling!.getAttribute('src')!.startsWith('blob:'), null, {timeout: 5000});
+  await fixture.waitForTimeout(300);
+  const pictureNow = await pixelOf(fixture, 'img:has(+ #onpicture)', 0.5, 0.1);
   const onPicture = await color(fixture, '#onpicture', 'color');
-  assert(ratio(onPicture, '#f5f5f7') >= 4.5, `Text on a picture is readable on the picture: ${onPicture}`);
+  assert(ratio(onPicture, pictureNow) >= 4.5, `Text on a recolored picture is readable on it: ${onPicture} on ${pictureNow}`);
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
   assert.match(await fixture.locator('#scrim').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(0, 0, 0\)/, 'A dark layer over a video stays dark');
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
@@ -463,13 +552,166 @@ try {
   assert.equal(await message.locator('p').innerText(), 'Chrome doesn’t allow extensions on this page.');
   await message.close();
 
+  // Pictures: SVG files, flat graphics, responsive sources, CSS pictures, sprites, embedded
+  // documents, favicons, pictures from other sites, photos, video, canvas and shadow roots.
+  const pics = await context.newPage();
+  pics.on('pageerror', e => errors.push(e.message));
+  await pics.goto(`${site.url}/images`);
+  const originalSrc = await pics.locator('#logo').getAttribute('src');
+  await openDock(context, pics);
+  const picsDock = dockOf(pics);
+  await bodyIs(pics, palette.background);
+  const recolored = (selector: string) => pics.waitForFunction(s => {
+    const el = document.querySelector(s) as HTMLImageElement;
+    return !!el && (el.currentSrc || el.getAttribute('src') || '').startsWith('blob:') && el.complete;
+  }, selector, {timeout: 8000});
+  // An SVG logo: brand fills, its stylesheet, gradients and the black it draws by default all follow the palette.
+  await recolored('#logo');
+  near(await pixelOf(pics, '#logo', 0.1, 0.5), palette.primary, 'SVG fill');
+  const styled = await pixelOf(pics, '#logo', 0.5, 0.5);
+  assert(distance(styled, '#f5c05a') > 30, `SVG stylesheet fill changes: ${styled}`);
+  const implicit = await pixelOf(pics, '#logo', 0.7, 0.5);
+  assert(distance(implicit, '#000000') > 30, `SVG default black follows the palette: ${implicit}`);
+  // The mask still cuts its hole: the masked pixel is transparent, so it shows the page.
+  const masked = await pics.locator('#logo').evaluate(async (img: HTMLImageElement) => { const c = Object.assign(document.createElement('canvas'), {width: 100, height: 40}).getContext('2d')!; c.drawImage(img, 0, 0, 100, 40); return c.getImageData(90, 20, 1, 1).data[3]; });
+  assert.equal(masked, 0, 'SVG mask keeps its shape');
+  // A flat PNG: its blue becomes primary, its white the background, edges blend between, transparency stays.
+  await recolored('#flat');
+  near(await pixelOf(pics, '#flat', 0.2, 0.5), palette.primary, 'Flat PNG brand color', 6);
+  near(await pixelOf(pics, '#flat', 0.9, 0.5), palette.background, 'Flat PNG white', 6);
+  assert.equal(await pics.locator('#flat').evaluate(async (img: HTMLImageElement) => { const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!; c.drawImage(img, 0, 0); return c.getImageData(1, 1, 1, 1).data[3]; }), 0, 'Transparent pixels stay transparent');
+  // Responsive images: every candidate is recolored, data: URLs with commas included.
+  await recolored('#pic');
+  assert((await pics.locator('picture source').getAttribute('srcset'))!.split(',').every(c => c.trim().startsWith('blob:')), 'Picture sources are recolored');
+  await recolored('#srcset');
+  assert.match((await pics.locator('#srcset').getAttribute('srcset'))!, /^blob:\S+ 1x, blob:\S+ 2x$/, 'Both srcset candidates are recolored');
+  // A photo is left alone until photos are turned on.
+  await pics.waitForTimeout(500);
+  assert.equal(await pics.locator('#photo').getAttribute('src'), '/img/photo.png', 'Photo keeps its pixels');
+  assert.doesNotMatch(await pics.locator('#photo').evaluate(el => getComputedStyle(el).filter), /hexmix/, 'Photo is not toned by default');
+  // CSS pictures: a background, image-set() and ::before content.
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('cssbg')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('sheetbg')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('before')!, '::before').content.includes('blob:'), null, {timeout: 8000});
+  // Text on a recolored CSS picture is readable on it.
+  await pics.waitForTimeout(400);
+  const heroAverage = await pics.evaluate(async () => {
+    const url = getComputedStyle(document.querySelector('.hero')!).backgroundImage.match(/url\("?([^")]+)/)![1];
+    const img = new Image(); img.src = url; await img.decode();
+    const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!;
+    c.drawImage(img, 0, 0);
+    const d = c.getImageData(0, 0, 64, 64).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    return '#' + [r, g, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
+  });
+  const heroText = await color(pics, '#onhero', 'color');
+  assert(ratio(heroText, heroAverage) >= 4.4, `Text on a recolored CSS picture is readable: ${heroText} on ${heroAverage}`);
+  // An element added later that uses a rule whose picture wasn't needed before is recolored.
+  await pics.evaluate(() => document.querySelector('main')!.append(Object.assign(document.createElement('div'), {id: 'laterbg', className: 'later-bg'})));
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('laterbg')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
+  // A rule for elements not on this page isn't downloaded.
+  assert.match(await pics.evaluate(() => [...document.styleSheets[0].cssRules].map(r => r.cssText).join('\n')), /img\/never\.png/, 'Unused rule keeps its picture');
+  // An icon drawn from a sprite file, an SVG document in <object>, a favicon and a picture in a shadow root.
+  await pics.waitForFunction(() => document.querySelector('#sprite use')!.getAttribute('href')!.startsWith('#hexmix'), null, {timeout: 8000});
+  const spriteFill = await pics.evaluate(() => getComputedStyle(document.querySelector(document.querySelector('#sprite use')!.getAttribute('href')! + ' circle')!).fill);
+  near(toHex(spriteFill), palette.primary, 'Sprite icon');
+  await pics.waitForFunction(() => document.getElementById('obj')!.getAttribute('data')!.startsWith('blob:'), null, {timeout: 8000});
+  await pics.waitForFunction(() => document.querySelector('link[rel=icon]')!.getAttribute('href')!.startsWith('blob:'), null, {timeout: 8000});
+  await pics.waitForFunction(() => document.querySelector('x-pictures')!.shadowRoot!.getElementById('inner')!.getAttribute('src')!.startsWith('blob:'), null, {timeout: 8000});
+  // A logo the page draws as a white silhouette takes the palette color white maps to.
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('silhouette')!).filter.includes('hexmix-fill-'), null, {timeout: 8000});
+  const fillId = (await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter)).match(/hexmix-fill-([0-9a-f]{6})/)![1];
+  near(`#${fillId}`, palette.background, 'Silhouette color follows white', 12);
+  assert.match(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), /drop-shadow/, 'Silhouette keeps its shadow');
+  // A picture far down the page is recolored once it comes near.
+  assert.equal(await pics.locator('#lazy').getAttribute('src'), '/img/flat.png?lazy', 'Far picture waits');
+  await pics.locator('#lazy').scrollIntoViewIfNeeded();
+  await recolored('#lazy');
+  await pics.evaluate(() => scrollTo(0, 0));
+  // A picture the page swaps later is recolored again, and its new picture is the one restored.
+  await recolored('#swapped');
+  await pics.evaluate(() => document.getElementById('swapped')!.setAttribute('src', '/img/logo.svg?second'));
+  await pics.waitForFunction(() => { const s = document.getElementById('swapped')!.getAttribute('src')!; return s.startsWith('blob:'); }, null, {timeout: 8000});
+  await pics.waitForTimeout(300);
+  near(await pixelOf(pics, '#swapped', 0.1, 0.5), palette.primary, 'Swapped picture is recolored');
+  // A picture on a site the extension may not read is named in the notice.
+  await picsDock.getByText('Some colors come from another site and may not change.').waitFor({timeout: 8000});
+  assert.equal(await pics.locator('#blockedimg').getAttribute('src'), `${blockedURL}/img/flat.png`, 'Unreadable picture is left alone');
+  // Another palette recolors the pictures again.
+  await picsDock.getByRole('button', {name: /^Browse palettes/}).click();
+  await picsDock.getByRole('button', {name: 'Apply Blue hour'}).click();
+  await pics.keyboard.press('Escape');
+  await bodyIs(pics, blueHour.background);
+  await pics.waitForFunction(async ([expected]) => {
+    const img = document.getElementById('flat') as HTMLImageElement;
+    const probe = new Image(); probe.src = img.currentSrc; await probe.decode();
+    const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!;
+    c.drawImage(probe, 0, 0);
+    const [r, g, b] = c.getImageData(12, 32, 1, 1).data;
+    const [x, y, z] = [1, 3, 5].map(i => parseInt(expected.slice(i, i + 2), 16));
+    return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 6;
+  }, [blueHour.primary], {timeout: 8000});
+  // Photos, video, canvas and pictures that can't be read are toned when photos are turned on.
+  const photosButton = picsDock.getByRole('button', {name: 'Recolor photos and video'});
+  assert.equal(await photosButton.getAttribute('aria-pressed'), 'false');
+  await photosButton.click();
+  assert.equal(await photosButton.getAttribute('aria-pressed'), 'true');
+  for (const selector of ['#photo', '#video', '#canvas', '#blockedimg'])
+    await pics.waitForFunction(s => getComputedStyle(document.querySelector(s)!).filter.includes('hexmix-photo'), selector, {timeout: 8000});
+  assert.doesNotMatch(await pics.locator('#flat').evaluate(el => getComputedStyle(el).filter), /hexmix/, 'Recolored graphics are not toned');
+  // The toned photo really changes on screen.
+  const photoBox = (await pics.locator('#photo').boundingBox())!;
+  const shot = await pics.screenshot({clip: {x: photoBox.x + 40, y: photoBox.y + 30, width: 1, height: 1}});
+  const tonedPixel = await pics.evaluate(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d')!; c.drawImage(img, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, shot.toString('base64'));
+  const originalPixel = await pixelOf(pics, '#photo', 40 / 96, 30 / 64);
+  assert(distance('#' + tonedPixel.map(v => v.toString(16).padStart(2, '0')).join(''), originalPixel) > 12, `Toned photo differs on screen: ${tonedPixel} vs ${originalPixel}`);
+  await pics.screenshot({path: `${out}/images-photos.png`});
+  await photosButton.click();
+  await pics.waitForFunction(() => !getComputedStyle(document.getElementById('photo')!).filter.includes('hexmix'), null, {timeout: 5000});
+  // Picking a color from a picture gives that color's family a role.
+  await picsDock.getByRole('button', {name: 'Accent color'}).click();
+  await picsDock.getByRole('button', {name: 'Click an element to use Accent'}).click();
+  await pics.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
+  const logoBox = (await pics.locator('#logo').boundingBox())!;
+  await pics.mouse.click(logoBox.x + 10, logoBox.y + 20);
+  await pics.waitForFunction(async ([expected]) => {
+    const img = document.getElementById('logo') as HTMLImageElement;
+    const probe = new Image(); probe.src = img.currentSrc; try { await probe.decode(); } catch { return false; }
+    const c = Object.assign(document.createElement('canvas'), {width: 100, height: 40}).getContext('2d')!;
+    c.drawImage(probe, 0, 0, 100, 40);
+    const [r, g, b] = c.getImageData(10, 20, 1, 1).data;
+    const [x, y, z] = [1, 3, 5].map(i => parseInt(expected.slice(i, i + 2), 16));
+    return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 6;
+  }, [blueHour.accent], {timeout: 8000});
+  await picsDock.getByRole('toolbar').waitFor();
+  // The color panel stays open after picking.
+  await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
+  await pics.keyboard.press('Escape');
+  await pics.screenshot({path: `${out}/images.png`});
+  // Closing puts every picture back.
+  await picsDock.getByRole('button', {name: 'Restore original colors and close'}).click();
+  await picsDock.waitFor({state: 'detached'});
+  assert.equal(await pics.locator('#logo').getAttribute('src'), originalSrc);
+  assert.equal(await pics.locator('picture source').getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x');
+  assert.equal(await pics.locator('#pic').getAttribute('src'), '/img/flat.png?c');
+  assert.equal(await pics.locator('#swapped').getAttribute('src'), '/img/logo.svg?second', 'The page’s own later picture is restored');
+  assert.equal(await pics.locator('#sprite use').getAttribute('href'), '/img/sprite.svg#dot');
+  assert.equal(await pics.locator('#obj').getAttribute('data'), '/img/logo.svg?obj');
+  assert.equal(await pics.locator('link[rel=icon]').getAttribute('href'), '/img/flat.png?icon');
+  assert.equal(await pics.evaluate(() => document.querySelector('x-pictures')!.shadowRoot!.getElementById('inner')!.getAttribute('src')), '/img/logo.svg?shadow');
+  assert.equal(await pics.locator('svg[data-hexmix-ui]').count(), 0, 'Sprite and filter holders are removed');
+  assert.equal(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), 'brightness(0) invert(1) drop-shadow(rgb(0, 0, 0) 0px 0px 1px)', 'Silhouette filter is restored');
+  assert.doesNotMatch(await pics.evaluate(() => getComputedStyle(document.getElementById('cssbg')!).backgroundImage), /blob:/, 'CSS picture is restored');
+  await pics.close();
+
   // The dock's interface, on a plain page, at mobile and desktop sizes.
   const plain = await context.newPage();
   plain.on('pageerror', e => errors.push(e.message));
   await plain.goto(`${site.url}/blank`);
   await openDock(context, plain);
   const plainDock = dockOf(plain);
-  await bodyIs(plain, palette.background);
+  // The dock opens with the last palette used anywhere: Blue hour, from the pictures page.
+  await bodyIs(plain, blueHour.background);
   await audit(plain, 'closed');
   await plainDock.getByRole('button', {name: /^Browse palettes/}).click();
   await audit(plain, 'browse');

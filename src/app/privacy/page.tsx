@@ -19,7 +19,7 @@ export default function Privacy() {
       <p>The extension keeps these in Chrome’s storage on your device:</p>
       <ul>
         <li>Palettes you save.</li>
-        <li>The palette and fonts you last used, overall and on each site where you opened Hexmix.</li>
+        <li>The palette, fonts and photo setting you last used, overall and on each site where you opened Hexmix.</li>
         <li>Elements you picked for a color on a site.</li>
         <li>Sites where you turned on Keep.</li>
       </ul>
@@ -27,7 +27,7 @@ export default function Privacy() {
 
       <h2>What it downloads and opens</h2>
       <ul>
-        <li>When a page uses stylesheets from another domain, the extension may download them from the same address the page uses, without your cookies, so it can recolor them.</li>
+        <li>When a page uses stylesheets or pictures from another domain, the extension may download them from the same address the page uses, without your cookies, so it can recolor them. Recolored pictures stay in your browser.</li>
         <li>Open in Hexmix opens hexmix.dev with your palette and fonts in the link.</li>
       </ul>
 
@@ -35,7 +35,7 @@ export default function Privacy() {
       <ul>
         <li>Access to the current tab when you click the Hexmix icon, to recolor it.</li>
         <li>Storage, to keep the data above.</li>
-        <li>Access to other sites, only if you allow it, to keep a palette on a site or recolor styles that come from another site.</li>
+        <li>Access to other sites, only if you allow it, to keep a palette on a site or recolor styles and pictures that come from another site.</li>
       </ul>
 
       <h2>Questions</h2>

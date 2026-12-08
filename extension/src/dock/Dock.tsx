@@ -1,4 +1,4 @@
-import { BookmarkPlus, Check, Copy, Crosshair, Download, Eraser, ExternalLink, Eye, FilterX, LockKeyhole, Pipette, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
+import { BookmarkPlus, Check, Copy, Crosshair, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { contrast, foregroundForSurface, isDarkPalette, matchesPalette, paletteExport, paletteExportFormats, paletteQuery, randomPalette, restorePalettes, roles, samePalette, type Palette, type Role, type SavedPalette } from "../../../src/lib/palette.ts";
 import { presets, presetForTheme } from "../../../src/lib/palette-presets.ts";
@@ -23,6 +23,8 @@ type Engine = {
   clearPicks(): Promise<PageStatus>;
   exportCSS(): string;
   setFonts(fonts: PageFonts | null): Promise<void>;
+  setPhotos(on: boolean): Promise<PageStatus>;
+  watch(fn: (status: PageStatus) => void): () => void;
 };
 const engine = () => (window as unknown as { __hexmix: Engine }).__hexmix;
 
@@ -53,8 +55,11 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
 
   // The committed look is remembered for this site and as the last one used anywhere.
   useEffect(() => {
-    void chrome.storage.local.set({ palette: look.palette, fonts: look.fonts, [siteKey(origin)]: look });
+    void chrome.storage.local.set({ palette: look.palette, fonts: look.fonts, photos: look.photos, [siteKey(origin)]: look });
   }, [look, origin]);
+
+  // Pictures finish recoloring after the palette is applied; ones the extension can't read show up then.
+  useEffect(() => engine().watch((next) => setStatus(next)), []);
 
   // Other sites the page's colors come from, and whether the extension may read them.
   const otherSites = status?.otherSites.join(",") ?? "";
@@ -241,6 +246,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
             <IconButton className="icon history" label="Undo" shortcut={mac ? "⌘Z" : "Ctrl+Z"} disabled={state.index === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 /></IconButton>
             <IconButton className="icon history" label="Redo" shortcut={mac ? "⇧⌘Z" : "Ctrl+Shift+Z"} disabled={state.index === state.history.length - 1} onClick={() => dispatch({ type: "redo" })}><Redo2 /></IconButton>
             <IconButton buttonRef={ref("fonts")} label="Fonts" expanded={panel.kind === "fonts"} onClick={() => dispatch({ type: "open", panel: { kind: "fonts" } })}><Type /></IconButton>
+            <IconButton label="Recolor photos and video" pressed={look.photos} onClick={() => commit({ ...look, photos: !look.photos })}><ImageIcon /></IconButton>
             <CompareButton comparing={state.mode === "comparing"} onStart={() => dispatch({ type: "compareStart" })} onEnd={() => dispatch({ type: "compareEnd" })} />
             <IconButton buttonRef={ref("save")} label="Save and export" expanded={panel.kind === "save"} onClick={() => dispatch({ type: "open", panel: { kind: "save" } })}><Share /></IconButton>
             <span className="sep" />
