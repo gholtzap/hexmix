@@ -197,9 +197,20 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
-const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Promise<{url: string; close: () => void}>(resolve => {
+// A fourth server, on another port of blocked.localhost, is the site's picture server: it serves a
+// signed-in picture only with the cookie the site's page sets, and allows no cross-origin reads.
+const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kind => new Promise<{url: string; close: () => void}>(resolve => {
   const server = createServer((req, res) => {
     if (kind === 'cdn') { res.writeHead(200, {'content-type': 'text/css', 'access-control-allow-origin': '*'}); return res.end(cdn); }
+    if (kind === 'pictures') {
+      const signedIn = /(^|;\s*)hx=1(;|$)/.test(req.headers.cookie ?? '');
+      res.writeHead(signedIn ? 200 : 403, {'content-type': 'image/png'});
+      return res.end(signedIn ? flatPNG : '');
+    }
+    if (kind === 'blocked' && req.url === '/signed-in') {
+      res.writeHead(200, {'content-type': 'text/html', 'set-cookie': 'hx=1; Path=/'});
+      return res.end(`<!doctype html><html lang="en"><head><title>Signed in</title></head><body style="background:#fff"><img id="avatar" src="${picturesURL}/img/avatar.png" width="64" height="64" alt="Avatar"></body></html>`);
+    }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
@@ -227,13 +238,13 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
     res.writeHead(200, {'content-type': 'text/html'}); res.end(page.replace('CDN', cdnURL).replaceAll('BLOCKED', blockedURL));
-  }).listen(0, kind === 'blocked' ? '::' : '127.0.0.1', () => {
-    const host = {site: '127.0.0.1', cdn: 'localhost', blocked: 'blocked.localhost'}[kind];
+  }).listen(0, kind === 'blocked' || kind === 'pictures' ? '::' : '127.0.0.1', () => {
+    const host = {site: '127.0.0.1', cdn: 'localhost', blocked: 'blocked.localhost', pictures: 'blocked.localhost'}[kind];
     resolve({url: `http://${host}:${(server.address() as any).port}`, close: () => server.close()});
   });
 })));
-const [site, cdnServer, blockedServer] = servers;
-var cdnURL = cdnServer.url, blockedURL = blockedServer.url;
+const [site, cdnServer, blockedServer, picturesServer] = servers;
+var cdnURL = cdnServer.url, blockedURL = blockedServer.url, picturesURL = picturesServer.url;
 
 // Test copy of the extension with host access to the given sites and a fixed ID.
 async function launch(hosts: string[]) {
@@ -932,6 +943,16 @@ try {
   assert(!(await page2.locator('#grad').evaluate(el => getComputedStyle(el).backgroundImage)).includes('rgb(37, 99, 235)'), 'Fetched gradient is rewritten');
   // With access, the cross-site frame is recolored too.
   near(toHex(await page2.frameLocator('#cross').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor)), palette.primary, 'Cross-site frame with access');
+  // A signed-in picture on the site's own picture server is downloaded with the site's cookies and recolored.
+  const signedIn = await allowed.context.newPage();
+  signedIn.on('pageerror', e => errors.push(e.message));
+  await signedIn.goto(`${blockedURL}/signed-in`);
+  await signedIn.waitForFunction(() => (document.getElementById('avatar') as HTMLImageElement).naturalWidth > 0);
+  await openDock(allowed.context, signedIn);
+  await signedIn.waitForFunction(() => getComputedStyle(document.getElementById('avatar')!).content.includes('blob:'), null, {timeout: 8000});
+  near(await pixelOf(signedIn, '#avatar', 0.2, 0.5), palette.primary, 'Signed-in picture', 6);
+  await dockOf(signedIn).getByRole('button', {name: 'Restore original colors and close'}).click();
+  await signedIn.close();
 
   // Keeping the palette, with its fonts, on the site recolors it on every load without the dock.
   await dock2.getByRole('button', {name: 'Fonts'}).click();

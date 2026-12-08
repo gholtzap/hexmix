@@ -78,7 +78,7 @@ type Message =
   | { type: "site"; origin: string; otherSites: string[] }
   | { type: "site-changed" };
 
-chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: number }; frameId?: number }, respond: (value: unknown) => void) => {
+chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: number; url?: string }; frameId?: number; url?: string }, respond: (value: unknown) => void) => {
   const tabId = sender.tab?.id;
   switch (message?.type) {
     case "fetch-css":
@@ -90,7 +90,7 @@ chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: nu
       return true;
     case "fetch-image":
       // Pictures the page can't read for the same reason, sent back as base64. Works only for sites the user allowed.
-      fetchImage(message.url).then(respond, () => respond(null));
+      fetchImage(message.url, sender.url ?? sender.tab?.url).then(respond, () => respond(null));
       return true;
     case "recolor-frames":
       if (tabId !== undefined) recolorFrames(tabId).catch(() => {});
@@ -112,8 +112,33 @@ chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: nu
 
 const maxImageBytes = 20 * 1024 * 1024;
 
-async function fetchImage(url: string) {
-  const response = await fetch(url, { credentials: "omit" });
+/**
+ * A host's site: its last two labels, or three under short country domains like co.uk. Good
+ * enough to tell a site's own picture servers from other companies'.
+ */
+function siteOf(host: string) {
+  if (/^[\d.]+$|:/.test(host)) return host;
+  const labels = host.split(".");
+  const take = labels.length > 2 && labels.at(-1)!.length === 2 && labels.at(-2)!.length <= 3 ? 3 : 2;
+  return labels.slice(-take).join(".");
+}
+
+function sameSite(a: string, b: string) {
+  try {
+    const [x, y] = [new URL(a), new URL(b)];
+    return x.protocol === y.protocol && siteOf(x.hostname) === siteOf(y.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Downloads a picture the page can't read. A picture from the page's own site, like a signed-in
+ * user's avatar on the site's picture server, is downloaded with the site's cookies, as the page
+ * downloads it; pictures from other sites never get them.
+ */
+async function fetchImage(url: string, page?: string) {
+  const response = await fetch(url, { credentials: page && sameSite(url, page) ? "include" : "omit" });
   if (!response.ok) return null;
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > maxImageBytes) return null;
