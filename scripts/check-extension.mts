@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync} from 'node:crypto';
 import {cp, mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
-import {deflateSync} from 'node:zlib';
+import {crc32, deflateSync} from 'node:zlib';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium, type BrowserContext, type Page, type Worker} from 'playwright';
@@ -109,6 +109,10 @@ const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
 let seed = 7;
 const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
 const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
+// A graphic too wide to redraw at full size, and a photo too big to redraw at all.
+const widePNG = png(5000, 40, x => x < 2500 ? [37, 99, 235, 255] : [255, 255, 255, 255]);
+const pngChunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
+const hugePNG = Buffer.concat([photoPNG.subarray(0, -12), pngChunk('hxPd', Buffer.alloc(21 * 1024 * 1024)), photoPNG.subarray(-12)]);
 // A logo like many sites draw: brand fills, a gradient, a shape with no fill (black), a mask and a stylesheet.
 const logoSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
 <style>.text-white { fill: #f5c05a; }</style>
@@ -136,6 +140,8 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
+<img id="wide" src="/img/wide.png" width="500" height="4" alt="">
+<img id="huge" src="/img/huge.png" width="96" height="64" alt="">
 <picture><source srcset="/img/flat.png?a 1x, /img/flat.png?b 2x"><img id="pic" src="/img/flat.png?c" width="64" height="64" alt=""></picture>
 <picture><source media="(min-width: 800px)" srcset="/img/flat.png?wide"><img id="art" src="/img/white.png?narrow" width="64" height="64" alt=""></picture>
 <img id="srcset" srcset="/img/logo.svg?one 1x, data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'%3E%3Crect%20width='10'%20height='10'%20fill='%232563eb'/%3E%3C/svg%3E 2x" width="100" height="40" alt="">
@@ -170,6 +176,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked'].map(kind => new Pro
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
+    if (path === '/img/wide.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(widePNG); }
+    if (path === '/img/huge.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(hugePNG); }
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
@@ -597,6 +605,10 @@ try {
   assert.equal(await pics.locator('picture source').first().getAttribute('srcset'), '/img/flat.png?a 1x, /img/flat.png?b 2x', 'Picture sources keep their addresses');
   assert.equal(await pics.evaluate(() => (document.getElementById('logo') as HTMLImageElement).src), `${site.url}/img/logo.svg`, 'Scripts read the page’s own address');
   // A narrower window picks another source, which is recolored in turn.
+  // A graphic wider than the largest redraw is recolored at a smaller size.
+  await recolored('#wide');
+  near(await pixelOf(pics, '#wide', 0.2, 0.5), palette.primary, 'Very wide graphic', 6);
+  near(await pixelOf(pics, '#wide', 0.8, 0.5), palette.background, 'Very wide graphic background', 6);
   await recolored('#art');
   near(await pixelOf(pics, '#art', 0.2, 0.5), palette.primary, 'Wide art-directed source', 6);
   await pics.setViewportSize({width: 600, height: 900});
@@ -677,7 +689,7 @@ try {
   assert.equal(await photosButton.getAttribute('aria-pressed'), 'false');
   await photosButton.click();
   assert.equal(await photosButton.getAttribute('aria-pressed'), 'true');
-  for (const selector of ['#photo', '#video', '#canvas', '#blockedimg'])
+  for (const selector of ['#photo', '#video', '#canvas', '#blockedimg', '#huge'])
     await pics.waitForFunction(s => getComputedStyle(document.querySelector(s)!).filter.includes('hexmix-photo'), selector, {timeout: 8000})
       .catch(async e => { throw new Error(`${selector} is not toned: ${await pics.evaluate(() => ['#photo', '#video', '#canvas', '#blockedimg'].map(s => s + ' ' + getComputedStyle(document.querySelector(s)!).filter).join(' | '))}`, {cause: e}); });
   assert.doesNotMatch(await pics.locator('#flat').evaluate(el => getComputedStyle(el).filter), /hexmix/, 'Recolored graphics are not toned');
