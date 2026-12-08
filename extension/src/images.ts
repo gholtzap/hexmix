@@ -56,6 +56,8 @@ type Tracked = {
 
 const maxBytes = 20 * 1024 * 1024;
 const maxSide = 4096;
+const maxFrames = 400;
+const maxAnimationPixels = 80_000_000;
 const tinyArea = 64;
 const svgColorAttrs = ["fill", "stroke", "stop-color", "flood-color", "lighting-color", "color", "solid-color"];
 const xlink = "http://www.w3.org/1999/xlink";
@@ -217,7 +219,8 @@ export function createImages(host: ImageHost) {
     try {
       if (bitmap.width * bitmap.height < tinyArea) return { kind: "skip" };
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
-      const graphic = animated ? null : analyze(bitmap);
+      // An animation is judged by its first frame.
+      const graphic = analyze(bitmap);
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
@@ -278,6 +281,11 @@ export function createImages(host: ImageHost) {
       const out = await publish(new Blob([text], { type: "image/svg+xml" }));
       return out ? { kind: "recolored", url: out, average: null } : { kind: "skip" };
     }
+    if (found.graphic && found.animated) {
+      // Recolored frame by frame where the browser can decode them; otherwise toned like a photo.
+      const out = await recolorAnimation(found.blob, found.graphic).catch(() => null);
+      return out ? { kind: "recolored", ...out } : { kind: "photo" };
+    }
     if (found.graphic) {
       const out = await recolorRaster(found.blob, found.graphic);
       return out ? { kind: "recolored", ...out } : { kind: "skip" };
@@ -314,6 +322,50 @@ export function createImages(host: ImageHost) {
       return url ? { url, average } : null;
     } finally {
       bitmap.close();
+    }
+  }
+
+  /** Recolors every frame of an animated GIF, PNG or WebP and puts them back together as an animated PNG. */
+  async function recolorAnimation(blob: Blob, graphic: Graphic) {
+    // Servers often send animations with no type or the wrong one; the file's first bytes say what it is.
+    const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    const ascii = (from: number, to: number) => String.fromCharCode(...head.subarray(from, to));
+    const type = ascii(0, 3) === "GIF" ? "image/gif" : ascii(1, 4) === "PNG" ? "image/png" : ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP" ? "image/webp" : blob.type;
+    if (typeof ImageDecoder === "undefined" || !(await ImageDecoder.isTypeSupported(type))) return null;
+    const decoder = new ImageDecoder({ data: blob.stream(), type });
+    try {
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      await decoder.completed;
+      const count = track?.frameCount ?? 0;
+      if (count < 1) return null;
+      const targets = host.mapColors(graphic.centers, graphic.weights);
+      const frames: { png: Uint8Array; delay: number }[] = [];
+      let average: RGBA | null = null;
+      for (let i = 0; i < count; i++) {
+        const { image: frame } = await decoder.decode({ frameIndex: i });
+        try {
+          const width = frame.displayWidth, height = frame.displayHeight;
+          // Long or huge animations are toned instead of being held in memory frame by frame.
+          if (i === 0 && (count > maxFrames || width * height * count > maxAnimationPixels)) return null;
+          const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+          context.drawImage(frame, 0, 0);
+          const image = context.getImageData(0, 0, width, height);
+          const seen = remap(image.data, graphic.centers, targets);
+          if (i === 0) average = seen;
+          context.putImageData(image, 0, 0);
+          const png = new Uint8Array(await (await context.canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+          frames.push({ png, delay: (frame.duration ?? 100_000) / 1000 });
+        } finally {
+          frame.close();
+        }
+      }
+      const out = frames.length === 1 ? frames[0].png : assembleAPNG(frames, track?.repetitionCount ?? 0);
+      if (!out) return null;
+      const url = await publish(new Blob([out as BlobPart], { type: "image/png" }));
+      return url ? { url, average } : null;
+    } finally {
+      decoder.close();
     }
   }
 
@@ -938,6 +990,88 @@ export function createImages(host: ImageHost) {
       running < parallel ? start() : queue.push(start);
     });
   }
+}
+
+/**
+ * Joins PNG frames of one size into an animated PNG that plays them in order, each replacing the
+ * last. Returns null if the frames weren't encoded alike.
+ */
+function assembleAPNG(frames: { png: Uint8Array; delay: number }[], repetitions: number): Uint8Array | null {
+  const chunksOf = (png: Uint8Array) => {
+    const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    const list: { type: string; data: Uint8Array }[] = [];
+    for (let at = 8; at + 8 <= png.length;) {
+      const length = view.getUint32(at);
+      const type = String.fromCharCode(...png.subarray(at + 4, at + 8));
+      list.push({ type, data: png.subarray(at + 8, at + 8 + length) });
+      at += 12 + length;
+    }
+    return list;
+  };
+  const parts: Uint8Array[] = [frames[0].png.subarray(0, 8)];
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    parts.push(out);
+  };
+  const u32 = (...values: number[]) => {
+    const out = new Uint8Array(values.length * 4);
+    values.forEach((v, i) => new DataView(out.buffer).setUint32(i * 4, v));
+    return out;
+  };
+  const first = chunksOf(frames[0].png);
+  const header = first.find((c) => c.type === "IHDR")!.data;
+  const size = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  chunk("IHDR", header);
+  // Infinity means forever, which APNG writes as 0 plays.
+  chunk("acTL", u32(frames.length, Number.isFinite(repetitions) ? repetitions + 1 : 0));
+  let sequence = 0;
+  frames.forEach((frame, index) => {
+    const chunks = index === 0 ? first : chunksOf(frame.png);
+    const ihdr = chunks.find((c) => c.type === "IHDR")?.data;
+    if (!ihdr || ihdr.some((byte, i) => byte !== header[i])) throw new Error("frames differ");
+    const control = new Uint8Array(26);
+    const view = new DataView(control.buffer);
+    view.setUint32(0, sequence++);
+    view.setUint32(4, size.getUint32(0));
+    view.setUint32(8, size.getUint32(4));
+    // Offsets 12 and 16 stay 0; the delay is in milliseconds, then dispose none and blend source.
+    view.setUint16(20, Math.max(0, Math.min(65535, Math.round(frame.delay))));
+    view.setUint16(22, 1000);
+    control[24] = 0;
+    control[25] = 0;
+    chunk("fcTL", control);
+    for (const c of chunks) {
+      if (c.type !== "IDAT") continue;
+      if (index === 0) chunk("IDAT", c.data);
+      else {
+        const data = new Uint8Array(4 + c.data.length);
+        new DataView(data.buffer).setUint32(0, sequence++);
+        data.set(c.data, 4);
+        chunk("fdAT", data);
+      }
+    }
+  });
+  chunk("IEND", new Uint8Array(0));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes: Uint8Array) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 /** The layers of a computed background value, top first. */
