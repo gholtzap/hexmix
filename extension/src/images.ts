@@ -255,8 +255,26 @@ export function createImages(host: ImageHost) {
 
   // ---------- Recoloring one picture ----------
 
+  /**
+   * An SVG file can hold many icons and show one picked by the address's fragment, like
+   * icons.svg#home. The file is recolored once, and each copy keeps the fragment it was asked for.
+   */
+  const fragmentOf = (url: string) => {
+    if (url.startsWith("data:")) return "";
+    const at = url.indexOf("#");
+    return at === -1 ? "" : url.slice(at);
+  };
+  const bare = (url: string) => url.slice(0, url.length - fragmentOf(url).length);
+  const entryOf = (url: string) => made.get(url) ?? made.get(bare(url));
+  /** The picture a URL the extension made was made from, with its fragment; null for any other URL. */
+  const fromOf = (url: string) => {
+    const entry = entryOf(url);
+    return entry ? entry.from + fragmentOf(url) : null;
+  };
+
   /** What a picture looks like under the current mapping, computed once per picture and mapping. */
-  function result(url: string, purpose: "element" | "css"): Promise<Result> {
+  function result(address: string, purpose: "element" | "css"): Promise<Result> {
+    const url = bare(address);
     const key = `${host.key()}|${photos && purpose === "css" ? "toned" : "plain"}`;
     const id = `${url}\n${key}`;
     let found = results.get(id);
@@ -536,15 +554,13 @@ export function createImages(host: ImageHost) {
    */
   function cssURL(url: string, wanted: boolean): string | null | undefined {
     if (!active) return null;
-    if (made.has(url)) {
-      // A value the extension already wrote, read back from the page: move it to the current mapping.
-      url = made.get(url)!.from;
-    }
+    // A value the extension already wrote, read back from the page: move it to the current mapping.
+    url = fromOf(url) ?? url;
     const key = `${host.key()}|${photos ? "toned" : "plain"}`;
-    const done = settled.get(`${url}\n${key}`);
+    const done = settled.get(`${bare(url)}\n${key}`);
     if (done) {
       if (done.kind === "unreadable" && done.origin && !/\.jpe?g(\?|#|$)/i.test(url)) host.blocked(done.origin);
-      return done.kind === "recolored" ? done.url : null;
+      return done.kind === "recolored" ? done.url + fragmentOf(url) : null;
     }
     if (!wanted) return null;
     void result(url, "css").then(() => {
@@ -558,12 +574,12 @@ export function createImages(host: ImageHost) {
 
   /** The average color of a recolored picture, for text drawn on it. */
   function averageOf(url: string) {
-    return made.get(url)?.average ?? null;
+    return entryOf(url)?.average ?? null;
   }
 
   /** The picture a recolored URL was made from. */
   function originalOf(url: string) {
-    return made.get(url)?.from ?? url;
+    return fromOf(url) ?? url;
   }
 
   // ---------- Pictures in the page ----------
@@ -621,7 +637,7 @@ export function createImages(host: ImageHost) {
   function knownKind(el: Element) {
     const url = urlsOf(el)[0];
     if (!url) return null;
-    const done = settled.get(`${url}\n${host.key()}|plain`);
+    const done = settled.get(`${bare(url)}\n${host.key()}|plain`);
     return done?.kind === "photo" || done?.kind === "unreadable" ? "photo" : null;
   }
 
@@ -637,14 +653,14 @@ export function createImages(host: ImageHost) {
     if (record?.attrs.has(name)) return record.attrs.get(name)!;
     const value = name === "href" ? el.getAttribute("href") ?? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
     // A copy of an element the extension changed, such as a cloned carousel slide.
-    return value && made.has(value) ? made.get(value)!.from : value;
+    return value ? fromOf(value) ?? value : value;
   }
 
   /** Every picture an element may show, as absolute URLs; the one showing now comes first. */
   function urlsOf(el: Element): string[] {
     const absolute = (value: string | null) => {
       if (!value) return null;
-      const original = made.get(value)?.from ?? value;
+      const original = fromOf(value) ?? value;
       try { return new URL(original, el.baseURI).href; } catch { return null; }
     };
     const list: (string | null)[] = [];
@@ -691,7 +707,7 @@ export function createImages(host: ImageHost) {
         return;
       }
       tone(el, false);
-      await swap(el, url, done.url, run);
+      await swap(el, url, done.url + fragmentOf(url), run);
     } finally {
       if (waiting.get(el) === run) waiting.delete(el);
     }
@@ -753,7 +769,7 @@ export function createImages(host: ImageHost) {
   function write(el: Element, record: Tracked, name: string, value: string | null) {
     const xlinkOnly = name === "href" && !el.hasAttribute("href") && el.hasAttributeNS(xlink, "href");
     const current = xlinkOnly ? el.getAttributeNS(xlink, "href") : el.getAttribute(name);
-    if (!record.attrs.has(name)) record.attrs.set(name, current !== null && made.has(current) ? made.get(current)!.from : current);
+    if (!record.attrs.has(name)) record.attrs.set(name, current !== null ? fromOf(current) ?? current : current);
     record.mine.set(name, value);
     if (current === value) return;
     if (value === null) el.removeAttribute(name);
@@ -795,7 +811,7 @@ export function createImages(host: ImageHost) {
     }
     if (record) {
       if (record.mine.get(key) === value) return;
-      record.attrs.set(key, value !== null && made.has(value) ? made.get(value)!.from : value);
+      record.attrs.set(key, value !== null ? fromOf(value) ?? value : value);
       record.mine.set(key, value);
       if (++record.fights > fightLimit) {
         restore(el);
@@ -805,7 +821,7 @@ export function createImages(host: ImageHost) {
       }
     }
     if (given.has(el)) return;
-    if (value && made.has(value)) return;
+    if (value && fromOf(value) !== null) return;
     if (!el.matches(kinds) && !(el instanceof HTMLLinkElement)) return;
     void handle(el);
   }
@@ -1020,7 +1036,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawable, begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => made.has(url) };
+  return { drawable, begin, reset, consider, considerIcons, changed, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 

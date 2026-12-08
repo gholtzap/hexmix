@@ -134,6 +134,8 @@ const animatedPNG = (() => {
 const widePNG = png(5000, 40, x => x < 2500 ? [37, 99, 235, 255] : [255, 255, 255, 255]);
 const pngChunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
 const hugePNG = Buffer.concat([photoPNG.subarray(0, -12), pngChunk('hxPd', Buffer.alloc(21 * 1024 * 1024)), photoPNG.subarray(-12)]);
+// An icon stack: one file, each icon shown when the address's fragment names it.
+const stackSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40"><style>g { display: none; } g:target { display: inline; }</style><g id="mark"><rect width="40" height="40" fill="#2563eb"/></g><g id="other"><rect width="40" height="40" fill="#f5c05a"/></g></svg>`;
 // A logo like many sites draw: brand fills, a gradient, a shape with no fill (black), a mask and a stylesheet.
 const logoSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
 <style>.text-white { fill: #f5c05a; }</style>
@@ -156,6 +158,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .cssbg { width: 64px; height: 64px; background: url("img/flat.png?css") 0 0 / 100% 100%; }
 .menu.open::before { content: ""; display: block; width: 64px; height: 64px; background-image: url("img/flat.png?pseudo"); }
 .later-bg { width: 64px; height: 64px; background-image: url("img/flat.png?later"); }
+.stackbg { width: 40px; height: 40px; background: url("img/stack.svg#mark"); }
 .strip { width: 120px; height: 40px; background: url("img/strip.png") repeat-x; }
 .dense { content: url("img/flat.png?dense"); }
 .tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
@@ -179,6 +182,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <div id="cssbg" class="cssbg"></div>
 <div id="tiled" class="tiled"></div>
 <div id="strip" class="strip"></div>
+<img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
@@ -231,6 +235,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/wide.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(widePNG); }
     if (path === '/img/huge.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(hugePNG); }
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
+    if (path === '/img/stack.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(stackSVG); }
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
     if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
@@ -686,6 +691,11 @@ try {
   assert.equal(frames.loops, Infinity, 'The animation still loops');
   assert.equal(frames.duration, 200_000, 'Frame timing is kept');
   near(frames.second, palette.primary, 'Animated graphic, second frame', 6);
+  // An icon from an icon stack keeps its fragment, so only that icon shows.
+  await recolored('#stack');
+  assert.match(await pics.locator('#stack').evaluate(el => getComputedStyle(el).content), /^url\("blob:[^"]+#mark"\)$/, 'The stack icon keeps its fragment');
+  near(await pixelOf(pics, '#stack', 0.5, 0.5), palette.primary, 'Stack icon', 6);
+  await pics.waitForFunction(() => /blob:[^")]+#mark/.test(getComputedStyle(document.getElementById('stackbg')!).backgroundImage), null, {timeout: 8000});
   // A 1-pixel-wide gradient strip is recolored too.
   await pics.waitForFunction(() => getComputedStyle(document.getElementById('strip')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
   // An image the page draws from CSS content is recolored from that picture, not its src.
