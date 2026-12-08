@@ -161,6 +161,8 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 .stackbg { width: 40px; height: 40px; background: url("img/stack.svg#mark"); }
 .strip { width: 120px; height: 40px; background: url("img/strip.png") repeat-x; }
 .dense { content: url("img/flat.png?dense"); }
+.denseset { content: image-set(url("/img/flat.png?set1") 1x, url("/img/white.png?set2") 2x); }
+.denseonly { content: -webkit-image-set(url("/img/flat.png?only") 2x); }
 .tiled { width: 120px; height: 40px; background: url("img/flat.png?tile") 10px 0 / 32px 32px repeat-x; }
 .hero { width: 64px; height: 64px; background: url("img/flat.png?hero") center / cover; }
 </style></head><body><main>
@@ -185,6 +187,8 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="dense2x" srcset="/img/flat.png?retina 2x" alt="">
 <img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
+<img id="denseset" class="denseset" src="/img/white.png?denseset" width="64" height="64" alt="">
+<img id="denseonly" class="denseonly" src="/img/white.png?denseonly" alt="">
 <div class="hero"><span id="onhero" style="color:#18181b">Hi</span></div>
 <div id="sheetbg" class="sheetbg"></div>
 <span id="before" class="before"></span>
@@ -706,6 +710,12 @@ try {
   // An image the page draws from CSS content is recolored from that picture, not its src.
   await recolored('#dense');
   near(await pixelOf(pics, '#dense', 0.2, 0.5), palette.primary, 'Image drawn from CSS content', 6);
+  // CSS content can offer pictures for several screen densities; the one this screen uses is recolored, at its size.
+  await recolored('#denseset');
+  near(await pixelOf(pics, '#denseset', 0.2, 0.5), palette.primary, 'Image drawn from a CSS image set', 6);
+  await recolored('#denseonly');
+  assert.deepEqual(await pics.locator('#denseonly').evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]), [32, 32], 'A 2x CSS picture keeps its size');
+  near(await pixelOf(pics, '#denseonly', 0.2, 0.5), palette.primary, '2x CSS picture', 6);
   // A graphic wider than the largest redraw is recolored at a smaller size.
   await recolored('#wide');
   near(await pixelOf(pics, '#wide', 0.2, 0.5), palette.primary, 'Very wide graphic', 6);

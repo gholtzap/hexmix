@@ -95,8 +95,8 @@ export function createImages(host: ImageHost) {
    * Images drawn from a recolored copy through CSS content, which leaves src and srcset alone:
    * page scripts still read the real address, and the browser still picks responsive sizes.
    */
-  /** Images the page itself draws from CSS content. */
-  const pageContent = new WeakSet<HTMLImageElement>();
+  /** Images the page itself draws from CSS content, with the screen density of the picture it shows. */
+  const pageContent = new WeakMap<HTMLImageElement, number>();
   const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement; density: number }>();
   const listening = new WeakSet<Element>();
   /**
@@ -671,9 +671,9 @@ export function createImages(host: ImageHost) {
       // that picture is the one on screen. The extension's own copy leads back to its picture.
       // The extension's own copy stands for a CSS picture only when the page set one; otherwise the
       // image's src is what's on screen underneath, and it can change.
-      const content = getComputedStyle(el).content.match(/^url\("(.+)"\)$/)?.[1];
-      if (content && !entryOf(content)) pageContent.add(el);
-      const picked = content && pageContent.has(el) ? content : null;
+      const content = cssPicture(el);
+      if (content && !entryOf(content.url)) pageContent.set(el, content.density);
+      const picked = content && pageContent.has(el) ? content.url : null;
       list.push(absolute(picked ?? (el.currentSrc || el.getAttribute("src"))));
     } else if (el.localName === "use") {
       const value = pageValue(el, "href");
@@ -682,6 +682,23 @@ export function createImages(host: ImageHost) {
       list.push(absolute(pageValue(el, attrOf(el))));
     }
     return [...new Set(list.filter((url): url is string => !!url && !url.startsWith("about:")))];
+  }
+
+  /** The picture an image's CSS content shows, if any: one URL, or the one an image set picks for this screen. */
+  function cssPicture(el: HTMLImageElement): { url: string; density: number } | null {
+    const content = getComputedStyle(el).content;
+    if (content.startsWith("url(")) {
+      const url = content.match(/^url\("(.+)"\)$/)?.[1];
+      return url ? { url, density: 1 } : null;
+    }
+    if (!content.startsWith("image-set(")) return null;
+    // Computed image sets read like: url("a.png") 1dppx, url("b.avif") 2dppx type("image/avif").
+    const options = [...content.matchAll(/url\("((?:[^"\\]|\\.)*)"\) ([\d.]+)dppx(?: type\("([^"]*)"\))?/g)]
+      .filter((m) => !m[3] || /^image\/(png|jpeg|gif|webp|avif|svg\+xml|apng|bmp|x-icon)$/.test(m[3]))
+      .map((m) => ({ url: m[1], density: Number(m[2]) }))
+      .sort((a, b) => a.density - b.density);
+    // The browser picks the smallest picture dense enough for the screen, or else the densest.
+    return options.find((o) => o.density >= devicePixelRatio) ?? options.at(-1) ?? null;
   }
 
   function externalUse(el: Element) {
@@ -736,9 +753,10 @@ export function createImages(host: ImageHost) {
       if (run !== generation || !active || urlsOf(el)[0] !== from) return;
       // A picture chosen for a dense screen, like one marked 2x in srcset, shows at a fraction of its
       // pixel size; the copy says the same, or an image with no set size would grow.
+      // A CSS picture says its own density.
       let source = "";
       try { source = new URL(el.currentSrc || el.src, el.baseURI).href; } catch { /* no picture */ }
-      const ratio = from === source && el.naturalWidth && image.naturalWidth ? image.naturalWidth / el.naturalWidth : 1;
+      const ratio = pageContent.get(el) ?? (from === source && el.naturalWidth && image.naturalWidth ? image.naturalWidth / el.naturalWidth : 1);
       const density = Math.abs(ratio - 1) < 0.01 ? 1 : Math.round(ratio * 1000) / 1000;
       shown.set(el, { url: shownURL, from, image, density });
       showContent(el, shownURL, density);
