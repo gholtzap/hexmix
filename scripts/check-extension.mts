@@ -776,8 +776,10 @@ try {
   await pics.evaluate(() => scrollTo(0, 0));
   // A picture the page swaps later is recolored again, and its new picture is the one restored.
   await recolored('#swapped');
+  const swapCopy = await pics.locator('#swapped').evaluate(el => getComputedStyle(el).content);
   await pics.evaluate(() => document.getElementById('swapped')!.setAttribute('src', '/img/logo.svg?second'));
-  await pics.waitForFunction(() => { const img = document.getElementById('swapped') as HTMLImageElement; return img.currentSrc.includes('second') && getComputedStyle(img).content.includes('blob:'); }, null, {timeout: 8000});
+  await pics.waitForFunction(first => { const img = document.getElementById('swapped') as HTMLImageElement; const c = getComputedStyle(img).content; return img.currentSrc.includes('second') && c.includes('blob:') && c !== first; }, swapCopy, {timeout: 8000})
+    .catch(() => { throw new Error('An image given a new picture still shows the copy of the old one'); });
   await pics.waitForTimeout(300);
   near(await pixelOf(pics, '#swapped', 0.1, 0.5), palette.primary, 'Swapped picture is recolored');
   // A picture on a site the extension may not read is named in the notice.

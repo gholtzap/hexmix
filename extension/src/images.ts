@@ -95,6 +95,8 @@ export function createImages(host: ImageHost) {
    * Images drawn from a recolored copy through CSS content, which leaves src and srcset alone:
    * page scripts still read the real address, and the browser still picks responsive sizes.
    */
+  /** Images the page itself draws from CSS content. */
+  const pageContent = new WeakSet<HTMLImageElement>();
   const shown = new Map<HTMLImageElement, { url: string; from: string; image: HTMLImageElement; density: number }>();
   const listening = new WeakSet<Element>();
   /**
@@ -667,8 +669,12 @@ export function createImages(host: ImageHost) {
     if (el instanceof HTMLImageElement) {
       // A page can draw an image from CSS content, such as a sharper picture for dense screens;
       // that picture is the one on screen. The extension's own copy leads back to its picture.
+      // The extension's own copy stands for a CSS picture only when the page set one; otherwise the
+      // image's src is what's on screen underneath, and it can change.
       const content = getComputedStyle(el).content.match(/^url\("(.+)"\)$/)?.[1];
-      list.push(absolute(content ?? (el.currentSrc || el.getAttribute("src"))));
+      if (content && !entryOf(content)) pageContent.add(el);
+      const picked = content && pageContent.has(el) ? content : null;
+      list.push(absolute(picked ?? (el.currentSrc || el.getAttribute("src"))));
     } else if (el.localName === "use") {
       const value = pageValue(el, "href");
       list.push(absolute(value?.split("#")[0] ?? null));
