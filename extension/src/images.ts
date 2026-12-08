@@ -36,7 +36,7 @@ type Result =
 
 type Source =
   | { kind: "svg"; text: string; url: string }
-  | { kind: "raster"; blob: Blob; animated: boolean; graphic: Graphic | null }
+  | { kind: "raster"; blob: Blob; animated: boolean; graphic: Graphic | null; large?: boolean }
   | { kind: "unreadable"; origin: string | null }
   | { kind: "skip" };
 
@@ -186,7 +186,9 @@ export function createImages(host: ImageHost) {
       try { origin = /^https?:$/.test(new URL(url).protocol) ? new URL(url).origin : null; } catch { /* invalid URL */ }
       return { kind: "unreadable", origin };
     }
-    if (blob.size > maxBytes || !blob.size) return { kind: "skip" };
+    if (!blob.size) return { kind: "skip" };
+    // Too big to redraw on the page; it is toned like a photo instead.
+    if (blob.size > maxBytes) return { kind: "raster", blob, animated: false, graphic: null, large: true };
     let head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
     // Compressed SVG (.svgz).
     if (head[0] === 0x1f && head[1] === 0x8b) {
@@ -203,7 +205,7 @@ export function createImages(host: ImageHost) {
     try {
       if (bitmap.width * bitmap.height < tinyArea) return { kind: "skip" };
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
-      const graphic = !animated && Math.max(bitmap.width, bitmap.height) <= maxSide ? analyze(bitmap) : null;
+      const graphic = animated ? null : analyze(bitmap);
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
@@ -267,7 +269,7 @@ export function createImages(host: ImageHost) {
       return out ? { kind: "recolored", ...out } : { kind: "skip" };
     }
     // Photos in CSS can't take a filter without toning the text on top, so they are toned pixel by pixel.
-    if (purpose === "css" && key.endsWith("|toned") && !found.animated) {
+    if (purpose === "css" && key.endsWith("|toned") && !found.animated && !found.large) {
       const out = await tonePhoto(found.blob);
       return out ? { kind: "recolored", ...out } : { kind: "skip" };
     }
@@ -275,7 +277,17 @@ export function createImages(host: ImageHost) {
   }
 
   async function recolorRaster(blob: Blob, graphic: Graphic) {
-    const bitmap = await createImageBitmap(blob);
+    let bitmap = await createImageBitmap(blob);
+    // A very large graphic is redrawn at a size still sharp on any screen.
+    const scale = maxSide / Math.max(bitmap.width, bitmap.height);
+    if (scale < 1) {
+      const full = bitmap;
+      try {
+        bitmap = await createImageBitmap(full, { resizeWidth: Math.round(full.width * scale), resizeHeight: Math.round(full.height * scale), resizeQuality: "high" });
+      } finally {
+        full.close();
+      }
+    }
     try {
       const { width, height } = bitmap;
       const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
