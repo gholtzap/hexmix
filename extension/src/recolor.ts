@@ -84,6 +84,11 @@ let urlPending = false;
 const cssPending: { style: CSSStyleDeclaration; prop: string; value: string; priority: string; base: string; selector: string | null }[] = [];
 const cssPendingElements = new Set<Element>();
 let wantedRules = new WeakMap<CSSRule, boolean>();
+/**
+ * Declarations with pictures whose rules matched nothing when they were read, such as a
+ * ::before icon for a menu that isn't open yet. They are read again once the page changes.
+ */
+const skippedURLs: { style: CSSStyleDeclaration; prop: string; value: string; priority: string; base: string; rule: CSSStyleRule; sheet: CSSStyleSheet }[] = [];
 /** Sites whose pictures the extension may not read. */
 const imageBlocked = new Set<string>();
 type Status = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean };
@@ -610,8 +615,10 @@ function rewriteSheet(sheet: CSSStyleSheet) {
     processed.add(style);
     eachDeclaration(style, (prop, value) => {
       urlPending = false;
-      const next = value.includes("url(") ? withURLs(base, ruleWanted(rule, sheet), () => visit(value, prop, mapColor)) : visit(value, prop, mapColor);
       const priority = style.getPropertyPriority(prop);
+      const wanted = !value.includes("url(") || ruleWanted(rule, sheet);
+      if (!wanted) skippedURLs.push({ style, prop, value, priority, base, rule: rule as CSSStyleRule, sheet });
+      const next = value.includes("url(") ? withURLs(base, wanted, () => visit(value, prop, mapColor)) : visit(value, prop, mapColor);
       if (urlPending) cssPending.push({ style, prop, value, priority, base, selector: (rule as CSSStyleRule).selectorText ?? null });
       if (next === value) return;
       ruleEdits.push({ style, prop, value, priority });
@@ -619,6 +626,22 @@ function rewriteSheet(sheet: CSSStyleSheet) {
       if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
     });
   });
+}
+
+/** Reads the pictures of skipped rules that match the page now. */
+function recheckSkipped() {
+  for (let i = skippedURLs.length - 1; i >= 0; i--) {
+    const entry = skippedURLs[i];
+    wantedRules.delete(entry.rule);
+    if (!ruleWanted(entry.rule, entry.sheet)) continue;
+    skippedURLs.splice(i, 1);
+    urlPending = false;
+    const next = withURLs(entry.base, true, () => visit(entry.value, entry.prop, mapColor));
+    if (urlPending) cssPending.push({ ...entry, selector: entry.rule.selectorText });
+    if (next === entry.style.getPropertyValue(entry.prop)) continue;
+    if (!ruleEdits.some((e) => e.style === entry.style && e.prop === entry.prop)) ruleEdits.push({ style: entry.style, prop: entry.prop, value: entry.value, priority: entry.priority });
+    entry.style.setProperty(entry.prop, next, entry.priority);
+  }
 }
 
 /** Page-wide defaults the site leaves to the browser: native controls, selection and the canvas. */
@@ -957,6 +980,7 @@ function undo(keepReplacements: boolean) {
   ownInline.clear();
   processed = new WeakSet();
   cssPending.length = 0;
+  skippedURLs.length = 0;
   cssPendingElements.clear();
   wantedRules = new WeakMap();
   if (!keepReplacements) {
@@ -1065,12 +1089,14 @@ function observe() {
   if (!observer) {
     let pending = new Set<Element>();
     let restyled = new Set<Element>();
+    let reclassed = false;
     let timer = 0;
     const flush = async () => {
       timer = 0;
-      const elements = pending, changed = restyled;
+      const elements = pending, changed = restyled, recheck = reclassed || elements.size > 0 || changed.size > 0;
       pending = new Set();
       restyled = new Set();
+      reclassed = false;
       if (!applied) return;
       const sheets = await readableSheets();
       withoutTransitions(() => {
@@ -1083,6 +1109,7 @@ function observe() {
           }
         }
         for (const el of changed) if (el.isConnected) restyle(el);
+        if (recheck && skippedURLs.length) recheckSkipped();
       });
       observeRoots();
     };
@@ -1101,6 +1128,11 @@ function observe() {
         if (r.type !== "attributes") continue;
         const el = r.target as Element;
         if (el.closest("[data-hexmix-ui]")) continue;
+        // A new class can make a skipped rule match.
+        if (r.attributeName === "class") {
+          reclassed ||= skippedURLs.length > 0;
+          continue;
+        }
         if (r.attributeName !== "style" && imageAttributes.includes(r.attributeName!)) {
           images.changed(el, r.attributeNamespace === "http://www.w3.org/1999/xlink" ? "xlink:href" : r.attributeName!);
           continue;
@@ -1111,7 +1143,10 @@ function observe() {
         }
         restyled.add(el);
       }
-      if (records.every((r) => r.type === "attributes") && !restyled.size) return;
+      if (records.every((r) => r.type === "attributes") && !restyled.size) {
+        if (reclassed) schedule(250);
+        return;
+      }
       for (const r of records) for (const node of Array.from(r.addedNodes)) {
         if (!(node instanceof Element) || node.closest("[data-hexmix-ui]") || node.hasAttribute("data-hexmix-sheet")) continue;
         if (node instanceof HTMLLinkElement) node.addEventListener("load", () => schedule(100), { once: true });
@@ -1139,7 +1174,7 @@ function observeRoots() {
   for (const root of roots()) {
     if (observed.has(root)) continue;
     observed.add(root);
-    observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "fill", "stroke", "color", "bgcolor", ...imageAttributes.filter((a) => !a.includes(":"))] });
+    observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "class", "fill", "stroke", "color", "bgcolor", ...imageAttributes.filter((a) => !a.includes(":"))] });
   }
 }
 
