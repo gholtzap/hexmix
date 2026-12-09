@@ -55,7 +55,7 @@ let palette: Palette | null = null;
 let overrides: Overrides = {};
 let applied = false;
 let picking: (() => void) | null = null;
-let model: { bg: OKLCH; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA> } | null = null;
+let model: { bg: OKLCH; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string> } | null = null;
 const mapped = new Map<string, RGBA>();
 const produced = new Map<string, string>();
 const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
@@ -650,7 +650,10 @@ function buildModel() {
   }
 
   const target = Object.fromEntries(Object.entries(palette!).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
-  model = { bg: toOklch(bg.color), text: toOklch(text.color), clusters, target };
+  // Barely tinted colors covering a large part of the page, like a pale blue panel holding white cards.
+  const total = entries.reduce((sum, s) => sum + s.area, 0);
+  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && s.area >= total * 0.03; }).map((s) => hex(s.color)));
+  model = { bg: toOklch(bg.color), text: toOklch(text.color), clusters, target, panels };
   mapped.clear();
   produced.clear();
 }
@@ -675,7 +678,7 @@ function mapColor(color: RGBA): RGBA {
     else if (isNeutral(lch) || !clusters.length) {
       next = grayFor(lch.l);
     } else {
-      next = toCluster(lch, nearestCluster(clusters, lch)!);
+      next = toCluster(lch, nearestCluster(clusters, lch)!, model!.panels.has(key));
     }
     mapped.set(key, next);
     produced.set(hex(next), key);
@@ -692,13 +695,16 @@ function grayFor(l: number) {
 }
 
 /** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
-function toCluster(lch: OKLCH, cluster: Cluster) {
+function toCluster(lch: OKLCH, cluster: Cluster, panel = false) {
   const role = toOklch(model!.target[cluster.role]);
   // In a family led by a pale tint, like a large pale panel with only a thin stronger border, the pale
   // tints are tinted surfaces: they stay as close to the page as a gray would, with the role's hue,
   // instead of turning into the role's full color. The family's stronger colors, like a button's, still
   // take the role.
-  const pale = cluster.rep.l >= 0.85 && lch.l >= 0.85;
+  // So is a large, barely tinted panel, like a pale blue one holding white cards on a page with a blue
+  // brand color: led by the brand color it would come out a bright block on a dark palette. A small
+  // pale tag stays a light tint behind its darker text.
+  const pale = lch.l >= 0.85 && (cluster.rep.l >= 0.85 || panel);
   // Those stronger colors are measured against the strongest of them, so a button takes the role's
   // own color instead of one as much darker than it as the button is darker than the pale tint.
   const lead = !pale && cluster.rep.l >= 0.85 && cluster.strong ? cluster.strong : cluster.rep;
