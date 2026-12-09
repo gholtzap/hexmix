@@ -1178,9 +1178,11 @@ function onPhoto(el: Element) {
   if (!photos.has(root)) {
     const picture = pictureUnder(root);
     const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
-    // A spot that can't be read, like one in a picture from another site, counts as the photo.
+    // A spot that can't be read, like one in a picture from another site, counts as the photo. A
+    // canvas is often unreadable and mostly see-through, like an animated backdrop, so it doesn't.
     const seen = picture?.matches(pictureSelector) ? pictureColor(picture, root) : undefined;
-    photos.set(root, !!picture?.matches(pictureSelector) && (!seen || seen.a >= 0.5) && !(source && images.drawable(source)));
+    const unread = !seen && !(picture instanceof HTMLCanvasElement);
+    photos.set(root, !!picture?.matches(pictureSelector) && (unread || (!!seen && seen.a >= 0.5)) && !(source && images.drawable(source)));
   }
   return photos.get(root)!;
 }
