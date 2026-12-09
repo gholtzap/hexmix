@@ -15,6 +15,7 @@ import {expectUI} from 'lintapple/playwright';
 // Runs inside the extension's service worker, where `chrome` exists.
 declare const chrome: any;
 import {quickPickPresets} from '../src/lib/palette.ts';
+import {keepApart} from '../extension/src/images.ts';
 import {presets} from '../src/lib/palette-presets.ts';
 
 const out = 'artifacts/extension';
@@ -53,6 +54,7 @@ main { padding: 24px; }
 <section id="gradhero" style="background:linear-gradient(#ffffff 50%, #111111 100%);height:240px;width:320px"><h2 id="gradhead" style="color:#181818;margin:0;padding:16px">Gradient headline</h2></section>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
+<img id="twotone" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='98' height='40'%3E%3Crect width='98' height='40' fill='%230058a3'/%3E%3Cellipse cx='49' cy='20' rx='47' ry='18' fill='%23ffdb00'/%3E%3Crect x='30' y='14' width='38' height='12' fill='%230058a3'/%3E%3C/svg%3E" width="98" height="40" alt="Store">
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
@@ -497,6 +499,16 @@ try {
   const drawn2 = await pixelOf(fixture, '#inverted2', 0.5, 0.5);
   const shown2 = '#' + [1, 3, 5].map(i => (255 - parseInt(drawn2.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('');
   assert(ratio(shown2, await color(fixture, '#lightbar')) >= 3, `An icon the page inverts on a light bar stays visible: ${shown2} on ${await color(fixture, '#lightbar')}`);
+  // A logo's lettering stays apart from the field behind it, though the palette moves both toward one color.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('twotone')!).content.includes('blob:'), null, {timeout: 8000});
+  const field = await pixelOf(fixture, '#twotone', 0.03, 0.08), lettering = await pixelOf(fixture, '#twotone', 0.2, 0.5);
+  assert(ratio(field, lettering) >= 2.5, `A two-color logo keeps its colors apart: ${lettering} on ${field}`);
+  // A palette that moves a blue field and its yellow lettering to two near greens, as a light palette did
+  // to a store's logo, gets the lettering moved lighter again.
+  const rgb = (h: string) => ({r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16), a: 1});
+  const toHexColor = (c: {r: number; g: number; b: number}) => '#' + [c.r, c.g, c.b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const [greenField, greenLettering] = keepApart([rgb('#0058a3'), rgb('#ffdb00')], [rgb('#5f7d5f'), rgb('#6e8c6a')], [0.7, 0.3]).map(toHexColor);
+  assert(ratio(greenField, greenLettering) >= 3 && luminance(greenLettering) > luminance(greenField), `Lettering moved to one color with its field is set apart again: ${greenLettering} on ${greenField}`);
   // A very dark navy logo on a white header stays visible when the header turns dark, drawn inline too.
   const inlineNavy = await color(fixture, '#navyinline circle', 'fill');
   assert(ratio(inlineNavy, await color(fixture, '#logobar')) >= 3, `A dark inline logo stays visible on its header: ${inlineNavy} on ${await color(fixture, '#logobar')}`);

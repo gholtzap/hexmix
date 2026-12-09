@@ -53,6 +53,37 @@ export function keepVisible(before: RGBA, after: RGBA, surface: Surface): RGBA {
   return out;
 }
 
+/**
+ * A picture's colors, kept apart from one another: a logo's yellow lettering on a blue field
+ * would vanish if the palette moved both toward one color. Where two colors that stood apart lose
+ * more than half their contrast and end under 3:1, the less used one moves away from the more used
+ * one, on the side it stood on, or on the other side when there's no room.
+ */
+export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[]): RGBA[] {
+  const out = [...targets];
+  const order = weights.map((w, i) => [w, i]).filter(([w]) => w >= 0.02).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
+  for (let k = 1; k < order.length; k++) {
+    const i = order[k];
+    for (const j of order.slice(0, k)) {
+      const was = contrast(hex(colors[i]), hex(colors[j]));
+      if (was < 3 || contrast(hex(out[i]), hex(out[j])) >= Math.min(3, was / 2)) continue;
+      const from = toOklab(out[i]), under = toOklab(out[j]).L;
+      const side = toOklab(colors[i]).L >= toOklab(colors[j]).L ? 1 : -1;
+      const gap = Math.abs(toOklab(colors[i]).L - toOklab(colors[j]).L);
+      const at = (dir: number, step: number) => fromOklab({ L: Math.min(1, Math.max(0, under + dir * step)), a: from.a, b: from.b }, out[i].a);
+      let best = out[i];
+      for (const dir of [side, -side]) {
+        let step = gap, found: RGBA | null = null;
+        for (; step <= 1; step += 0.05) if (contrast(hex(at(dir, step)), hex(out[j])) >= 3) { found = at(dir, step); break; }
+        if (found) { best = found; break; }
+        if (contrast(hex(at(dir, 1)), hex(out[j])) > contrast(hex(best), hex(out[j]))) best = at(dir, 1);
+      }
+      out[i] = best;
+    }
+  }
+  return out;
+}
+
 /** What a picture became for one color mapping. */
 type Result =
   | { kind: "recolored"; url: string; average: RGBA | null }
@@ -381,12 +412,12 @@ export function createImages(host: ImageHost) {
     const targets = surface && graphic.open ? mapped.map((target, i) => keepVisible(graphic.centers[i], target, surface)) : mapped;
     const main = graphic.weights.indexOf(Math.max(...graphic.weights));
     const gray = (c: RGBA) => { const lab = toOklab(c); return Math.hypot(lab.a, lab.b) < 0.04; };
-    if (main === -1 || !gray(graphic.centers[main])) return targets;
+    if (main === -1 || !gray(graphic.centers[main])) return keepApart(graphic.centers, targets, graphic.weights);
     const from = graphic.centers[main], to = targets[main];
     const [before, after] = [toOklab(from).L, toOklab(to).L];
     // A dark picture turned light, or a light one turned dark, turns its other grays the other way too.
     const direction = (before < 0.5) === (after < 0.5) ? 1 : -1;
-    return targets.map((target, i) => {
+    return keepApart(graphic.centers, targets.map((target, i) => {
       const color = graphic.centers[i];
       if (i === main || !gray(color)) return target;
       const was = contrast(hex(from), hex(color)), now = contrast(hex(to), hex(target));
@@ -394,7 +425,7 @@ export function createImages(host: ImageHost) {
       const lab = toOklab(target);
       const L = Math.min(1, Math.max(0, after + direction * (toOklab(color).L - before)));
       return fromOklab({ L, a: lab.a, b: lab.b }, target.a);
-    });
+    }), graphic.weights);
   }
 
   async function recolorRaster(blob: Blob, graphic: Graphic, surface?: Surface | null) {
@@ -575,7 +606,8 @@ export function createImages(host: ImageHost) {
     if (implicitBlack || blackColor) collect({ r: 0, g: 0, b: 0, a: 1 });
     const found = [...counts.values()];
     const total = found.reduce((sum, entry) => sum + entry.n, 0) || 1;
-    const targets = host.mapColors(found.map((entry) => entry.color), found.map((entry) => entry.n / total))
+    const weights = found.map((entry) => entry.n / total);
+    const targets = keepApart(found.map((entry) => entry.color), host.mapColors(found.map((entry) => entry.color), weights), weights)
       .map((target, i) => (surface ? keepVisible(found[i].color, target, surface) : target));
     const mapped = new Map(found.map((entry, i) => [keyOf(entry.color), targets[i]]));
     const map: ColorMap = (c) => {
