@@ -1411,6 +1411,24 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
   return status();
 }
 
+/**
+ * A button's hover and focus colors come from the page's rewritten rules, and can be much darker or
+ * lighter than its resting color its label was checked against. The label is checked again when
+ * the button's state changes.
+ */
+function recheckState(event: Event) {
+  if (!applied) return;
+  const target = event.composedPath().find((node): node is Element => node instanceof Element && node.matches(interactive));
+  if (!target) return;
+  requestAnimationFrame(() => {
+    if (!applied || !target.isConnected) return;
+    withoutTransitions(() => {
+      for (const el of [target, ...target.querySelectorAll("*")]) if (hasText(el)) fixContrast(el, originals.get(el)?.textContrast);
+    });
+  });
+}
+for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) addEventListener(type, recheckState, true);
+
 /** Starts over from the original page: after the user allows more sites, or when the page switches theme. */
 function rescan(nextPalette?: Palette) {
   return serial(async () => {

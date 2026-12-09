@@ -39,6 +39,8 @@ body { margin: 0; background: hsl(var(--surface)); color: #18181b; font: 16px/1.
 main { padding: 24px; }
 .btn { display: inline-block; background: var(--brand); color: #fff; padding: 16px 48px; border: 0; font-size: 16px; }
 .btn:hover { background: #1d4ed8; }
+.deepbtn { display: inline-block; background: #0176d3; color: #fff; padding: 8px 24px; border: 0; }
+.deepbtn:hover { background: #014486; }
 .card { background: #f4f4f5; border: 1px solid #e4e4e7; padding: 16px; }
 .tag { background: #fee2e2; color: #b91c1c; padding: 2px 6px; }
 .tile, .tile div { height: 1500px; background: #000; color: #f5f5f7; }
@@ -60,7 +62,7 @@ main { padding: 24px; }
 <img id="twotone" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='98' height='40'%3E%3Crect width='98' height='40' fill='%230058a3'/%3E%3Cellipse cx='49' cy='20' rx='47' ry='18' fill='%23ffdb00'/%3E%3Crect x='30' y='14' width='38' height='12' fill='%230058a3'/%3E%3C/svg%3E" width="98" height="40" alt="Store">
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
-<button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
+<button class="btn" id="btn">Buy now</button> <button class="deepbtn" id="deepbtn">Log in</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
 <div class="vignette" id="vignette"></div>
 <x-card></x-card> <x-closed></x-closed> <x-pill id="pill">Personal</x-pill>
@@ -655,6 +657,15 @@ try {
   await fixture.hover('#btn');
   const hover = await color(fixture, '#btn');
   assert(distance(hover, '#1d4ed8') > 40 && lightness(hover) < lightness(palette.primary), `Hover is a darker primary: ${hover}`);
+  // A label stays readable on a hover color much darker than the button.
+  await fixture.hover('#deepbtn');
+  await fixture.waitForTimeout(200);
+  const [deepLabel, deepHover] = [await color(fixture, '#deepbtn', 'color'), await color(fixture, '#deepbtn')];
+  assert(ratio(deepLabel, deepHover) >= 4.5, `A button's label stays readable on its hover color: ${deepLabel} on ${deepHover}`);
+  await fixture.mouse.move(1, 1);
+  await fixture.waitForTimeout(200);
+  const [restLabel, rest] = [await color(fixture, '#deepbtn', 'color'), await color(fixture, '#deepbtn')];
+  assert(ratio(restLabel, rest) >= 4.5, `The label is readable again once the pointer leaves: ${restLabel} on ${rest}`);
   await fixture.mouse.move(1, 1);
   // Content added later, including a new style element.
   await fixture.locator('#late2').waitFor();
