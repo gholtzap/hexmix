@@ -410,7 +410,8 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }):
 function linearAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: number }): RGBA | null {
   const image = style.backgroundImage;
   const inner = image.match(/^linear-gradient\((.*)\)$/)?.[1];
-  if (!inner || !/^auto( auto)?$/.test(style.backgroundSize) || style.backgroundAttachment === "fixed") return null;
+  // A gradient has no size of its own, so covering or fitting the box fills it like the default.
+  if (!inner || !/^(auto( auto)?|cover|contain|100%( 100%)?)$/.test(style.backgroundSize) || style.backgroundAttachment === "fixed") return null;
   const args: string[] = [];
   let depth = 0, start = 0;
   for (let i = 0; i < inner.length; i++) {
@@ -1072,6 +1073,8 @@ function surfaceColors(el: Element): Surface | null {
       const box = el.getBoundingClientRect();
       const there = linearAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, node.getBoundingClientRect(), { x: box.left + box.width / 2, y: box.top + box.height / 2 });
       if (!there) return null;
+      // Where the gradient is solid, what's under it doesn't show.
+      if (there.a >= 0.99) return { before: { ...there, a: 1 }, after: { ...map(there), a: 1 } };
       const under = base && base.a > 0.5 ? { before: base, after: map(base) } : surfaceColors(node);
       if (!under) return null;
       const over = (c: RGBA, below: RGBA): RGBA => ({ r: below.r + (c.r - below.r) * c.a, g: below.g + (c.g - below.g) * c.a, b: below.b + (c.b - below.b) * c.a, a: 1 });
