@@ -80,6 +80,7 @@ main { padding: 24px; }
 <div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas><div style="position:absolute;right:8px;top:8px;padding:4px;background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))"><svg width="40" height="16"><rect id="canvaslogo" width="40" height="16" fill="#18181b"/></svg></div></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/photo.png) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
+<section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
 <div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
 <script>{
   // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
@@ -516,6 +517,10 @@ try {
   await fixture.locator('#photologo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(2000);
   assert.equal(await pixelOf(fixture, '#photologo', 0.25, 0.5), '#ffffff', 'A logo laid over a background photo keeps its colors');
+  // A logo on a dark bar laid over that photo, which keeps its colors as the photo's scrim, stays visible on it.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('ribbonlogo')!).content.includes('blob:'), null, {timeout: 8000});
+  const ribbonLogo = await pixelOf(fixture, '#ribbonlogo', 0.25, 0.5);
+  assert(ratio(ribbonLogo, '#0f495c') >= 3 && ratio(ribbonLogo, '#08141f') >= 3, `A logo on a kept gradient bar stays visible: ${ribbonLogo}`);
   await fixture.evaluate(() => scrollTo(0, 0));
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.
