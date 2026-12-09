@@ -467,7 +467,9 @@ async function scan() {
   const scheme = html.colorScheme;
   originalDark = scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
   canvas = !parseColor(html.backgroundColor)?.a && !parseColor(body?.backgroundColor ?? "")?.a ? canvasNow() : null;
-  const pageArea = document.documentElement.scrollWidth * document.documentElement.scrollHeight;
+  // A page a dialog holds in place fixes its body, so the document scrolls no further than the
+  // window; the body's own content still shows how large the page is.
+  const pageArea = document.documentElement.scrollWidth * Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
   if (canvas) record(canvas, pageArea);
   const opaque = (color: RGBA | null) => (color && color.a > 0.5 ? color : null);
   surface = canvas ?? opaque(parseColor(body?.backgroundColor ?? "")) ?? opaque(parseColor(html.backgroundColor));
@@ -1039,16 +1041,26 @@ function pictureUnder(el: Element, layer = false): Element | null {
 
 /**
  * A see-through layer over a picture, such as a dark gradient that keeps a headline readable on
- * a photo, keeps its original colors: the picture under it doesn't change either.
+ * a photo, keeps its original colors: the picture under it doesn't change either. So does a
+ * see-through dark layer over the whole window, the backdrop that dims a page behind a dialog: it
+ * dims whatever colors the page has, and turned light it would wash the page out instead.
  */
 function keepScrim(el: Element, original: Original | undefined) {
   if (!original) return;
   const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
   const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
-  if (!tinted || !pictureUnder(el, true)) return;
+  if (!tinted || !(pictureUnder(el, true) || backdrop(el, color))) return;
   const computed = getComputedStyle(el);
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
+}
+
+/** A see-through dark layer covering the window, like the backdrop behind a dialog. */
+function backdrop(el: Element, color: RGBA | null) {
+  if (!color || color.a <= 0 || color.a >= 1 || toOklch(color).l > 0.3) return false;
+  const box = el.getBoundingClientRect();
+  const covered = Math.max(0, Math.min(box.right, innerWidth) - Math.max(box.left, 0)) * Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(box.top, 0));
+  return covered >= innerWidth * innerHeight * 0.9;
 }
 
 function solidPicture(picture: Element, text: Element) {
