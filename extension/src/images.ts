@@ -1433,6 +1433,7 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
   let opaque = 0, pairs = 0, smoothPairs = 0, vivid = 0;
   const hues = new Array<number>(12).fill(0);
+  const grays = new Array<number>(16).fill(0);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] < 128) continue;
     opaque++;
@@ -1446,6 +1447,7 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
       vivid++;
       hues[Math.floor(((Math.atan2(lab.b, lab.a) / Math.PI + 1) * 6)) % 12]++;
     }
+    if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) <= 16) grays[Math.min(15, Math.floor((data[i] + data[i + 1] + data[i + 2]) / 48))]++;
     const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
     const bin = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
     bin.n++; bin.r += data[i]; bin.g += data[i + 1]; bin.b += data[i + 2];
@@ -1461,6 +1463,11 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
   if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
+  // Black-and-white photos use only grays, so they look like few colors. Their tones spread over
+  // many levels of gray, where a graphic's grays are a few flat ones; recoloring them would make
+  // them look like negatives.
+  const levels = grays.map((n) => n / opaque).sort((a, b) => b - a);
+  if (levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {
