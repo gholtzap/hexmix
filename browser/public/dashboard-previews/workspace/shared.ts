@@ -35,4 +35,17 @@ export function restoreSharedDialog() {
   const dialog = dialogs.get(value.name);
   if (!dialog || !dialog.valid(value.value)) return;
   restoredDialog = true; dialog.open(value.value);
+  focusRestoredDialog();
+}
+// A restored dialog opens while the preview is still painting, which drops its initial focus.
+function focusRestoredDialog() {
+  const root = document.documentElement;
+  const focus = () => {
+    const panel = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!panel || panel.contains(document.activeElement)) return;
+    panel.querySelector<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')?.focus({ preventScroll: true });
+  };
+  if (root.dataset.contrastReady === 'true') { requestAnimationFrame(focus); return; }
+  const observer = new MutationObserver(() => { if (root.dataset.contrastReady !== 'true') return; observer.disconnect(); requestAnimationFrame(focus); });
+  observer.observe(root, { attributes: true, attributeFilter: ['data-contrast-ready'] });
 }
