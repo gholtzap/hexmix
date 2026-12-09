@@ -81,6 +81,7 @@ main { padding: 24px; }
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/photo.png) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
+<img id="wordmark" alt="Service" src="/img/wordmark.png" width="160" height="16">
 <div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
 <script>{
   // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
@@ -145,6 +146,13 @@ const flatPNG = png(64, 64, (x, y) => {
   if (x < 4 && y < 4) return [0, 0, 0, 0];
   const t = Math.min(1, Math.max(0, (x - 30) / 2));
   return [Math.round(37 + (255 - 37) * t), Math.round(99 + (255 - 99) * t), Math.round(235 + (255 - 235) * t), 255];
+});
+// A black wordmark with a white halo on a see-through banner: its anti-aliased edges spread over many grays.
+const wordmarkPNG = png(160, 16, (x, y) => {
+  const at = (x - 4) % 40, ramp = [255, 224, 192, 160, 128, 96, 64, 32];
+  if (x < 4 || at >= 22 || y < 2 || y > 13) return [0, 0, 0, 0];
+  const v = at < 8 ? ramp[at] : at < 14 ? 0 : ramp[21 - at];
+  return [v, v, v, 255];
 });
 const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
 // Light tiles with small logos in several dark colors, each too small to count as one of the picture's colors.
@@ -362,6 +370,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/logogrid.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(logoGridPNG); }
+    if (path === '/img/wordmark.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(wordmarkPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
     if (path === '/img/ring.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(ringPNG); }
     if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
@@ -521,6 +530,11 @@ try {
   await fixture.locator('#photologo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(2000);
   assert.equal(await pixelOf(fixture, '#photologo', 0.25, 0.5), '#ffffff', 'A logo laid over a background photo keeps its colors');
+  // A black wordmark with anti-aliased gray edges on a see-through banner is recolored like a logo, not kept as a photo.
+  await fixture.locator('#wordmark').scrollIntoViewIfNeeded();
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('wordmark')!).content.includes('blob:'), null, {timeout: 8000}).catch(() => {});
+  const wordmarkCore = await pixelOf(fixture, '#wordmark', 15 / 160, 0.5);
+  assert(lightness(wordmarkCore) > 450, `A black wordmark turns light on a dark palette: ${wordmarkCore}`);
   // A logo on a dark bar laid over that photo, which keeps its colors as the photo's scrim, stays visible on it.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('ribbonlogo')!).content.includes('blob:'), null, {timeout: 8000});
   const ribbonLogo = await pixelOf(fixture, '#ribbonlogo', 0.25, 0.5);
