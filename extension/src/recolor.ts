@@ -361,6 +361,12 @@ function visualParent(node: Element): Element | null {
   return node.assignedSlot ?? node.parentElement ?? ((node.getRootNode() as ShadowRoot).host || null);
 }
 
+/** Whether one element draws another inside it, counting what web components draw from their shadow roots. */
+function holds(outer: Element, inner: Element) {
+  for (let node: Element | null = inner; node; node = visualParent(node)) if (node === outer) return true;
+  return false;
+}
+
 /**
  * The color text is drawn on. A linear gradient counts as its color at the given point, such as
  * the middle of the text; other gradients count as the average of their colors. Both are over the
@@ -1143,9 +1149,9 @@ function pictureUnder(el: Element, layer = false): Element | null {
   let below: Element | null = null;
   for (const p of pictures) {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
-    if (p.el === el || p.el.contains(el) || el.contains(p.el) || !drawn(p.el)) continue;
+    if (holds(p.el, el) || holds(el, p.el) || !drawn(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
-    if (below.contains(p.el) && (layer || !layerOver(p.el, el, rect))) return p.el;
+    if (holds(below, p.el) && (layer || !layerOver(p.el, el, rect))) return p.el;
   }
   return null;
 }
@@ -1160,9 +1166,9 @@ function boxBetween(el: Element): RGBA | null {
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   if (!rect.width || !rect.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
   for (const node of document.elementsFromPoint(x, y)) {
-    if (node === el || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
+    if (holds(el, node) || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
-    if (node.contains(el) || node.matches(pictureSelector)) return null;
+    if (holds(node, el) || node.matches(pictureSelector)) return null;
     // The box may not be recolored yet: its color is worked out from the page's own.
     const original = originals.get(node), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
     if (!before || before.a <= 0.5 || !node.checkVisibility({ opacityProperty: true })) continue;
@@ -1187,8 +1193,8 @@ function coverUnder(el: Element): string | null {
   let below = !nodes.includes(el);
   for (const node of nodes) {
     if (node === el) { below = true; continue; }
-    if (!below || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
-    if (!node.contains(el) && node.matches(pictureSelector)) return null;
+    if (!below || holds(el, node) || node.closest("[data-hexmix-ui]")) continue;
+    if (!holds(node, el) && node.matches(pictureSelector)) return null;
     if (!node.checkVisibility({ opacityProperty: true })) continue;
     const style = getComputedStyle(node);
     if (/url\(/.test(style.backgroundImage)) {
@@ -1216,8 +1222,8 @@ function layerOver(picture: Element, el: Element, rect: DOMRect) {
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
   for (const node of document.elementsFromPoint(x, y)) {
-    if (node === picture || node.contains(picture)) return false;
-    if (node === el || node.contains(el) || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
+    if (holds(node, picture)) return false;
+    if (holds(node, el) || holds(el, node) || node.closest("[data-hexmix-ui]")) continue;
     const color = parseColor(originals.get(node)?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
     if (color && color.a > 0.5) return true;
   }
