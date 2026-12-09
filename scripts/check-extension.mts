@@ -87,6 +87,7 @@ main { padding: 24px; }
 <style>:root{--ink:#000000}#scrimcard::before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--ink),transparent 80%)}</style><div style="position:relative;width:400px;height:200px"><div id="scrimcard" style="position:absolute;inset:0;background:url(/img/photo.png?scrimcard) center/cover"></div><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff">Why bears hunt</h3></div>
 <style>#fadehero::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 30%,var(--ink))}</style><section id="fadehero" style="position:relative;width:400px;height:200px;background:#000000"><img alt="" src="/img/photo.png?fadehero" style="position:absolute;inset:0;width:100%;height:100%"><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff;z-index:1">Space</h3></section>
 <section style="position:relative;background:#ffffff;width:400px;height:120px"><img alt="" src="/img/photo.png?tintbtn" style="position:absolute;inset:0;width:100%;height:100%"><a href="#" style="position:relative;display:inline-block;margin:16px;padding:8px;background-image:linear-gradient(90deg,rgba(255,0,0,.3),rgba(0,0,255,.3))"><span id="tintlabel" style="color:#000000">Try for free</span></a></section>
+<div style="position:relative;width:300px;height:60px"><canvas width="0" height="0" style="position:absolute;inset:0;width:100%;height:100%"></canvas><svg width="40" height="20" viewBox="0 0 40 20" style="position:relative;margin:20px"><path id="unreadlogo" d="M0 0h40v20H0z" fill="#000000"/></svg></div>
 <style>#gridfade::after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle,#fff0 40px,#ffffff 240px)}</style><div id="gridfade" style="position:relative;width:400px;height:200px"><img alt="" src="/img/photo.png?gridfade" style="width:100%;height:100%"></div>
 <style>.custombar{background:rgb(var(--background))}</style><div style="--background:255 255 255"><div id="restylebar" class="custombar" style="background-color:#0e3a3d;color:#ffffff;padding:12px;display:flex;gap:8px"><svg width="16" height="16" viewBox="0 0 16 16"><path id="restyleicon" d="M0 0h16v16H0z" fill="white"/></svg><span>Find a store</span></div></div>
 <p><a id="underlinebtn" href="#" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#d1f470;color:#11110d;text-decoration:none"><span id="underlinelabel" style="background:linear-gradient(90deg,rgba(17,17,13,.7) 40%,transparent 40% 60%,#11110d 60%) no-repeat 100% 100%/250% 1px">Try for free</span></a></p>
@@ -565,6 +566,11 @@ try {
   assert.equal(glyph, '#ffffff', 'An icon glyph laid over a photo keeps its color');
   assert.equal(toHex(await fixture.locator('#photoshape').evaluate(el => getComputedStyle(el).fill)), '#ffffff', 'An inline SVG shape laid over a photo keeps its color');
   assert.equal(await color(fixture, '#photooutline', 'border-top-color'), '#000000', 'The outline of a see-through button on a photo keeps its color');
+  // A logo over a canvas that can't be read, like an animated backdrop, follows the palette.
+  await fixture.locator('#unreadlogo').scrollIntoViewIfNeeded();
+  await fixture.waitForTimeout(1000);
+  const backdropLogo = toHex(await fixture.locator('#unreadlogo').evaluate(el => getComputedStyle(el).fill));
+  assert(ratio(backdropLogo, await color(fixture, 'body')) >= 3, `A logo over an unreadable canvas stays visible: ${backdropLogo}`);
   // A label on a see-through tinted button over a photo keeps its color, as text on the photo does.
   await fixture.locator('#tintlabel').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1000);
