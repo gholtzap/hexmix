@@ -378,9 +378,12 @@ function holds(outer: Element, inner: Element) {
  * the middle of the text; other gradients count as the average of their colors. Both are over the
  * background color. A picture filling the box makes the surface unknown (null).
  */
-/** The picture a box's background fills it with, like a hero photo, if it has one. */
+/**
+ * The picture a box's background fills it with, like a hero photo, if it has one. A picture fitted
+ * inside the box with contain, like an error page's illustration, fills it too.
+ */
 function coverURL(style: CSSStyleDeclaration) {
-  if (!/url\(|image-set\(|element\(/.test(style.backgroundImage) || !/cover|100%/.test(style.backgroundSize)) return null;
+  if (!/url\(|image-set\(|element\(/.test(style.backgroundImage) || !/cover|contain|100%/.test(style.backgroundSize)) return null;
   return style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1] ?? "";
 }
 

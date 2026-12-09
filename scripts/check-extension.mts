@@ -90,6 +90,7 @@ main { padding: 24px; }
 <div style="position:relative;width:300px;height:60px"><canvas width="0" height="0" style="position:absolute;inset:0;width:100%;height:100%"></canvas><svg width="40" height="20" viewBox="0 0 40 20" style="position:relative;margin:20px"><path id="unreadlogo" d="M0 0h40v20H0z" fill="#000000"/></svg></div>
 <style>.bglogo{position:relative;background:url(/img/logo.svg?bglogo) no-repeat 0 0/48px 22px}.bglogo::after{content:"";position:absolute;left:56px;top:0;width:80px;height:22px;background:url(/img/logo.svg?wordmark) no-repeat 0 0/80px 22px}</style><div style="background:url(/img/photo.png?bglogo) center/cover;padding:8px"><div id="bglogo" class="bglogo" style="width:48px;height:22px;text-indent:-9999px">Brand</div></div>
 <style>.herologo{background:url(/img/logo.svg?herologo) no-repeat 0 0/80px 24px}.datalogo{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect width='80' height='24' fill='%23ffffff'/%3E%3C/svg%3E") no-repeat 0 0/80px 24px}</style><section style="position:relative;background:#ffffff;width:400px;height:100px"><img alt="" src="/img/photo.png?herologo" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:relative;padding:8px"><a id="herologo" class="herologo" href="#" style="display:block;width:80px;height:24px"></a><a id="datalogo" class="datalogo" href="#" style="display:block;width:80px;height:24px"></a></div></section>
+<div id="containhero" style="width:400px;height:200px;background:url(/img/backdrop.png) no-repeat center/contain"><p id="containtext" style="margin:0;padding:16px;color:#333333">Something went wrong on our end</p></div>
 <style>#gridfade::after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle,#fff0 40px,#ffffff 240px)}</style><div id="gridfade" style="position:relative;width:400px;height:200px"><img alt="" src="/img/photo.png?gridfade" style="width:100%;height:100%"></div>
 <style>.custombar{background:rgb(var(--background))}</style><div style="--background:255 255 255"><div id="restylebar" class="custombar" style="background-color:#0e3a3d;color:#ffffff;padding:12px;display:flex;gap:8px"><svg width="16" height="16" viewBox="0 0 16 16"><path id="restyleicon" d="M0 0h16v16H0z" fill="white"/></svg><span>Find a store</span></div></div>
 <p><a id="underlinebtn" href="#" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#d1f470;color:#11110d;text-decoration:none"><span id="underlinelabel" style="background:linear-gradient(90deg,rgba(17,17,13,.7) 40%,transparent 40% 60%,#11110d 60%) no-repeat 100% 100%/250% 1px">Try for free</span></a></p>
@@ -193,6 +194,8 @@ const ringPNG = png(160, 160, (x, y) => y < 5 ? [160, 160, 160, 255] : y === 150
 // A map in many zone colors on white, like a climate map.
 const zones: [number, number, number, number][] = [[230, 30, 30, 255], [245, 150, 20, 255], [240, 220, 40, 255], [120, 200, 40, 255], [30, 160, 90, 255], [30, 190, 220, 255], [40, 80, 220, 255], [170, 50, 210, 255]];
 const zonesPNG = png(200, 200, (x, y) => y < 40 ? [255, 255, 255, 255] : zones[Math.floor(x / 25)]);
+// A photo of a person on a wide plain backdrop, like an error page's.
+const backdropPhotoPNG = png(400, 200, (x, y) => x >= 170 && x < 250 && y >= 50 && y < 170 ? [Math.round(230 - (y - 50) * 1.2 + noise() / 4), Math.round(110 + (x - 170) * 0.8 + noise() / 4), Math.round(50 + (y - 50) * 0.5 + noise() / 4), 255] : [248, 249, 250, 255]);
 const shadedPNG = png(64, 64, (x, y) => inCircle(x, y) ? [20 + x * 1.5, 80 + y * 1.6, 235, 255].map(Math.round) as [number, number, number, number] : [0, 0, 0, 0]);
 const cutoutPNG = png(64, 64, (x, y) => inCircle(x, y) ? [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number] : [0, 0, 0, 0]);
 // An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
@@ -255,6 +258,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
 <img id="imagemap" src="/img/flat.png?imagemap" usemap="#regions" width="64" height="64" alt=""><map name="regions"><area shape="rect" coords="0,0,32,64" href="#" alt="West"></map>
 <img id="zones" src="/img/zones.png" width="200" height="200" alt="Climate zones">
+<img id="backdropphoto" src="/img/backdrop.png" width="400" height="200" alt="">
 <div id="menu" class="menu"></div>
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
@@ -395,6 +399,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
+    if (path === '/img/backdrop.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(backdropPhotoPNG); }
     if (path === '/img/zones.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(zonesPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/logogrid.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(logoGridPNG); }
@@ -590,6 +595,11 @@ try {
   assert(heroLogo.includes('/img/logo.svg?herologo'), `A CSS logo over a hero photo keeps its colors: ${heroLogo.slice(0, 60)}`);
   const dataLogo = await fixture.locator('#datalogo').evaluate(el => decodeURIComponent(getComputedStyle(el).backgroundImage));
   assert(/<rect[^>]*fill=.#ffffff/i.test(dataLogo), `A logo written into the stylesheet over a hero photo keeps its colors: ${dataLogo.slice(0, 160)}`);
+  // Text on a photo fitted into its box with contain, like an error page's, stays readable on the photo.
+  await fixture.locator('#containtext').scrollIntoViewIfNeeded();
+  await fixture.waitForTimeout(1500);
+  const containText = await color(fixture, '#containtext', 'color');
+  assert(ratio(containText, '#f8f9fa') >= 4.5, `Text on a contained photo stays readable: ${containText} on #f8f9fa`);
   // A logo over a canvas that can't be read, like an animated backdrop, follows the palette.
   await fixture.locator('#unreadlogo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1000);
@@ -1068,6 +1078,10 @@ try {
   await pics.waitForTimeout(1500);
   assert.equal(await pics.locator('#zones').evaluate(el => getComputedStyle(el).content), 'normal', 'A many-hued map keeps its own picture');
   near(await pixelOf(pics, '#zones', 0.5, 0.1), '#ffffff', 'A many-hued map keeps its white', 6);
+  // A photo on a wide plain backdrop is a photo, not a flat graphic.
+  await pics.locator('#backdropphoto').scrollIntoViewIfNeeded();
+  await pics.waitForTimeout(1500);
+  assert.equal(await pics.locator('#backdropphoto').evaluate(el => getComputedStyle(el).content), 'normal', 'A photo on a plain backdrop keeps its own picture');
   assert.equal(await pics.locator('#flat').evaluate(async (el: HTMLImageElement) => { const img = new Image(); img.src = getComputedStyle(el).content.match(/url\("([^"]+)/)![1]; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!; c.drawImage(img, 0, 0); return c.getImageData(1, 1, 1, 1).data[3]; }), 0, 'Transparent pixels stay transparent');
   // Responsive images: the picture the browser chose is recolored, and the page's own addresses stay,
   // so its scripts still read them.
