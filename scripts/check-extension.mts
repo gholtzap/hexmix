@@ -48,6 +48,7 @@ main { padding: 24px; }
 <h1>Recolor fixture <svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#2563eb"/></svg></h1>
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
 <div id="darkbar" style="background:#18181b;padding:8px;width:48px"><img id="inverted" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23111111'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
+<section id="gradhero" style="background:linear-gradient(#ffffff 50%, #111111 100%);height:240px;width:320px"><h2 id="gradhead" style="color:#181818;margin:0;padding:16px">Gradient headline</h2></section>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
@@ -436,6 +437,11 @@ try {
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');
   near(await color(fixture, 'h1', 'color'), palette.text, 'Body text');
+  // A headline at the top of a gradient is read against the gradient's color there, not its average.
+  const heroTop = await fixture.locator('#gradhero').evaluate(el => getComputedStyle(el).backgroundImage.match(/rgba?\([^)]+\)/)![0]);
+  const topHex = '#' + heroTop.match(/\d+/g)!.slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('');
+  const gradHead = await color(fixture, '#gradhead', 'color');
+  assert(ratio(gradHead, topHex) >= 4.5, `A headline on a gradient stays readable where it sits: ${gradHead} on ${topHex}`);
   // A black icon the page inverts to white on a dark bar stays visible on the bar.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('inverted')!).content.includes('blob:'), null, {timeout: 8000});
   const drawn = await pixelOf(fixture, '#inverted', 0.5, 0.5);
