@@ -58,6 +58,18 @@ main { padding: 24px; }
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
 <div class="vignette" id="vignette"></div>
+<div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
+<div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
+<div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
+<script>{
+  // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
+  const gl = document.getElementById('gl').getContext('webgl');
+  let frames = 0;
+  const draw = () => { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(200, 0, 120, 120); gl.clearColor(0.85, 0.1, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); if (++frames < 120) requestAnimationFrame(draw); };
+  draw();
+  const flat = document.getElementById('flatcanvas').getContext('2d');
+  flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
+}</script>
 <x-card></x-card> <x-closed></x-closed> <x-pill id="pill">Personal</x-pill>
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
@@ -524,6 +536,14 @@ try {
   assert(distance(insertedHover, '#1d4ed8') > 40 && lightness(insertedHover) < lightness(palette.primary), `Inserted hover rule is a darker primary: ${insertedHover}`);
   await fixture.mouse.move(1, 1);
 
+  // A canvas filling a light box is the hero's artwork, though a 3D one reads back empty between frames.
+  // Where it's see-through, the box shows, and a headline over it stays readable though the page turns dark.
+  assert.notEqual(await color(fixture, '#wavehero'), '#ffffff', 'A box with a canvas off to one side is recolored');
+  for (const [box, text] of [['#glhero', '#onglhero'], ['#canvashero', '#oncanvashero']]) {
+    assert.equal(await color(fixture, box), '#f5f5f5', `The box a canvas fills keeps its color: ${box}`);
+    const onCanvas = await color(fixture, text, 'color');
+    assert(ratio(onCanvas, '#f5f5f5') >= 4.5, `A headline on a canvas stays readable: ${onCanvas} on #f5f5f5 (${text})`);
+  }
   // Colors in a shorthand that also uses a variable are recolored too.
   const vignette = await fixture.locator('#vignette').evaluate(el => getComputedStyle(el, '::after').backgroundImage);
   assert(!vignette.includes('rgb(255, 255, 255)'), `A white fade written with a variable follows the palette: ${vignette}`);
@@ -1203,7 +1223,7 @@ try {
   const host = new URL(site.url).host;
   const keep = dock2.locator(`iframe[title="Keep on ${host}"]`).contentFrame().getByRole('switch', {name: `Keep on ${host}`});
   await keep.click();
-  await page2.waitForTimeout(500);
+  for (let waited = 0; waited < 5000 && (await keep.getAttribute('aria-checked')) !== 'true'; waited += 100) await page2.waitForTimeout(100);
   assert.equal(await keep.getAttribute('aria-checked'), 'true', 'Keep switch turns on');
   await page2.reload();
   await page2.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 10000});
