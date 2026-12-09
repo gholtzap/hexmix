@@ -56,6 +56,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 
 - `activeTab`: Recolors the page the user is viewing, only after they click the Hexmix icon or press its shortcut.
 - `scripting`: Adds the recoloring code and the dock to that page.
+- `declarativeNetRequestWithHostAccess`: When Hexmix downloads a picture from another domain to recolor it, names the page's site as the request's referrer, as the page's own request for that picture did. Many image servers refuse requests without it. Works only on sites the user allowed, and changes no other requests.
 - `storage`: Keeps the user's saved palettes, last palette, fonts and photo setting, element picks and kept sites on their device.
 - Optional host access (`<all_urls>`): Requested only when the user turns on Keep for a site, or allows recoloring stylesheets and pictures served from another domain. Chrome asks the user for each site.
 

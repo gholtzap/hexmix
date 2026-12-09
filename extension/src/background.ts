@@ -138,13 +138,40 @@ function sameSite(a: string, b: string) {
  * downloads it; pictures from other sites never get them.
  */
 async function fetchImage(url: string, page?: string) {
-  const response = await fetch(url, { credentials: page && sameSite(url, page) ? "include" : "omit" });
+  const response = await fromPage(url, page, () => fetch(url, { credentials: page && sameSite(url, page) ? "include" : "omit" }));
   if (!response.ok) return null;
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > maxImageBytes) return null;
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return { type: response.headers.get("content-type") ?? "", data: btoa(binary) };
+}
+
+let nextRule = 1;
+/**
+ * Runs a download that says it comes from the page, as the page's own request for the picture did:
+ * many image servers refuse pictures to requests from other sites. Like the browser, it names only
+ * the page's site, never its address.
+ */
+async function fromPage<T>(url: string, page: string | undefined, download: () => Promise<T>): Promise<T> {
+  const rules = globalThis.chrome?.declarativeNetRequest;
+  let origin: string | null = null;
+  try { origin = page ? new URL(page).origin : null; } catch { /* no page */ }
+  // A filter can't name an address with its wildcard characters exactly.
+  if (!rules || !origin || origin === "null" || /[*^|]/.test(url)) return download();
+  const id = nextRule++;
+  await rules.updateSessionRules({
+    addRules: [{
+      id,
+      action: { type: "modifyHeaders", requestHeaders: [{ header: "referer", operation: "set", value: `${origin}/` }] },
+      condition: { urlFilter: `|${url}|`, initiatorDomains: [chrome.runtime.id], resourceTypes: ["xmlhttprequest"] },
+    }],
+  }).catch(() => {});
+  try {
+    return await download();
+  } finally {
+    await rules.updateSessionRules({ removeRuleIds: [id] }).catch(() => {});
+  }
 }
 
 /** Whether the palette is kept on the site, and which other sites still need permission. */
