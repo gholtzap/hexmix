@@ -1657,6 +1657,10 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
   if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
+  // A large picture in many distinct hues, like a climate map or a chart, is read by its colors: its
+  // regions and series would merge if they took a palette's few colors. Logos keep to a few hues.
+  // Small regions count, as a map's rarer zones do.
+  if (Math.min(bitmap.width, bitmap.height) >= 150 && vivid / opaque >= 0.15 && hues.filter((n) => n > vivid * 0.02).length >= 7) return null;
   // A large picture with no see-through parts that is mostly soft gradient, like an ad banner with a
   // glow behind its words, is artwork: its shades would break into bands, and its words could lose
   // their contrast with what's behind them.

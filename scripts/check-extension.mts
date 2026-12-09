@@ -190,6 +190,9 @@ const inCircle = (x: number, y: number) => (x - 31.5) ** 2 + (y - 31.5) ** 2 <= 
 // Line art on a dark square: a gray used enough to count as one of its colors, and a few lighter
 // pixels, like the bright core of a thin line, used too little to count.
 const ringPNG = png(160, 160, (x, y) => y < 5 ? [160, 160, 160, 255] : y === 150 && x <= 30 ? [240, 240, 240, 255] : [16, 16, 16, 255]);
+// A map in many zone colors on white, like a climate map.
+const zones: [number, number, number, number][] = [[230, 30, 30, 255], [245, 150, 20, 255], [240, 220, 40, 255], [120, 200, 40, 255], [30, 160, 90, 255], [30, 190, 220, 255], [40, 80, 220, 255], [170, 50, 210, 255]];
+const zonesPNG = png(200, 200, (x, y) => y < 40 ? [255, 255, 255, 255] : zones[Math.floor(x / 25)]);
 const shadedPNG = png(64, 64, (x, y) => inCircle(x, y) ? [20 + x * 1.5, 80 + y * 1.6, 235, 255].map(Math.round) as [number, number, number, number] : [0, 0, 0, 0]);
 const cutoutPNG = png(64, 64, (x, y) => inCircle(x, y) ? [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number] : [0, 0, 0, 0]);
 // An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
@@ -251,6 +254,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
 <img id="imagemap" src="/img/flat.png?imagemap" usemap="#regions" width="64" height="64" alt=""><map name="regions"><area shape="rect" coords="0,0,32,64" href="#" alt="West"></map>
+<img id="zones" src="/img/zones.png" width="200" height="200" alt="Climate zones">
 <div id="menu" class="menu"></div>
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
@@ -390,6 +394,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
+    if (path === '/img/zones.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(zonesPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/logogrid.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(logoGridPNG); }
     // A site's error page served in place of a missing picture.
@@ -1056,6 +1061,11 @@ try {
   // An image map, like a weather map with clickable regions, keeps the colors that tell its regions apart.
   near(await pixelOf(pics, '#imagemap', 0.9, 0.5), '#ffffff', 'An image map keeps its white', 6);
   assert.equal(await pics.locator('#imagemap').evaluate(el => getComputedStyle(el).content), 'normal', 'An image map keeps its own picture');
+  // So does a large picture in many hues, like a climate map, whose zones would merge in a palette's few colors.
+  await pics.locator('#zones').scrollIntoViewIfNeeded();
+  await pics.waitForTimeout(1500);
+  assert.equal(await pics.locator('#zones').evaluate(el => getComputedStyle(el).content), 'normal', 'A many-hued map keeps its own picture');
+  near(await pixelOf(pics, '#zones', 0.5, 0.1), '#ffffff', 'A many-hued map keeps its white', 6);
   assert.equal(await pics.locator('#flat').evaluate(async (el: HTMLImageElement) => { const img = new Image(); img.src = getComputedStyle(el).content.match(/url\("([^"]+)/)![1]; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!; c.drawImage(img, 0, 0); return c.getImageData(1, 1, 1, 1).data[3]; }), 0, 'Transparent pixels stay transparent');
   // Responsive images: the picture the browser chose is recolored, and the page's own addresses stay,
   // so its scripts still read them.
