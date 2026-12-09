@@ -84,6 +84,8 @@ main { padding: 24px; }
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
 <div id="brokenbg" style="background:#f1f1f1 url(/img/missing.jpg) center/cover;padding:8px"><p id="brokentext" style="color:#000;margin:0">We're working on it.</p></div>
+<section style="position:relative;height:80px;background:linear-gradient(135deg,#333333,#333333)"><div style="position:absolute;inset:0;background:url(/img/photo.png?btnhero) center/cover"></div><button id="photobtn" style="position:relative;margin:20px;background:#1ce783;color:#000;border:0;padding:8px 24px">Get both</button></section>
+<span id="greenchip" style="background:#1ce783;color:#000">Bundle</span>
 <img id="wordmark" alt="Service" src="/img/wordmark.png" width="160" height="16">
 <div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
 <script>{
@@ -540,6 +542,8 @@ try {
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('brokentext')!).color !== 'rgb(0, 0, 0)', null, {timeout: 8000}).catch(() => {});
   const [brokenText, brokenBg] = [await color(fixture, '#brokentext', 'color'), await color(fixture, '#brokenbg')];
   assert(ratio(brokenText, brokenBg) >= 4.5, `Text on a box with a broken picture stays readable: ${brokenText} on ${brokenBg}`);
+  // A button on a photo laid over its section's background is checked against the photo, not the hidden background.
+  assert.equal(await color(fixture, '#photobtn'), await color(fixture, '#greenchip'), 'A button on a photo takes its color\'s plain mapping');
   // A black wordmark with anti-aliased gray edges on a see-through banner is recolored like a logo, not kept as a photo.
   await fixture.locator('#wordmark').scrollIntoViewIfNeeded();
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('wordmark')!).content.includes('blob:'), null, {timeout: 8000}).catch(() => {});
