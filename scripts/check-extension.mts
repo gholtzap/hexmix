@@ -354,6 +354,7 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 // A gray page whose only color is its logo.
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
+const coveredNavPage = `<!doctype html><html lang="en"><head><title>Covered</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><nav style="padding:12px"><a href="#" style="color:#000000"><span id="coveredlabel">Products</span></a></nav><div id="cookiebanner" style="position:fixed;top:0;left:0;right:0;height:80px;background:#1f1f1f;color:#ffffff;padding:12px">We use cookies.</div><h1>Platform</h1><p>Plain text on a white page.</p></body></html>`;
 const shadowNavPage = `<!doctype html><html lang="en"><head><title>Shadow</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><top-nav></top-nav><h1>Library</h1><p>Plain text on a white page.</p><script>customElements.define('top-nav', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<nav style="background:#222222;padding:12px"><a href="#" style="color:#ffffff"><span id="shadowlabel">Texts</span></a></nav>'; } });</script></body></html>`;
 const ghostImagePage = `<!doctype html><html lang="en"><head><title>Ghost</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><h1 id="ghosttext">New on the store</h1><p>Plain text on a white page.</p><div style="position:relative;height:200px;overflow:hidden"><img alt="" loading="lazy" style="position:fixed;inset:0;width:100%;height:100%"></div></body></html>`;
 const thirdButtonPage = `<!doctype html><html lang="en"><head><title>Third</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#dc2626;color:#ffffff;height:300px;padding:24px">Sale</section><section style="background:#16a34a;color:#ffffff;height:200px;padding:24px">Fresh</section><p>Plain text on a white page. <a id="thirdbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></p></body></html>`;
@@ -417,6 +418,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
+    if (req.url === '/coverednav') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(coveredNavPage); }
     if (req.url === '/shadownav') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(shadowNavPage); }
     if (req.url === '/ghostimage') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(ghostImagePage); }
     if (req.url === '/thirdbutton') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(thirdButtonPage); }
@@ -1380,6 +1382,22 @@ try {
     await dockOf(shadow).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(shadow).waitFor({state: 'detached'});
     await shadow.close();
+  }
+  // Text under a banner that covers it, like a cookie notice, is fitted to its own surface, not the banner.
+  {
+    const covered = await context.newPage();
+    covered.on('pageerror', e => errors.push(e.message));
+    await covered.goto(`${site.url}/coverednav`);
+    await openDock(context, covered);
+    await covered.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 8000});
+    await covered.waitForTimeout(500);
+    await covered.locator('#cookiebanner').evaluate(el => el.remove());
+    await covered.waitForTimeout(500);
+    const [label, page] = [await color(covered, '#coveredlabel', 'color'), await color(covered, 'body')];
+    assert(ratio(label, page) >= 4.5, `Text a banner covered stays readable once the banner closes: ${label} on ${page}`);
+    await dockOf(covered).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(covered).waitFor({state: 'detached'});
+    await covered.close();
   }
   // An image that draws nothing, like a lazy one with no source yet, doesn't keep text's colors as if it were a photo.
   {

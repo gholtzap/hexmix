@@ -1210,8 +1210,11 @@ function boxBetween(el: Element): RGBA | null {
   const rect = el.getBoundingClientRect();
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   if (!rect.width || !rect.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
+  // Boxes listed before the text are drawn over it, like a cookie banner, unless the text can't be hit.
+  let under = getComputedStyle(el).pointerEvents === "none";
   for (const node of document.elementsFromPoint(x, y)) {
-    if (holds(el, node) || node.closest("[data-hexmix-ui]")) continue;
+    if (holds(el, node)) { under = true; continue; }
+    if (!under || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
     if (holds(node, el) || node.matches(pictureSelector)) return null;
     // The box may not be recolored yet: its color is worked out from the page's own.
