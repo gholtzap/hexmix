@@ -1120,6 +1120,27 @@ function resetNow() {
   return status();
 }
 
+let forgetTimer = 0;
+/**
+ * Pages that swap content, like endless feeds, remove elements the extension changed. They are
+ * restored and forgotten every few seconds, so a long visit doesn't keep them all; one the page
+ * adds back is recolored as new.
+ */
+function forgetLater() {
+  forgetTimer ||= window.setTimeout(() => {
+    forgetTimer = 0;
+    for (const [el, value] of inlineEdits) {
+      if (el.isConnected) continue;
+      value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
+      written.set(el, value);
+      inlineEdits.delete(el);
+      ownInline.delete(el);
+    }
+    for (const el of cssPendingElements) if (!el.isConnected) cssPendingElements.delete(el);
+    images.forget();
+  }, 5000);
+}
+
 // New content from single-page apps: rewrite new rules and fix new elements, including inside new shadow roots.
 function observe() {
   if (!observer) {
@@ -1184,6 +1205,7 @@ function observe() {
         if (reclassed) schedule(250);
         return;
       }
+      if (records.some((r) => r.removedNodes.length)) forgetLater();
       for (const r of records) for (const node of Array.from(r.addedNodes)) {
         if (!(node instanceof Element) || node.closest("[data-hexmix-ui]") || node.hasAttribute("data-hexmix-sheet")) continue;
         if (node instanceof HTMLLinkElement) node.addEventListener("load", () => schedule(100), { once: true });
