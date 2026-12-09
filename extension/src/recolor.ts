@@ -33,8 +33,9 @@ const isNeutral = ({ l, c }: OKLCH) => c < 0.01 || (c < 0.06 && c / Math.max(0.0
 // Buttons and links carry a site's brand color; decorative gradients mostly don't.
 const interactive = "a[href], button, [role=button], input[type=submit], input[type=button]";
 const interactiveWeight = 4;
-// Elements that draw a picture the extension can't recolor. CSS background images are left out: they are often textures.
-const picture = "img, picture, video, canvas, object, embed, image";
+// Elements that draw a picture the extension can't recolor. CSS background images are left out: they are often
+// textures. Only ones that fill their box, like a hero photo, count as pictures text can sit on.
+const pictureSelector = "img, picture, video, canvas, object, embed, image";
 const gradientWeight = 0.1;
 const hueTolerance = 28;
 const elementLimit = 12000;
@@ -320,6 +321,12 @@ function visualParent(node: Element): Element | null {
  * the middle of the text; other gradients count as the average of their colors. Both are over the
  * background color. A picture filling the box makes the surface unknown (null).
  */
+/** The picture a box's background fills it with, like a hero photo, if it has one. */
+function coverURL(style: CSSStyleDeclaration) {
+  if (!/url\(|image-set\(|element\(/.test(style.backgroundImage) || !/cover|100%/.test(style.backgroundSize)) return null;
+  return style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1] ?? "";
+}
+
 function effectiveBackground(el: Element | null, at?: { x: number; y: number }): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
     const style = getComputedStyle(node);
@@ -328,11 +335,9 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }):
       if (/url\(|image-set\(|element\(/.test(style.backgroundImage)) {
         // A picture filling the box, like a hero photo, is the surface. A smaller one, like an
         // icon or a texture, sits on the background color or on whatever is behind the box.
-        if (/cover|100%/.test(style.backgroundSize)) {
-          // A recolored picture's own average color stands in for it.
-          const url = style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1];
-          return (url && images.averageOf(url)) || null;
-        }
+        const url = coverURL(style);
+        // A recolored picture's own average color stands in for it.
+        if (url !== null) return (url && images.averageOf(url)) || null;
         if (base && base.a > 0.5) return base;
         continue;
       }
@@ -477,7 +482,7 @@ async function scan() {
     const rect = el.getBoundingClientRect();
     const boost = el.matches(interactive) ? interactiveWeight : 1;
     const area = rect.width * rect.height;
-    if (area && el.matches(picture)) {
+    if (area && (el.matches(pictureSelector) || coverURL(style) !== null)) {
       pictures.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
     }
     record(parseColor(style.backgroundColor), area * boost);
@@ -1119,7 +1124,11 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   const box = el.getBoundingClientRect();
   let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
   const picture = bg && pictureUnder(el);
-  if (picture) {
+  // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
+  // as text inside the box is.
+  const url = picture && !picture.matches(pictureSelector) ? coverURL(getComputedStyle(picture)) : null;
+  if (url !== null) bg = (url && images.averageOf(url)) || null;
+  else if (picture) {
     const seen = pictureColor(picture, el);
     const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
     // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.
