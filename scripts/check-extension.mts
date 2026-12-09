@@ -316,6 +316,9 @@ const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c0
 // A page a dialog holds in place: its body is fixed while the dialog is open, so the page scrolls no
 // further than the window, and a large dark band in it covers most of that.
 const lockedPage = `<!doctype html><html lang="en"><head><title>Locked</title></head><body style="position:fixed;width:100%;margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><main style="padding:24px"><h1>Top stories</h1><p>Plain text on a white page.</p></main><section style="background:#111111;color:#ffffff;height:900px;padding:24px"><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2></section><div style="height:2400px">More stories</div><div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="position:fixed;left:30%;top:30%;background:#ffffff;padding:24px">Legal terms</div></div></body></html>`;
+// A dark page whose headline is over a video, but on a page-colored layer drawn over the video with a round window
+// cut in it, so the video shows only on the right.
+const videoHeroPage = `<!doctype html><html lang="en"><head><title>Video hero</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><p>Plain white text on a black page, for reading.</p><section style="position:relative;height:420px"><video width="400" height="420" style="position:absolute;left:260px;top:0;background:#333"></video><div style="position:absolute;left:260px;top:0;width:400px;height:420px;background:#000000;-webkit-mask-image:radial-gradient(circle at 75% 50%, transparent 120px, #000 121px);mask-image:radial-gradient(circle at 75% 50%, transparent 120px, #000 121px)"></div><h2 id="videohead" style="position:relative;width:640px;margin:0;padding-top:40px;font:800 40px/1.2 system-ui;color:#ffffff;white-space:nowrap">The ultimate home of music<br>for<br>fans</h2></section><p>More white text on the black page.</p></body></html>`;
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 // A gray page whose only color is its logo.
@@ -371,6 +374,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
       res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
       return res.end(cspPage);
     }
+    if (req.url === '/videohero') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(videoHeroPage); }
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
@@ -1170,6 +1174,20 @@ try {
     await dockOf(locked).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(locked).waitFor({state: 'detached'});
     await locked.close();
+  }
+  // A headline on a layer drawn over a video stays readable on that layer.
+  {
+    const hero = await context.newPage();
+    hero.on('pageerror', e => errors.push(e.message));
+    await hero.goto(`${site.url}/videohero`);
+    await openDock(context, hero);
+    await hero.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(0, 0, 0)', null, {timeout: 8000});
+    await hero.waitForTimeout(500);
+    const head = await color(hero, '#videohead', 'color'), page = await color(hero, 'body');
+    assert(ratio(head, page) >= 3, `A headline on a layer over a video stays readable: ${head} on ${page}`);
+    await dockOf(hero).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(hero).waitFor({state: 'detached'});
+    await hero.close();
   }
   // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
   {
