@@ -47,6 +47,7 @@ main { padding: 24px; }
 <main>
 <h1>Recolor fixture <svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#2563eb"/></svg></h1>
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
+<div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
@@ -402,6 +403,14 @@ try {
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');
   near(await color(fixture, 'h1', 'color'), palette.text, 'Body text');
+  // An element the page removes, as an endless feed does, is restored and forgotten; added back, it is recolored again.
+  assert.notEqual(await color(fixture, '#feeditem'), '#2563eb', 'The feed item is recolored');
+  await fixture.evaluate(() => { const el = document.getElementById('feeditem')!; (window as any).feedItem = el; el.remove(); });
+  await fixture.waitForFunction(() => (window as any).feedItem.getAttribute('style') === 'background:#2563eb;color:#fff', null, {timeout: 9000})
+    .catch(() => { throw new Error('A removed element keeps the extension’s styles'); });
+  await fixture.evaluate(() => document.getElementById('blendtile')!.before((window as any).feedItem));
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('feeditem')!).backgroundColor !== 'rgb(37, 99, 235)', null, {timeout: 5000})
+    .catch(() => { throw new Error('An element added back is not recolored'); });
   // A picture and text blended into a light tile with multiply are drawn plainly once the tile is dark.
   assert(luminance(await color(fixture, '#blendtile')) < 0.2, 'The light tile turns dark');
   assert.equal(await fixture.locator('#blended').evaluate(el => getComputedStyle(el).mixBlendMode), 'normal', 'A multiplied picture on a dark tile is drawn plainly');

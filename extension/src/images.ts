@@ -637,9 +637,13 @@ export function createImages(host: ImageHost) {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       near.unobserve(entry.target);
+      observed.delete(entry.target);
       void handle(entry.target);
     }
   }, { rootMargin: "1500px" });
+  /** The elements `near` watches. */
+  const observed = new Set<Element>();
+  const watch = (el: Element) => { observed.add(el); near.observe(el); };
 
   const kinds = "img, input[type=image], video, canvas, image, feImage, object, embed, use";
 
@@ -671,7 +675,7 @@ export function createImages(host: ImageHost) {
         el.addEventListener("load", () => { if (active && !(shown.get(el)?.from === urlsOf(el)[0])) void handle(el); });
       }
     }
-    near.observe(el);
+    watch(el);
   }
 
   /** Favicons, which live in the head. */
@@ -1061,7 +1065,7 @@ export function createImages(host: ImageHost) {
     generation++;
     for (const [root] of filters) ensureFilter(root);
     // Elements already recolored for an older mapping keep showing it until the new one is ready.
-    for (const el of tracked.keys()) if (el.isConnected) near.observe(el);
+    for (const el of tracked.keys()) if (el.isConnected) watch(el);
   }
 
   function setPhotos(on: boolean) {
@@ -1072,6 +1076,7 @@ export function createImages(host: ImageHost) {
     active = false;
     generation++;
     near.disconnect();
+    observed.clear();
     for (const el of [...tracked.keys()]) restore(el);
     // Their CSS content is undone with the page's other inline styles.
     shown.clear();
@@ -1085,6 +1090,16 @@ export function createImages(host: ImageHost) {
     // Pictures the extension couldn't read may be readable after the user allows their site.
     for (const [url, found] of sources) void found.then((s) => { if (s.kind === "unreadable") sources.delete(url); });
     for (const [id, value] of settled) if (value.kind === "unreadable") { settled.delete(id); results.delete(id); }
+  }
+
+  /** Forgets elements the page removed; their inline styles are restored with the page's others. */
+  function forget() {
+    for (const el of [...tracked.keys()]) if (!el.isConnected) restore(el);
+    for (const el of [...shown.keys()]) if (!el.isConnected) shown.delete(el);
+    for (const el of filtered) if (!el.isConnected) filtered.delete(el);
+    for (const el of contentImages) if (!el.isConnected) contentImages.delete(el);
+    for (const el of [...waiting.keys()]) if (!el.isConnected) waiting.delete(el);
+    for (const el of observed) if (!el.isConnected) { near.unobserve(el); observed.delete(el); }
   }
 
   /** Keeps the pictures of the last few mappings, so comparing and undo don't redo the work. */
@@ -1166,7 +1181,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawable, begin, reset, consider, considerIcons, changed, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
