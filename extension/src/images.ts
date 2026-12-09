@@ -1181,7 +1181,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 

@@ -1186,9 +1186,9 @@ function observe() {
         if (r.type !== "attributes") continue;
         const el = r.target as Element;
         if (el.closest("[data-hexmix-ui]")) continue;
-        // A new class can make a skipped rule match.
+        // A new class can make a skipped rule match, or give an image another CSS picture.
         if (r.attributeName === "class") {
-          reclassed ||= skippedURLs.length > 0;
+          reclassed ||= skippedURLs.length > 0 || images.drawsFromCSS();
           continue;
         }
         if (r.attributeName !== "style" && imageAttributes.includes(r.attributeName!)) {
