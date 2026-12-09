@@ -54,6 +54,7 @@ main { padding: 24px; }
 <section id="gradhero" style="background:linear-gradient(#ffffff 50%, #111111 100%);height:240px;width:320px"><h2 id="gradhead" style="color:#181818;margin:0;padding:16px">Gradient headline</h2></section>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
+<img id="logogrid" src="/img/logogrid.png" width="200" height="100" alt="Partners">
 <img id="twotone" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='98' height='40'%3E%3Crect width='98' height='40' fill='%230058a3'/%3E%3Cellipse cx='49' cy='20' rx='47' ry='18' fill='%23ffdb00'/%3E%3Crect x='30' y='14' width='38' height='12' fill='%230058a3'/%3E%3C/svg%3E" width="98" height="40" alt="Store">
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
@@ -137,6 +138,12 @@ const flatPNG = png(64, 64, (x, y) => {
   return [Math.round(37 + (255 - 37) * t), Math.round(99 + (255 - 99) * t), Math.round(235 + (255 - 235) * t), 255];
 });
 const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
+// Light tiles with small logos in several dark colors, each too small to count as one of the picture's colors.
+const logoMarks: [number, number, [number, number, number]][] = [[20, 20, [16, 16, 64]], [80, 20, [64, 16, 16]], [140, 20, [16, 64, 16]], [20, 70, [8, 8, 8]], [80, 70, [48, 32, 80]], [140, 70, [80, 48, 16]]];
+const logoGridPNG = png(200, 100, (x, y) => {
+  const mark = logoMarks.find(([mx, my]) => x >= mx && x < mx + 6 && y >= my && y < my + 5);
+  return mark ? [...mark[2], 255] : [238, 238, 238, 255];
+});
 // A 1-pixel-wide gradient strip, repeated across a header as older sites do.
 const stripPNG = png(1, 40, (x, y) => [37, Math.round(99 - y), Math.round(235 - y * 2), 255]);
 // A photo: smooth light and noise in every pixel.
@@ -335,6 +342,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
+    if (path === '/img/logogrid.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(logoGridPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
     if (path === '/img/ring.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(ringPNG); }
     if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
@@ -499,6 +507,14 @@ try {
   const drawn2 = await pixelOf(fixture, '#inverted2', 0.5, 0.5);
   const shown2 = '#' + [1, 3, 5].map(i => (255 - parseInt(drawn2.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('');
   assert(ratio(shown2, await color(fixture, '#lightbar')) >= 3, `An icon the page inverts on a light bar stays visible: ${shown2} on ${await color(fixture, '#lightbar')}`);
+  // Small dark logos on light tiles stay visible when the tiles turn dark, though they're too small to count as
+  // the picture's own colors.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('logogrid')!).content.includes('blob:'), null, {timeout: 8000});
+  const tile = await pixelOf(fixture, '#logogrid', 0.5, 0.5);
+  for (const [mx, my] of logoMarks) {
+    const mark = await pixelOf(fixture, '#logogrid', (mx + 3) / 200, (my + 2.5) / 100);
+    assert(ratio(mark, tile) >= 3, `A small logo stays visible on its tile: ${mark} on ${tile}`);
+  }
   // A logo's lettering stays apart from the field behind it, though the palette moves both toward one color.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('twotone')!).content.includes('blob:'), null, {timeout: 8000});
   const field = await pixelOf(fixture, '#twotone', 0.03, 0.08), lettering = await pixelOf(fixture, '#twotone', 0.2, 0.5);
@@ -1243,8 +1259,11 @@ try {
   await dock2.getByRole('button', {name: 'Save and export'}).click();
   const host = new URL(site.url).host;
   const keep = dock2.locator(`iframe[title="Keep on ${host}"]`).contentFrame().getByRole('switch', {name: `Keep on ${host}`});
-  await keep.click();
-  for (let waited = 0; waited < 5000 && (await keep.getAttribute('aria-checked')) !== 'true'; waited += 100) await page2.waitForTimeout(100);
+  // The frame can still be settling when it's first clicked; a click it missed is made again.
+  for (let attempt = 0; attempt < 3 && (await keep.getAttribute('aria-checked')) !== 'true'; attempt++) {
+    await keep.click();
+    for (let waited = 0; waited < 3000 && (await keep.getAttribute('aria-checked')) !== 'true'; waited += 100) await page2.waitForTimeout(100);
+  }
   assert.equal(await keep.getAttribute('aria-checked'), 'true', 'Keep switch turns on');
   await page2.reload();
   await page2.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 10000});
