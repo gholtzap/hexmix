@@ -1296,12 +1296,16 @@ let layerCount = 0;
 function keepLayerScrims(el: Element, original: Original | undefined) {
   if (!original?.layers || layerKept.has(el)) return;
   const style = getComputedStyle(el);
-  if (!el.matches(pictureSelector) && !coverURL(style) && !filled(el) && !pictureUnder(el, true)) return;
+  // The box's own picture is under its layers wherever they're stacked; another picture is only under those drawn in front.
+  const own = el.matches(pictureSelector) || !!coverURL(style);
+  if (!own && !filled(el) && !pictureUnder(el, true)) return;
   const rules: string[] = [];
   const id = String(++layerCount);
   for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
     const now = getComputedStyle(el, layer);
     if (now.backgroundColor === shade.color && now.backgroundImage === shade.image) continue;
+    // A layer put behind the page's contents, like a backdrop fading into a grid, isn't over another picture.
+    if (!own && parseInt(now.zIndex) < 0) continue;
     rules.push(`[data-hexmix-layer="${id}"]${layer}{background-color:${shade.color}!important;background-image:${shade.image}!important}`);
   }
   if (!rules.length) return;
