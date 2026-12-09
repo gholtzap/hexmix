@@ -1260,6 +1260,16 @@ function tint(style: CSSStyleDeclaration): Shade | null {
   return tinted ? { color: style.backgroundColor, image } : null;
 }
 
+/**
+ * Whether a picture inside the box fills most of it, like a hero's background video: an ::after
+ * box is drawn over the box's children, so a scrim there lies on the video.
+ */
+function filled(el: Element) {
+  const box = el.getBoundingClientRect(), area = box.width * box.height;
+  if (!area) return false;
+  return pictures.some((p) => p.el !== el && holds(el, p.el) && drawn(p.el) && (p.right - p.left) * (p.bottom - p.top) >= area * 0.6);
+}
+
 /** Rules that put back the original backgrounds of ::before and ::after scrims, one sheet for each document or shadow root. */
 const layerSheets = new Map<Root, HTMLStyleElement>();
 const layerKept = new Map<Element, string>();
@@ -1272,7 +1282,7 @@ let layerCount = 0;
 function keepLayerScrims(el: Element, original: Original | undefined) {
   if (!original?.layers || layerKept.has(el)) return;
   const style = getComputedStyle(el);
-  if (!el.matches(pictureSelector) && !coverURL(style) && !pictureUnder(el, true)) return;
+  if (!el.matches(pictureSelector) && !coverURL(style) && !filled(el) && !pictureUnder(el, true)) return;
   const rules: string[] = [];
   const id = String(++layerCount);
   for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
