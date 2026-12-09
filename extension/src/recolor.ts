@@ -1229,10 +1229,14 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   setInline(el, "color", best);
 }
 
-/** Sites animate color changes; reading mid-transition colors would mislead the contrast check. */
+/**
+ * Sites animate color changes; reading mid-transition colors would mislead the contrast check. The
+ * rule outweighs a page's own important transitions, like a cookie banner's `#banner button`.
+ */
+const freezeSelector = ":not(#hexmix-a#hexmix-b#hexmix-c#hexmix-d#hexmix-e)";
 function withoutTransitions(task: () => void) {
   const freezes = roots().map((root) => {
-    const freeze = Object.assign(document.createElement("style"), { textContent: "*,*::before,*::after{transition:none!important}" });
+    const freeze = Object.assign(document.createElement("style"), { textContent: `${freezeSelector},${freezeSelector}::before,${freezeSelector}::after{transition:none!important}` });
     freeze.dataset.hexmixUi = "";
     (root instanceof Document ? root.head : root).append(freeze);
     return freeze;
