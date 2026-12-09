@@ -1000,6 +1000,8 @@ function colorDeclarations(styleText: string | null) {
  */
 function restyle(el: Element) {
   const own = ownInline.get(el);
+  // The color the box had: the one written over it, since the page may already have replaced it.
+  const was = own?.get("background-color") ?? getComputedStyle(el).backgroundColor;
   if (own) {
     const scratch = document.createElement("i");
     scratch.setAttribute("style", el.getAttribute("style") ?? "");
@@ -1014,6 +1016,13 @@ function restyle(el: Element) {
   }
   originals.delete(el);
   fixElement(el);
+  // Shapes and text inside were fitted to the box's old color; they're fitted again to its new one.
+  const now = parseColor(getComputedStyle(el).backgroundColor), then = parseColor(was);
+  if (now && then && hex(now) === hex(then)) return;
+  surfaces = new WeakMap();
+  for (const inner of Array.from(el.querySelectorAll("*")).slice(0, 400)) {
+    if (inner instanceof SVGElement || hasText(inner)) fixElement(inner);
+  }
 }
 
 /**
