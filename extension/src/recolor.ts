@@ -442,6 +442,8 @@ const textOf = (el: Element) => {
 };
 const hasText = (el: Element) => !!textOf(el);
 
+const shaping = (el: Element) => el instanceof SVGElement && !!el.closest("mask, clipPath");
+
 function pageElements(): Element[] {
   const elements: Element[] = [];
   const walk = (root: Root) => {
@@ -479,8 +481,9 @@ async function scan() {
     for (const prop of elementProps) colors[prop] = style.getPropertyValue(prop);
     const original: Original = { colors };
     originals.set(el, original);
-    // Hidden elements keep their originals for later but don't count toward the page's colors.
-    if (style.display === "none" || style.visibility === "hidden") continue;
+    // Hidden elements keep their originals for later but don't count toward the page's colors, and
+    // neither do the shapes of masks and clip paths, which are never seen.
+    if (style.display === "none" || style.visibility === "hidden" || shaping(el)) continue;
     const rect = el.getBoundingClientRect();
     const boost = el.matches(interactive) ? interactiveWeight : 1;
     const area = rect.width * rect.height;
@@ -925,6 +928,8 @@ function fixElement(el: Element) {
 }
 
 function fixColors(el: Element) {
+  // Masks and clip paths shape other elements by their lightness, so they keep their colors.
+  if (shaping(el)) return;
   const style = (el as HTMLElement).style;
   if (style?.length) eachDeclaration(style, (prop, value) => {
     // The extension's own declarations are already recolored.
