@@ -374,6 +374,7 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 // A gray page whose only color is its logo.
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
+const underlinePage = `<!doctype html><html lang="en"><head><title>News</title></head><body style="margin:0;background:#ffffff;color:#000000;font:18px system-ui;padding:24px"><div style="background:#a31f34;color:#ffffff;height:160px;padding:24px">Institute news</div><a href="#" style="display:inline-block;background:#ff1423;color:#ffffff;padding:10px 16px">Search</a><p>Like Plutarch's <a id="underlink" href="#" style="color:#000000;text-decoration:none;background-image:linear-gradient(rgba(0,0,0,0) calc(100% - 2px), #ff1423 0)">Ship of Theseus</a>, the network is rebuilt.</p></body></html>`;
 const floatBannerPage = `<!doctype html><html lang="en"><head><title>Questions</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui;padding:24px"><h1>Newest questions</h1><div style="background:#0a95ff;color:#ffffff;width:700px;height:200px;padding:24px">Ask a question</div><p style="color:#0a95ff">Browse all tags</p><div style="height:6000px"></div><div id="floatbanner" style="position:fixed;left:16px;bottom:16px;width:410px;height:180px;background:#edf5fd;padding:16px;box-sizing:border-box">By continuing to use this website, you agree we can store cookies.</div></body></html>`;
 const palePanelPage = `<!doctype html><html lang="en"><head><title>Panels</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui;padding:24px"><h1>Courses</h1><div style="background:#0056d2;color:#ffffff;width:700px;height:220px;padding:24px">Start, switch, or advance your career</div><a href="#" style="display:inline-block;background:#0056d2;color:#ffffff;padding:10px 16px">Join for free</a><p style="color:#0056d2">Browse all courses</p><div id="palepanel" style="background:#e3edfc;padding:24px;width:700px;height:360px"><h2>Most popular</h2><div id="panelcard" style="background:#ffffff;padding:16px">Data Analytics</div></div><span style="background:#fee2e2;color:#b91c1c;padding:2px 6px">New</span></body></html>`;
 const carouselPage = `<!doctype html><html lang="en"><head><title>Carousel</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui"><h1>Gifts</h1><div style="width:300px;overflow:hidden"><div id="track" style="display:flex;width:600px"><div style="position:relative;width:300px;height:200px;flex:none"><img src="/img/photo.png?slidea" alt="" style="position:absolute;inset:0;width:100%;height:100%"><p style="position:relative;margin:0;padding:16px;color:#ffffff">Holiday shop</p></div><div style="position:relative;width:300px;height:200px;flex:none"><img src="/img/photo.png?slideb" alt="" style="position:absolute;inset:0;width:100%;height:100%"><p id="nextslide" style="position:relative;margin:0;padding:16px;color:#ffffff">Home edit</p></div></div></div></body></html>`;
@@ -446,6 +447,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
     if (req.url === '/carousel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(carouselPage); }
+    if (req.url === '/underline') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(underlinePage); }
     if (req.url === '/floatbanner') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(floatBannerPage); }
     if (req.url === '/palepanel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(palePanelPage); }
     if (req.url === '/coverednav') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(coveredNavPage); }
@@ -1509,6 +1511,25 @@ try {
     await dockOf(panels).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(panels).waitFor({state: 'detached'});
     await panels.close();
+  }
+  // A link underlined with a gradient drawn as its background is on the page, not on the underline's color.
+  {
+    const under = await context.newPage();
+    under.on('pageerror', e => errors.push(e.message));
+    await under.goto(`${site.url}/underline`);
+    await openDock(context, under);
+    await dockOf(under).getByRole('button', {name: /^Browse palettes/}).click();
+    await dockOf(under).getByRole('button', {name: 'Apply After hours'}).click();
+    await bodyIs(under, palette.background);
+    await under.waitForTimeout(500);
+    const [link, page] = [await color(under, '#underlink', 'color'), await color(under, 'body')];
+    assert(ratio(link, page) >= 4.5, `A link with a gradient underline stays readable: ${link} on ${page}`);
+    // Later pages open with the last palette used.
+    await dockOf(under).getByRole('button', {name: 'Apply Blue hour'}).click();
+    await under.waitForTimeout(300);
+    await dockOf(under).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(under).waitFor({state: 'detached'});
+    await under.close();
   }
   // So does a pale banner floating over a long page, though it covers little of the page.
   {
