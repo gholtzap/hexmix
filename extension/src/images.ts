@@ -43,9 +43,9 @@ export type Surface = { before: RGBA; after: RGBA };
  * much as it did, up to 3:1. A softer color, like a light brand color on a light page, stays.
  */
 export function keepVisible(before: RGBA, after: RGBA, surface: Surface): RGBA {
-  const was = contrast(hex(before), hex(surface.before));
-  if (was < 2 || contrast(hex(after), hex(surface.after)) >= 1.5) return after;
-  const goal = Math.min(3, was);
+  // A strong contrast that collapses, like a white logo on a dark bar turned dark green, counts too.
+  const was = contrast(hex(before), hex(surface.before)), goal = Math.min(3, was);
+  if (was < 2 || contrast(hex(after), hex(surface.after)) >= Math.min(goal, Math.max(1.5, was / 3))) return after;
   const from = toOklab(after), under = toOklab(surface.after).L;
   const up = under < 0.5;
   let gap = Math.abs(toOklab(before).L - toOklab(surface.before).L), out = after;
