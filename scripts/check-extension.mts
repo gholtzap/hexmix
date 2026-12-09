@@ -56,6 +56,7 @@ main { padding: 24px; }
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
 <div id="palepanel" style="background:#fdf7e7;border:1px solid #f4d27b;width:300px;height:160px;padding:8px">The Overflow Blog</div>
 <img id="logogrid" src="/img/logogrid.png" width="200" height="100" alt="Partners">
+<span id="iconsheet" style="display:inline-block;width:100px;height:40px;background:url(/img/iconsheet.svg) 0 -40px"></span>
 <img id="twotone" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='98' height='40'%3E%3Crect width='98' height='40' fill='%230058a3'/%3E%3Cellipse cx='49' cy='20' rx='47' ry='18' fill='%23ffdb00'/%3E%3Crect x='30' y='14' width='38' height='12' fill='%230058a3'/%3E%3C/svg%3E" width="98" height="40" alt="Store">
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
@@ -182,6 +183,8 @@ const hugePNG = Buffer.concat([photoPNG.subarray(0, -12), pngChunk('hxPd', Buffe
 // An icon stack: one file, each icon shown when the address's fragment names it.
 const stackSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40"><style>g { display: none; } g:target { display: inline; }</style><g id="mark"><rect width="40" height="40" fill="#2563eb"/></g><g id="other"><rect width="40" height="40" fill="#f5c05a"/></g></svg>`;
 // A logo like many sites draw: brand fills, a gradient, a shape with no fill (black), a mask and a stylesheet.
+// A sprite of two separate drawings: a blue mark, and a wordmark drawn with no color of its own, so black.
+const iconSheetSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><svg id="mark" width="100" height="40"><rect width="100" height="40" fill="#60a5fa"/></svg><svg id="wordmark" y="40" width="100" height="40"><rect width="100" height="40"/></svg></svg>`;
 const logoSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
 <style>.text-white { fill: #f5c05a; }</style>
 <defs><linearGradient id="g"><stop offset="0" stop-color="#2563eb"/><stop offset="1" style="stop-color:#1d4ed8"/></linearGradient>
@@ -361,6 +364,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/lightphoto.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(lightPhotoPNG); }
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
     if (path === '/img/stack.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(stackSVG); }
+    if (path === '/img/iconsheet.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(iconSheetSVG); }
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
     if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
@@ -528,6 +532,17 @@ try {
     const mark = await pixelOf(fixture, '#logogrid', (mx + 3) / 200, (my + 2.5) / 100);
     assert(ratio(mark, tile) >= 3, `A small logo stays visible on its tile: ${mark} on ${tile}`);
   }
+  // A sprite's black wordmark stays visible on the page: the sprite's blue mark is another drawing, so the
+  // two needn’t be kept apart.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('iconsheet')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
+  const wordmark = await fixture.locator('#iconsheet').evaluate(async el => {
+    const probe = new Image(); probe.src = getComputedStyle(el).backgroundImage.match(/url\("([^"]+)/)![1]; await probe.decode();
+    const c = Object.assign(document.createElement('canvas'), {width: 100, height: 80}).getContext('2d')!;
+    c.drawImage(probe, 0, 0, 100, 80);
+    const [r, g, b] = c.getImageData(50, 60, 1, 1).data;
+    return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+  });
+  assert(ratio(wordmark, palette.background) >= 3, `A sprite's black wordmark stays visible: ${wordmark} on ${palette.background}`);
   // A logo's lettering stays apart from the field behind it, though the palette moves both toward one color.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('twotone')!).content.includes('blob:'), null, {timeout: 8000});
   const field = await pixelOf(fixture, '#twotone', 0.03, 0.08), lettering = await pixelOf(fixture, '#twotone', 0.2, 0.5);

@@ -62,6 +62,8 @@ export function keepVisible(before: RGBA, after: RGBA, surface: Surface): RGBA {
  * more than half their contrast and end under 3:1, the less used one moves away from the more used
  * one, on the side it stood on, or on the other side when there's no room.
  */
+const svgShapes = "path, rect, circle, ellipse, polygon, polyline, text, use";
+
 export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[]): RGBA[] {
   const out = [...targets];
   const order = weights.map((w, i) => [w, i]).filter(([w]) => w >= 0.02).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
@@ -578,17 +580,24 @@ export function createImages(host: ImageHost) {
     const blackColor = standalone && !root.hasAttribute("color") && !root.style?.getPropertyValue("color");
     // The picture's colors are mapped together, as a raster graphic's are, so a logo on a page with
     // no brand colors of its own still takes the palette's brand colors.
-    const counts = new Map<string, { color: RGBA; n: number }>();
+    // A sprite holds many separate drawings, each its own <svg> or <symbol>. Colors are kept apart
+    // within each drawing, since colors in different drawings never touch.
+    const parts = Array.from(root.children).filter((el) => el.localName === "svg" || el.localName === "symbol");
+    const partOf = (el: Element) => (parts.length < 2 ? -1 : parts.findIndex((at) => at.contains(el)));
+    const counts = new Map<string, { color: RGBA; n: number; byPart: Map<number, number> }>();
     const keyOf = (c: RGBA) => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)}`;
+    let part = -1;
     const collect: ColorMap = (c) => {
       const key = keyOf(c);
-      const entry = counts.get(key) ?? { color: { ...c, a: 1 }, n: 0 };
+      const entry = counts.get(key) ?? { color: { ...c, a: 1 }, n: 0, byPart: new Map<number, number>() };
       entry.n++;
+      entry.byPart.set(part, (entry.byPart.get(part) ?? 0) + 1);
       counts.set(key, entry);
       return null;
     };
     const walk = (map: ColorMap, write: boolean) => {
       for (const el of elements) {
+        part = el.localName === "style" ? -1 : partOf(el);
         if (el.localName === "style") {
           const next = recolorCSS(el.textContent ?? "", map);
           if (write) el.textContent = next;
@@ -606,15 +615,40 @@ export function createImages(host: ImageHost) {
       }
     };
     walk(collect, false);
-    if (implicitBlack || blackColor) collect({ r: 0, g: 0, b: 0, a: 1 });
+    // The black is in the drawings that have a shape with no color of its own.
+    const unfilled = (el: Element) => {
+      for (let node: Element | null = el; node && node !== root; node = node.parentElement) {
+        if (node.hasAttribute("fill") || (node as SVGElement).style?.getPropertyValue("fill")) return false;
+      }
+      return true;
+    };
+    const blackParts = implicitBlack && parts.length >= 2 ? parts.flatMap((el, i) => (Array.from(el.querySelectorAll(svgShapes)).some(unfilled) ? [i] : [])) : [];
+    if (implicitBlack || blackColor) {
+      for (const at of blackParts.length ? blackParts : [-1]) {
+        part = at;
+        collect({ r: 0, g: 0, b: 0, a: 1 });
+      }
+    }
     const found = [...counts.values()];
     const total = found.reduce((sum, entry) => sum + entry.n, 0) || 1;
     const weights = found.map((entry) => entry.n / total);
-    const targets = keepApart(found.map((entry) => entry.color), host.mapColors(found.map((entry) => entry.color), weights), weights)
-      .map((target, i) => (surface ? keepVisible(found[i].color, target, surface) : target));
-    const mapped = new Map(found.map((entry, i) => [keyOf(entry.color), targets[i]]));
+    const mapped = host.mapColors(found.map((entry) => entry.color), weights);
+    // One drawing's targets: its own colors and those every drawing shares, kept apart and visible.
+    const settle = (at: number) => {
+      const uses = (i: number) => (found[i].byPart.get(at) ?? 0) + (at === -1 ? 0 : found[i].byPart.get(-1) ?? 0);
+      const here = found.flatMap((_, i) => (uses(i) ? [i] : []));
+      const sum = here.reduce((n, i) => n + uses(i), 0) || 1;
+      const kept = keepApart(here.map((i) => found[i].color), here.map((i) => mapped[i]), here.map((i) => uses(i) / sum));
+      return new Map(here.map((i, k) => [keyOf(found[i].color), surface ? keepVisible(found[i].color, kept[k], surface) : kept[k]]));
+    };
+    const drawings = new Map<number, Map<string, RGBA>>();
+    const targetsIn = (at: number) => {
+      let targets = drawings.get(at);
+      if (!targets) drawings.set(at, (targets = settle(at)));
+      return targets;
+    };
     const map: ColorMap = (c) => {
-      const target = mapped.get(keyOf(c));
+      const target = targetsIn(part).get(keyOf(c));
       return target ? { ...target, a: c.a } : null;
     };
     walk(map, true);
@@ -632,9 +666,12 @@ export function createImages(host: ImageHost) {
       }
     }
     if (standalone) {
-      const black = host.value("#000000", "fill", map);
+      const blackAt = (at: number) => ((part = at), host.value("#000000", "fill", map));
+      const black = blackAt(blackParts.length ? blackParts[0] : -1);
       if (implicitBlack) root.setAttribute("fill", black);
       if (blackColor) root.setAttribute("color", black);
+      // In a sprite, each drawing with shapes of no color of its own gets its own black.
+      for (const at of blackParts) parts[at].setAttribute("fill", blackAt(at));
       for (const mask of Array.from(root.querySelectorAll("mask"))) {
         if (!mask.hasAttribute("fill")) mask.setAttribute("fill", "#000");
         if (!mask.hasAttribute("color")) mask.setAttribute("color", "#000");
