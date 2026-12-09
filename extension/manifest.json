@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hexmix",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Try color palettes and fonts on any website.",
   "homepage_url": "https://hexmix.dev",
   "icons": {
