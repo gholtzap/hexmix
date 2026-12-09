@@ -1034,9 +1034,25 @@ function pictureUnder(el: Element, layer = false): Element | null {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
     if (p.el === el || p.el.contains(el) || el.contains(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
-    if (below.contains(p.el)) return p.el;
+    if (below.contains(p.el) && (layer || !layerOver(p.el, el, rect))) return p.el;
   }
   return null;
+}
+
+/**
+ * Whether a solid box is drawn between a picture and the text over it, like a page-colored panel
+ * laid over a hero video with a round window cut into it: the text is on the panel, not on the video.
+ */
+function layerOver(picture: Element, el: Element, rect: DOMRect) {
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+  for (const node of document.elementsFromPoint(x, y)) {
+    if (node === picture || node.contains(picture)) return false;
+    if (node === el || node.contains(el) || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
+    const color = parseColor(originals.get(node)?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
+    if (color && color.a > 0.5) return true;
+  }
+  return false;
 }
 
 /**
