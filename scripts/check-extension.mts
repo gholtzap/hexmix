@@ -195,6 +195,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="dense2x" srcset="/img/flat.png?retina 2x" alt="">
 <img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
+<picture><source media="(max-width: 600px)" srcset="/img/white.png?narrow"><img id="artdir" src="/img/flat.png?wide" width="64" height="64" alt=""></picture>
 <img id="denseset" class="denseset" src="/img/white.png?denseset" width="64" height="64" alt="">
 <img id="product" width="100" height="100" alt="">
 <script>{
@@ -771,6 +772,15 @@ try {
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   await pics.waitForFunction(old => getComputedStyle(document.getElementById('denseset')!).content === old, oneX, {timeout: 8000})
     .catch(() => { throw new Error('An image set’s 1x picture does not come back'); });
+  // A narrow window switches a picture element to its narrow source, which is recolored in turn.
+  await recolored('#artdir');
+  const wide = await pics.locator('#artdir').evaluate(el => getComputedStyle(el).content);
+  await pics.setViewportSize({width: 500, height: 900});
+  await pics.waitForFunction(old => { const c = getComputedStyle(document.getElementById('artdir')!).content; return c.includes('blob:') && c !== old; }, wide, {timeout: 8000})
+    .catch(() => { throw new Error('A picture element’s source for a narrow window is not recolored'); });
+  await pics.setViewportSize({width: 900, height: 900});
+  await pics.waitForFunction(old => getComputedStyle(document.getElementById('artdir')!).content === old, wide, {timeout: 8000})
+    .catch(() => { throw new Error('A picture element’s wide source does not come back'); });
   await cdp.detach();
   // A product photo on a plain background, saved as JPEG, stays a photo.
   await pics.waitForTimeout(1000);
