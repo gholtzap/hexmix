@@ -707,7 +707,7 @@ const images = createImages({
   surfaceOf: surfaceColors,
   pictureUnder(el) {
     const picture = pictureUnder(el);
-    if (!picture) return null;
+    if (!picture) return coverUnder(el);
     // The pictures' places were read when the page was scanned; the page may have moved since.
     const box = el.getBoundingClientRect(), under = picture.getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
@@ -1167,6 +1167,36 @@ function boxBetween(el: Element): RGBA | null {
     const original = originals.get(node), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
     if (!before || before.a <= 0.5 || !node.checkVisibility({ opacityProperty: true })) continue;
     return !original || keepsBackground(node) ? before : mapColor(before);
+  }
+  return null;
+}
+
+/**
+ * The picture filling a box drawn under the element, like a hero's background photo under a logo in
+ * a fixed header: read from what the browser shows at the element's center, or from its containers
+ * when it is off screen. A solid color under it first means it isn't on a picture.
+ */
+function coverUnder(el: Element): string | null {
+  const box = el.getBoundingClientRect();
+  const x = box.left + box.width / 2, y = box.top + box.height / 2;
+  const onScreen = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+  const nodes: Element[] = [];
+  if (onScreen) nodes.push(...document.elementsFromPoint(x, y));
+  else for (let node = visualParent(el); node; node = visualParent(node)) nodes.push(node);
+  // Only what is drawn below the element counts.
+  let below = !nodes.includes(el);
+  for (const node of nodes) {
+    if (node === el) { below = true; continue; }
+    if (!below || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
+    if (!node.contains(el) && node.matches(pictureSelector)) return null;
+    if (!node.checkVisibility({ opacityProperty: true })) continue;
+    const style = getComputedStyle(node);
+    if (/url\(/.test(style.backgroundImage)) {
+      const url = coverURL(style);
+      if (!url) continue;
+      try { return new URL(images.originalOf(url), document.baseURI).href; } catch { return null; }
+    }
+    if ((parseColor(style.backgroundColor)?.a ?? 0) > 0.5) return null;
   }
   return null;
 }
