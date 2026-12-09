@@ -1420,6 +1420,9 @@ function gifFrames(bytes: Uint8Array) {
  * thousands of shades; logos, icons and illustrations use a few, plus anti-aliasing between them.
  */
 function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
+  // A picture in a photo format that is large in both directions is content even when flat, like
+  // album art, a book cover or a video thumbnail. Logos saved this way are short banners.
+  if (lossy && Math.min(bitmap.width, bitmap.height) >= 200) return null;
   const scale = Math.min(1, 160 / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
   const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
