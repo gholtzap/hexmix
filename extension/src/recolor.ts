@@ -19,6 +19,7 @@ const singleProps = ["background-color", "color", "border-top-color", "border-ri
 const svgProps = ["fill", "stroke", "stop-color", "flood-color", "lighting-color"];
 const layeredProps = ["background-image", "box-shadow", "text-shadow", "list-style-image", "border-image-source"];
 const elementProps = [...singleProps, ...svgProps, ...layeredProps];
+const colorShorthands = ["background", "border", "border-top", "border-right", "border-bottom", "border-left", "border-block", "border-inline", "border-color", "border-image", "outline", "text-decoration", "column-rule", "list-style", "text-emphasis", "-webkit-text-stroke"];
 const colorProperty = /color|background|border|shadow|fill|stroke|outline|caret|decoration|emphasis|column-rule|filter|list-style|^content$|^--/;
 const functional = "(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\((?:[^()]|\\([^()]*\\))*\\)";
 const named = "\\b(?:white|black|gray|grey|silver|red|blue|green|navy|orange|purple|yellow|teal|maroon)\\b";
@@ -219,11 +220,21 @@ function walkRules(list: CSSRuleList, fn: (style: CSSStyleDeclaration, rule: CSS
 }
 
 function eachDeclaration(style: CSSStyleDeclaration, fn: (prop: string, value: string) => void) {
+  const unresolved: string[] = [];
   for (let i = 0; i < style.length; i++) {
     const prop = style[i];
     if (!colorProperty.test(prop)) continue;
     const value = style.getPropertyValue(prop);
     if (value) fn(prop, value);
+    else unresolved.push(prop);
+  }
+  // A shorthand with a variable in it, like a background fading to white around a var() position,
+  // leaves its parts empty until it's drawn. Its own text holds the colors.
+  for (const shorthand of colorShorthands) {
+    const part = (prop: string) => prop.startsWith(`${shorthand}-`) || (shorthand.startsWith("border-") && prop.startsWith("border-") && prop.endsWith(shorthand.slice(6)));
+    if (!unresolved.some(part)) continue;
+    const value = style.getPropertyValue(shorthand);
+    if (value) fn(shorthand, value);
   }
 }
 

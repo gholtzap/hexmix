@@ -30,6 +30,8 @@ const page = `<!doctype html><html><head><title>Fixture</title>
 .dark body { color: #fafafa; }
 @property --ring { syntax: '<color>'; inherits: true; initial-value: #2563eb; }
 .prop { background: var(--ring); color: #fff; }
+/* A white fade written as a shorthand with a variable in it, whose parts the browser leaves unresolved. */
+.vignette::after { content: ""; display: block; width: 160px; height: 60px; background: radial-gradient(circle at var(--vx, 50%) 50%, #fff0 10px, #fff 60px); }
 .ld { background: light-dark(#ffffff, #000000); color: light-dark(#18181b, #fafafa); border: 1px solid #e4e4e7; }
 .icon { display: inline-block; width: 16px; height: 16px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%232563eb'/%3E%3C/svg%3E"); }
 body { margin: 0; background: hsl(var(--surface)); color: #18181b; font: 16px/1.5 sans-serif; }
@@ -55,6 +57,7 @@ main { padding: 24px; }
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
+<div class="vignette" id="vignette"></div>
 <x-card></x-card> <x-closed></x-closed> <x-pill id="pill">Personal</x-pill>
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
@@ -507,6 +510,9 @@ try {
   assert(distance(insertedHover, '#1d4ed8') > 40 && lightness(insertedHover) < lightness(palette.primary), `Inserted hover rule is a darker primary: ${insertedHover}`);
   await fixture.mouse.move(1, 1);
 
+  // Colors in a shorthand that also uses a variable are recolored too.
+  const vignette = await fixture.locator('#vignette').evaluate(el => getComputedStyle(el, '::after').backgroundImage);
+  assert(!vignette.includes('rgb(255, 255, 255)'), `A white fade written with a variable follows the palette: ${vignette}`);
   // Text a component colors from inside its shadow root is checked in the color it's drawn in.
   const [pillText, pillBg] = await fixture.locator('#pill').evaluate(el => [getComputedStyle(el.shadowRoot!.querySelector('slot')!).color, getComputedStyle(el.shadowRoot!.querySelector('.pill')!).backgroundColor]);
   assert(ratio(toHex(pillText), toHex(pillBg)) >= 4.5, `Text put in a component stays readable: ${pillText} on ${pillBg}`);
