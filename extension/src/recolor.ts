@@ -990,18 +990,31 @@ function fixBlend(el: Element, computed: CSSStyleDeclaration) {
 }
 
 /**
- * The solid color an element is drawn on, as the page had it and with the palette. Null over a
- * picture or a gradient, where the color under it isn't one color.
+ * The color an element is drawn on, as the page had it and with the palette. A linear gradient,
+ * like a see-through bar over a hero, counts with its color where the element is. Null over a
+ * picture, or a gradient whose color there can't be read.
  */
 function surfaceColors(el: Element): Surface | null {
   for (let node = visualParent(el); node; node = visualParent(node)) {
     const style = getComputedStyle(node);
-    if (style.backgroundImage !== "none") return null;
-    // The page's own color, mapped: the surface may not be recolored yet when a picture is.
-    const own = originals.get(node)?.colors["background-color"];
-    const before = parseColor(own ?? style.backgroundColor);
-    if (!before || before.a <= 0.5) continue;
-    return { before, after: own ? mapColor(before) : before };
+    // The page's own colors, mapped: the surface may not be recolored yet when a picture is. A box
+    // that keeps its background, like one a canvas fills, keeps it here too.
+    const original = originals.get(node);
+    const map = (c: RGBA) => (original && !keepsBackground(node) ? mapColor(c) : c);
+    const image = original?.colors["background-image"] ?? style.backgroundImage;
+    const base = parseColor(original?.colors["background-color"] ?? style.backgroundColor);
+    if (image !== "none") {
+      // A linear gradient's color where the element is, over what's under it.
+      const box = el.getBoundingClientRect();
+      const there = linearAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, node.getBoundingClientRect(), { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+      if (!there) return null;
+      const under = base && base.a > 0.5 ? { before: base, after: map(base) } : surfaceColors(node);
+      if (!under) return null;
+      const over = (c: RGBA, below: RGBA): RGBA => ({ r: below.r + (c.r - below.r) * c.a, g: below.g + (c.g - below.g) * c.a, b: below.b + (c.b - below.b) * c.a, a: 1 });
+      return { before: over(there, under.before), after: over(map(there), under.after) };
+    }
+    if (!base || base.a <= 0.5) continue;
+    return { before: base, after: map(base) };
   }
   return surface ? { before: surface, after: mapColor(surface) } : null;
 }
@@ -1067,13 +1080,24 @@ function layerOver(picture: Element, el: Element, rect: DOMRect) {
  * dims whatever colors the page has, and turned light it would wash the page out instead.
  */
 function keepScrim(el: Element, original: Original | undefined) {
-  if (!original) return;
-  const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
-  const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
-  if (!tinted || !(pictureUnder(el, true) || backdrop(el, color))) return;
+  if (!original || !scrim(el, original)) return;
+  const image = original.colors["background-image"];
   const computed = getComputedStyle(el);
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
+}
+
+function scrim(el: Element, original: Original) {
+  const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
+  const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
+  return !!tinted && !!(pictureUnder(el, true) || backdrop(el, color));
+}
+
+/** Whether a box keeps its own background: a box a canvas fills, or a see-through layer that keepScrim keeps. */
+function keepsBackground(el: Element) {
+  const original = originals.get(el);
+  if (!original) return false;
+  return Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) || scrim(el, original);
 }
 
 /** A see-through dark layer covering the window, like the backdrop behind a dialog. */
