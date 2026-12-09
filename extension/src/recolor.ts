@@ -1151,6 +1151,27 @@ function pictureUnder(el: Element, layer = false): Element | null {
 }
 
 /**
+ * The color of a box drawn under the text that isn't one of its ancestors, like a form field under
+ * its floating label, read from what the browser shows at the text's center. Only text on screen can
+ * be read this way.
+ */
+function boxBetween(el: Element): RGBA | null {
+  const rect = el.getBoundingClientRect();
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  if (!rect.width || !rect.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
+  for (const node of document.elementsFromPoint(x, y)) {
+    if (node === el || el.contains(node) || node.closest("[data-hexmix-ui]")) continue;
+    // Below this, the text's own surface is what shows.
+    if (node.contains(el) || node.matches(pictureSelector)) return null;
+    // The box may not be recolored yet: its color is worked out from the page's own.
+    const original = originals.get(node), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
+    if (!before || before.a <= 0.5 || !node.checkVisibility({ opacityProperty: true })) continue;
+    return !original || keepsBackground(node) ? before : mapColor(before);
+  }
+  return null;
+}
+
+/**
  * Whether a solid box is drawn between a picture and the text over it, like a page-colored panel
  * laid over a hero video with a round window cut into it: the text is on the panel, not on the video.
  */
@@ -1311,6 +1332,9 @@ function fixContrast(el: Element, originalContrast = 4.5) {
     // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
     else if (solidPicture(picture, el) || originalContrast < 3) bg = null;
   }
+  // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
+  const between = bg && !picture ? boxBetween(el) : null;
+  if (between && bg) bg = { r: bg.r + (between.r - bg.r) * between.a, g: bg.g + (between.g - bg.g) * between.a, b: bg.b + (between.b - bg.b) * between.a, a: 1 };
   // Pictures keep their colors, so text drawn on one keeps the color it was designed with.
   if (!bg) {
     const before = originals.get(el)?.colors.color;

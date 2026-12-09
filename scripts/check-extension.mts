@@ -346,6 +346,7 @@ const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta na
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 // A gray page whose only color is its logo.
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
+const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
 const thirdButtonPage = `<!doctype html><html lang="en"><head><title>Third</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#dc2626;color:#ffffff;height:300px;padding:24px">Sale</section><section style="background:#16a34a;color:#ffffff;height:200px;padding:24px">Fresh</section><p>Plain text on a white page. <a id="thirdbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></p></body></html>`;
 const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title><style>.mark { content: url("/img/logo.svg?day"); } .night .mark, .badge { content: url("/img/flat.png?night"); }</style></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p><img class="mark" id="mark" src="/img/white.png?mark" width="64" height="64" alt=""><img class="badge" src="/img/white.png?badge" width="16" height="16" alt=""></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
@@ -406,6 +407,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/videohero') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(videoHeroPage); }
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
+    if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
     if (req.url === '/thirdbutton') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(thirdButtonPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
@@ -1305,6 +1307,21 @@ try {
     await dockOf(pale).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(pale).waitFor({state: 'detached'});
     await pale.close();
+  }
+  // A field's floating label, laid over the field's box rather than inside it, stays readable on the box.
+  {
+    const field = await context.newPage();
+    field.on('pageerror', e => errors.push(e.message));
+    await field.goto(`${site.url}/fieldlabel`);
+    await openDock(context, field);
+    await field.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(0, 0, 0)', null, {timeout: 8000});
+    await field.waitForTimeout(500);
+    const label = await color(field, '#floatlabel', 'color');
+    const box = await field.locator('#floatlabel').evaluate(el => getComputedStyle(el.previousElementSibling!).backgroundColor);
+    assert(ratio(label, toHex(box)) >= 3, `A floating label stays readable on its field: ${label} on ${box}`);
+    await dockOf(field).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(field).waitFor({state: 'detached'});
+    await field.close();
   }
   // A filled button whose color maps close to the page's keeps standing out from the page.
   {
