@@ -87,6 +87,7 @@ main { padding: 24px; }
 <style>:root{--ink:#000000}#scrimcard::before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--ink),transparent 80%)}</style><div style="position:relative;width:400px;height:200px"><div id="scrimcard" style="position:absolute;inset:0;background:url(/img/photo.png?scrimcard) center/cover"></div><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff">Why bears hunt</h3></div>
 <style>#fadehero::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 30%,var(--ink))}</style><section id="fadehero" style="position:relative;width:400px;height:200px;background:#000000"><img alt="" src="/img/photo.png?fadehero" style="position:absolute;inset:0;width:100%;height:100%"><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff;z-index:1">Space</h3></section>
 <style>#gridfade::after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle,#fff0 40px,#ffffff 240px)}</style><div id="gridfade" style="position:relative;width:400px;height:200px"><img alt="" src="/img/photo.png?gridfade" style="width:100%;height:100%"></div>
+<style>.custombar{background:rgb(var(--background))}</style><div style="--background:255 255 255"><div id="restylebar" class="custombar" style="background-color:#0e3a3d;color:#ffffff;padding:12px;display:flex;gap:8px"><svg width="16" height="16" viewBox="0 0 16 16"><path id="restyleicon" d="M0 0h16v16H0z" fill="white"/></svg><span>Find a store</span></div></div>
 <p><a id="underlinebtn" href="#" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#d1f470;color:#11110d;text-decoration:none"><span id="underlinelabel" style="background:linear-gradient(90deg,rgba(17,17,13,.7) 40%,transparent 40% 60%,#11110d 60%) no-repeat 100% 100%/250% 1px">Try for free</span></a></p>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
 <div id="brokenbg" style="background:#f1f1f1 url(/img/missing.jpg) center/cover;padding:8px"><p id="brokentext" style="color:#000;margin:0">We're working on it.</p></div>
@@ -571,6 +572,12 @@ try {
   // A backdrop drawn behind the box's contents isn't over its photo, and follows the palette.
   const gridLayer = await fixture.locator('#gridfade').evaluate(el => getComputedStyle(el, '::after').backgroundImage);
   assert(!gridLayer.includes('rgb(255, 255, 255)'), `A backdrop behind a box's photo follows the palette: ${gridLayer}`);
+  // When the page restyles a bar, the icons in it are fitted to its new color.
+  await fixture.locator('#restylebar').scrollIntoViewIfNeeded();
+  await fixture.locator('#restylebar').evaluate(el => el.setAttribute('style', 'color:#ffffff;padding:12px;display:flex;gap:8px'));
+  await fixture.waitForTimeout(1000);
+  const [restyledIcon, restyledBar] = [toHex(await fixture.locator('#restyleicon').evaluate(el => getComputedStyle(el).fill)), await color(fixture, '#restylebar')];
+  assert(ratio(restyledIcon, restyledBar) >= 3, `An icon stays visible on a bar the page restyles: ${restyledIcon} on ${restyledBar}`);
   // A label with an underline drawn as a thin background strip is read against its button.
   await fixture.locator('#underlinebtn').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(500);
