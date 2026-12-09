@@ -406,8 +406,11 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }):
         // A picture filling the box, like a hero photo, is the surface. A smaller one, like an
         // icon or a texture, sits on the background color or on whatever is behind the box.
         const url = coverURL(style);
-        // A recolored picture's own average color stands in for it.
-        if (url !== null && !(url && images.isBroken(url))) return (url && images.averageOf(url)) || null;
+        if (url !== null && !(url && images.isBroken(url))) {
+          const average = url ? images.averageOf(url) : null;
+          // A recolored picture's own average color stands in for it, unless it barely covers the box, like a thin grid.
+          if (!average || average.a >= 0.5) return average && { ...average, a: 1 };
+        }
         if (base && base.a > 0.5) return base;
         continue;
       }
@@ -1522,8 +1525,11 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   const url = picture && !picture.matches(pictureSelector) ? coverURL(getComputedStyle(picture)) : null;
   // A picture that isn't one, like an error page in its place, shows only its box's color.
   const broken = !!url && images.isBroken(url);
-  if (url !== null && !broken) bg = (url && images.averageOf(url)) || null;
-  else if (picture && !broken) {
+  const average = url ? images.averageOf(url) : null;
+  if (url !== null) {
+    // A picture that barely covers its box, like a thin grid, leaves the text on the box's color.
+    if (!broken && !(average && average.a < 0.5)) bg = average && { ...average, a: 1 };
+  } else if (picture && !broken) {
     const seen = pictureColor(picture, el);
     const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
     // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.

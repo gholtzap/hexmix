@@ -404,7 +404,7 @@ export function createImages(host: ImageHost) {
       const text = await recolorSVG(found.text, { standalone: true, base: url, surface, gray });
       if (text === null) return { kind: "skip" };
       const out = await publish(new Blob([text], { type: "image/svg+xml" }));
-      return out ? { kind: "recolored", url: out, average: null } : { kind: "skip" };
+      return out ? { kind: "recolored", url: out, average: await svgAverage(out) } : { kind: "skip" };
     }
     if (found.graphic && found.animated) {
       // Recolored frame by frame where the browser can decode them; otherwise toned like a photo.
@@ -1697,6 +1697,28 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
     }
   }
   return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95 };
+}
+
+/**
+ * The average color of a recolored SVG as drawn, with how much of its box it covers as the alpha:
+ * a thin grid or texture covers little, so text on it sits on the box's own color.
+ */
+async function svgAverage(url: string): Promise<RGBA | null> {
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w = Math.min(64, img.naturalWidth || 64), h = Math.min(64, img.naturalHeight || 64);
+    const context = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+    if (!context) return null;
+    context.drawImage(img, 0, 0, w, h);
+    const data = context.getImageData(0, 0, w, h).data;
+    let sr = 0, sg = 0, sb = 0, sa = 0;
+    for (let i = 0; i < data.length; i += 4) { const a = data[i + 3]; sr += data[i] * a; sg += data[i + 1] * a; sb += data[i + 2] * a; sa += a; }
+    return sa ? { r: sr / sa, g: sg / sa, b: sb / sa, a: sa / (255 * w * h) } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
