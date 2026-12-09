@@ -1565,6 +1565,9 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
 function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA | null {
   if (!centers.length) return null;
   const shift = centers.map((c, i) => [targets[i].r - c.r, targets[i].g - c.g, targets[i].b - c.b]);
+  // Colors whose change turns them from light to dark, or dark to light, like white tiles turning dark.
+  const gray = (c: { r: number; g: number; b: number }) => (c.r + c.g + c.b) / 3;
+  const flips = centers.map((c, i) => (gray(c) - 127.5) * (gray(targets[i]) - 127.5) < 0 && Math.abs(gray(targets[i]) - gray(c)) > 64);
   // Shifts for each 6-bit color cell, worked out the first time a pixel needs one.
   const table = new Int16Array(3 * 262144);
   const known = new Uint8Array(262144);
@@ -1586,7 +1589,7 @@ function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA 
       // Where the pixel sits on the line from its nearest color to the next: 0 at the nearest, 1 at the next.
       // Between the two, it blends their changes; past the nearest, as on the bright core of a thin
       // light line around a gray center, it carries on the same way, so the picture's light-to-dark order holds.
-      let t = 0;
+      let t = 0, alone = second === -1;
       if (second !== -1) {
         const a = centers[first], b = centers[second];
         const dx = b.r - a.r, dy = b.g - a.g, dz = b.b - a.b, len2 = dx * dx + dy * dy + dz * dz;
@@ -1595,9 +1598,16 @@ function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA 
           const off = Math.hypot(cr - (a.r + along * dx), cg - (a.g + along * dy), cb - (a.b + along * dz));
           // Off the line, like a color the picture uses too little to count, it only takes its nearest color's change.
           t = along >= 0 ? Math.min(along, 1) : off <= 0.25 * Math.sqrt(len2) ? Math.max(along, -1) : 0;
+          alone = along < 0 && t === 0;
         }
       }
-      for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round(shift[first][c] + (second === -1 ? 0 : t * (shift[second][c] - shift[first][c])));
+      if (alone && flips[first]) {
+        // Turning its color the same way would lose it, as a small dark logo on a light tile that turns dark
+        // would vanish. It keeps its own tint and its distance in lightness, on the other side.
+        const target = targets[first], away = gray(centers[first]) - (cr + cg + cb) / 3;
+        const values = [cr, cg, cb];
+        for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round([target.r, target.g, target.b][c] + values[c] - (values[0] + values[1] + values[2]) / 3 + away - values[c]);
+      } else for (let c = 0; c < 3; c++) table[cell * 3 + c] = Math.round(shift[first][c] + (second === -1 ? 0 : t * (shift[second][c] - shift[first][c])));
     }
     data[i] = r + table[cell * 3];
     data[i + 1] = g + table[cell * 3 + 1];
