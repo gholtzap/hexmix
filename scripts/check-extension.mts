@@ -90,6 +90,7 @@ main { padding: 24px; }
   flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
 }</script>
 <ul style="list-style:none;display:flex;gap:8px;padding:0"><li style="filter:grayscale(1)"><img class="graymark" id="graymark1" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%23635bff'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li><li style="filter:grayscale(1)"><img class="graymark" id="graymark2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%2316a34a'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li><li style="filter:grayscale(1)"><img class="graymark" id="graymark3" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%23ea580c'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li></ul>
+<svg id="maskedlogo" width="120" height="32" viewBox="0 0 120 32" fill="none"><mask id="logomask" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="32"><path id="maskshape" d="M0 0h120v32H0z" fill="white"/></mask><g mask="url(#logomask)"><path d="M4 4h112v24H4z" fill="#7d2ae7"/></g></svg>
 </main>
 <!-- Nested dark tiles add up to more area than anything else, but the page itself stays white. -->
 <section class="tile"><div>Dark tile</div></section><section class="tile"><div>Another dark tile</div></section>
@@ -533,6 +534,8 @@ try {
     const mark = await pixelOf(fixture, '#logogrid', (mx + 3) / 200, (my + 2.5) / 100);
     assert(ratio(mark, tile) >= 3, `A small logo stays visible on its tile: ${mark} on ${tile}`);
   }
+  // A mask's shapes keep their colors: they decide what of a logo shows, by their lightness.
+  assert.equal(await fixture.locator('#maskshape').evaluate(el => getComputedStyle(el).fill), 'rgb(255, 255, 255)', 'A mask keeps its colors');
   // Partner logos a page shows only in grays stay visible as grays.
   await fixture.locator('#graymark1').scrollIntoViewIfNeeded();
   for (const i of [1, 2, 3]) {
