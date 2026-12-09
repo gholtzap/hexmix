@@ -36,7 +36,7 @@ async function contrasts(page: Page) {
     const surface = (el: Element | null) => { for (let n = el; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.backgroundImage !== 'none') return null; const m = s.backgroundColor.match(/[\d.]+/g); if (m && (m[3] === undefined || +m[3] > 0.5)) return s.backgroundColor; } return 'rgb(255,255,255)'; };
     const result: number[] = [];
     for (const el of Array.from(document.querySelectorAll('body *')).slice(0, 4000)) {
-      if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())) continue;
+      if (!Array.from(el.childNodes ?? []).some(n => n.nodeType === 3 && n.textContent!.trim())) continue;
       const r = el.getBoundingClientRect(); if (!r.width || r.bottom < 0 || r.top > innerHeight) continue;
       const bg = surface(el); if (!bg) continue;
       result.push(ratio(getComputedStyle(el).color, bg));

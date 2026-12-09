@@ -696,6 +696,21 @@ function tones(): [RGBA, RGBA, RGBA] {
 const images = createImages({
   mapColors,
   surfaceOf: surfaceColors,
+  pictureUnder(el) {
+    const picture = pictureUnder(el);
+    if (!picture) return null;
+    // The pictures' places were read when the page was scanned; the page may have moved since.
+    const box = el.getBoundingClientRect(), under = picture.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    if (x < under.left || x > under.right || y < under.top || y > under.bottom) return null;
+    if (picture instanceof HTMLVideoElement) return "video";
+    const image = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+    if (image instanceof HTMLImageElement) return image.currentSrc || null;
+    if (picture.matches(pictureSelector)) return null;
+    const url = coverURL(getComputedStyle(picture));
+    if (!url) return null;
+    try { return new URL(images.originalOf(url), document.baseURI).href; } catch { return null; }
+  },
   refresh: () => { if (applied) void rescan(); },
   value: (value, prop, map = mapColor) => withURLs(null, false, () => visit(value, prop, map)),
   style: (style, map = mapColor) => withURLs(null, false, () => eachDeclaration(style, (prop, value) => {

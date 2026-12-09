@@ -30,6 +30,8 @@ export type ImageHost = {
   refresh(): void;
   /** The color an element is drawn on, as the page had it and as it is now. */
   surfaceOf(el: Element): Surface | null;
+  /** The picture drawn under an element, like a hero photo under a logo: "video" for a video, or its address. */
+  pictureUnder(el: Element): string | null;
 };
 
 /** The color under something drawn, before the palette and after. */
@@ -926,6 +928,13 @@ export function createImages(host: ImageHost) {
         blobImages.set(url, new WeakRef(el));
         if (blobImages.size > maxSources) blobImages.delete(blobImages.keys().next().value!);
       }
+      // A logo on a photo was drawn for that photo, which keeps its colors; it keeps its own, as text there does.
+      if (el instanceof HTMLImageElement && !pageContent.has(el) && (await onPhoto(el))) {
+        if (run !== generation || !active) return;
+        restore(el);
+        hide(el);
+        return;
+      }
       // An image is often see-through, like a logo on a header, and drawn on what's under it. A
       // picture from CSS shares its copy with the page's rules, which are the same everywhere.
       const done = await result(url, "element", el instanceof HTMLImageElement && !pageContent.has(el) ? host.surfaceOf(el) : null, grayed(el));
@@ -943,6 +952,16 @@ export function createImages(host: ImageHost) {
     } finally {
       if (waiting.get(el) === run) waiting.delete(el);
     }
+  }
+
+  /** Whether an image is drawn on a photo or a video, which keep their colors. */
+  async function onPhoto(el: Element) {
+    const under = host.pictureUnder(el);
+    if (!under) return false;
+    if (under === "video") return true;
+    const found = await source(bare(under)).catch(() => null);
+    if (found?.kind === "unreadable") return /\.jpe?g(\?|#|$)/i.test(under);
+    return found?.kind === "raster" && !found.graphic;
   }
 
   const visible = (el: Element) => {
