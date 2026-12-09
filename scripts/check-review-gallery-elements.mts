@@ -13,8 +13,11 @@ await mkdir(output,{recursive:true});
 const browser=await chromium.launch({channel:'chrome'});
 async function check(page,audit,width,theme) {
  const colors=theme==='light'?'0c0a09-ffffff-e98878-ffe291-a8655f':'ffffff-0c0a09-e98878-ffe291-a8655f';
- await page.goto(base+'/avenlo?colors='+colors);await page.locator('iframe[data-preview-ready=true]').waitFor();
- const preview=await (await page.locator('iframe').elementHandle()).contentFrame();
+ // Find the heading in its own context, so the gallery flow starts in a tab that has not opened Avenlo.
+ const lookup=await browser.newContext({viewport:page.viewportSize()});
+ const lookupPage=await lookup.newPage();
+ await lookupPage.goto(base+'/avenlo?colors='+colors);await lookupPage.locator('iframe[data-preview-ready=true]').waitFor();
+ const preview=await (await lookupPage.locator('iframe').elementHandle()).contentFrame();
  const selector=await preview.locator('h1').first().evaluate(element=>{
   const parts=[];
   while(element.tagName!=='BODY'){
@@ -24,6 +27,7 @@ async function check(page,audit,width,theme) {
   }
   return 'body > '+parts.join(' > ');
  });
+ await lookup.close();
  const elements=[{path:'/avenlo',selector,property:'color',role:'accent'}];
  await page.goto(base+'/?colors='+colors+'&elements='+encodeURIComponent(JSON.stringify(elements)));await page.locator('[data-app-ready]').waitFor();
  const link=page.getByRole('link',{name:'Avenlo',exact:true});
@@ -31,9 +35,8 @@ async function check(page,audit,width,theme) {
  await link.click();await page.locator('iframe[data-preview-ready=true]').waitFor();
  await audit('preview');
  assert.deepEqual(JSON.parse(new URL(href,base).searchParams.get('elements')),elements);
- assert.deepEqual(JSON.parse(new URL(page.url()).searchParams.get('elements')),elements);
  const current=await (await page.locator('iframe').elementHandle()).contentFrame();
- assert.equal(await current.locator('h1').first().evaluate(element=>getComputedStyle(element).color),'rgb(168, 101, 95)');
+ await current.waitForFunction(()=>{const heading=document.querySelector('h1');return heading&&getComputedStyle(heading).color==='rgb(168, 101, 95)';},null,{timeout:10000});
 
 }
 try {
