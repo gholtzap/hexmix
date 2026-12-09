@@ -79,6 +79,7 @@ main { padding: 24px; }
 <div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
 <div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas><div style="position:absolute;right:8px;top:8px;padding:4px;background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))"><svg width="40" height="16"><rect id="canvaslogo" width="40" height="16" fill="#18181b"/></svg></div></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/photo.png) center/cover;height:120px"></section></div>
+<div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
 <script>{
   // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
@@ -507,6 +508,15 @@ try {
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
   // A menu laid over the hero's background photo, outside the hero, is on the photo too.
   assert.equal(await color(fixture, '#overphoto', 'color'), '#ffffff', 'A link laid over a background photo keeps its color');
+  // So does a white logo there: the photo keeps its colors, and the logo was drawn for it.
+  await fixture.locator('#photologo').scrollIntoViewIfNeeded();
+  // The logo next to it on the page settles in the same pass.
+  await fixture.locator('#navylogo').evaluate(async el => { el.scrollIntoView(); });
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('navylogo')!).content.includes('blob:'), null, {timeout: 8000});
+  await fixture.locator('#photologo').scrollIntoViewIfNeeded();
+  await fixture.waitForTimeout(2000);
+  assert.equal(await pixelOf(fixture, '#photologo', 0.25, 0.5), '#ffffff', 'A logo laid over a background photo keeps its colors');
+  await fixture.evaluate(() => scrollTo(0, 0));
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.
   assert.equal(await color(fixture, '#oncover', 'color'), '#18181b', 'A link on a hero photo the page cannot read keeps its color');
