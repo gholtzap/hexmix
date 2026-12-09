@@ -375,6 +375,7 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
 const tintedPage = `<!doctype html><html lang="en"><head><title>Verification</title></head><body style="margin:0;background:#fff1e5;color:#33302e;font:16px system-ui;padding:24px"><h1 style="color:#000000">Financial Daily</h1><h2>Security verification</h2><p id="tintedtext">Reviewing the security of your connection. For help visit <a href="#" style="color:#0d7680">help.example.com</a>.</p><div id="tintedbox" style="background:#f2dfce;padding:24px;width:700px;color:#4d4845">The following information can help our support team.</div></body></html>`;
+const controlsPage = `<!doctype html><html lang="en"><head><title>Controls</title><style>:root{accent-color:#2563eb}</style></head><body style="margin:0;background:#ffffff;color:#111827;font:16px system-ui;padding:24px"><p><input id="rng" type="range" value="30"> <progress id="prog" value="60" max="100"></progress> <label><input id="check" type="checkbox" checked> Remember me</label></p><p><a href="#" style="display:inline-block;background:#2563eb;color:#ffffff;padding:10px 16px">Get started</a></p></body></html>`;
 const badgesPage = `<!doctype html><html lang="en"><head><title>Badges</title><style>.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}</style></head><body style="margin:0;background:#ffffff;color:#111827;font:16px system-ui;padding:24px"><p><span id="okbadge" class="badge" style="background:#dcfce7;color:#166534">Passing</span> <span id="warnbadge" class="badge" style="background:#fef9c3;color:#854d0e">Flaky</span> <span id="errbadge" class="badge" style="background:#fee2e2;color:#991b1b">Failing</span></p><div id="callout" style="background:#eef8f0;border:1px solid #bfe3c6;padding:20px;width:700px;color:#111827">Baseline: widely available across browsers.</div><p><a href="#" style="display:inline-block;background:#1a7f37;color:#ffffff;padding:16px 32px;font-size:20px">Get started</a></p><p>Search results with <mark id="hit" style="background:#fff3a3">highlighted words</mark> in them.</p><div style="height:6000px"></div></body></html>`;
 const navyPage = `<!doctype html><html lang="en"><head><title>Navy</title></head><body style="margin:0;background:#0b1d3a;color:#e8eef7;font:16px system-ui;padding:24px"><h1 style="color:#ffffff">Navy Company</h1><p>Plain words on a navy page.</p><div id="navypanel" style="background:#13284d;padding:24px;width:700px">A panel a shade lighter than the page.</div><a id="navybutton" href="#" style="display:inline-block;margin-top:16px;background:#ffb000;color:#0b1d3a;padding:10px 16px">Get started</a></body></html>`;
 const underlinePage = `<!doctype html><html lang="en"><head><title>News</title></head><body style="margin:0;background:#ffffff;color:#000000;font:18px system-ui;padding:24px"><div style="background:#a31f34;color:#ffffff;height:160px;padding:24px">Institute news</div><a href="#" style="display:inline-block;background:#ff1423;color:#ffffff;padding:10px 16px">Search</a><p>Like Plutarch's <a id="underlink" href="#" style="color:#000000;text-decoration:none;background-image:linear-gradient(rgba(0,0,0,0) calc(100% - 2px), #ff1423 0)">Ship of Theseus</a>, the network is rebuilt.</p></body></html>`;
@@ -450,6 +451,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
     if (req.url === '/carousel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(carouselPage); }
+    if (req.url === '/controls') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(controlsPage); }
     if (req.url === '/badges') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(badgesPage); }
     if (req.url === '/navy') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(navyPage); }
     // A deep purple page is tinted more strongly, though it is as dark.
@@ -1539,6 +1541,26 @@ try {
     await dockOf(tinted).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(tinted).waitFor({state: 'detached'});
     await tinted.close();
+  }
+  // On a light palette, sliders, progress bars and checkboxes keep light tracks and boxes: Chrome
+  // draws those dark when the accent color is light next to white.
+  {
+    const controls = await context.newPage();
+    controls.on('pageerror', e => errors.push(e.message));
+    await controls.goto(`${site.url}/controls`);
+    await openDock(context, controls);
+    await dockOf(controls).getByRole('button', {name: /^Browse palettes/}).click();
+    await dockOf(controls).getByRole('button', {name: 'Apply Garden party'}).click();
+    await controls.waitForTimeout(1500);
+    for (const sel of ['#rng', '#prog', '#check']) {
+      const accent = await color(controls, sel, 'accent-color');
+      assert(ratio(accent, '#ffffff') >= 3.7, `A control's accent is dark enough for light tracks on a light palette: ${sel} ${accent}`);
+    }
+    await dockOf(controls).getByRole('button', {name: 'Apply Blue hour'}).click();
+    await controls.waitForTimeout(300);
+    await dockOf(controls).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(controls).waitFor({state: 'detached'});
+    await controls.close();
   }
   // A small pale yellow tag and highlight stay light tints like their sibling tags, not dark blocks.
   {
