@@ -333,6 +333,7 @@ const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta na
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 // A gray page whose only color is its logo.
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
+const thirdButtonPage = `<!doctype html><html lang="en"><head><title>Third</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#dc2626;color:#ffffff;height:300px;padding:24px">Sale</section><section style="background:#16a34a;color:#ffffff;height:200px;padding:24px">Fresh</section><p>Plain text on a white page. <a id="thirdbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></p></body></html>`;
 const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title><style>.mark { content: url("/img/logo.svg?day"); } .night .mark, .badge { content: url("/img/flat.png?night"); }</style></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p><img class="mark" id="mark" src="/img/white.png?mark" width="64" height="64" alt=""><img class="badge" src="/img/white.png?badge" width="16" height="16" alt=""></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
@@ -389,6 +390,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/videohero') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(videoHeroPage); }
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
+    if (req.url === '/thirdbutton') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(thirdButtonPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
@@ -1266,6 +1268,20 @@ try {
     await dockOf(pale).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(pale).waitFor({state: 'detached'});
     await pale.close();
+  }
+  // A filled button whose color maps close to the page's keeps standing out from the page.
+  {
+    const third = await context.newPage();
+    third.on('pageerror', e => errors.push(e.message));
+    await third.goto(`${site.url}/thirdbutton`);
+    await openDock(context, third);
+    await third.waitForFunction(() => getComputedStyle(document.getElementById('thirdbutton')!).backgroundColor !== 'rgb(22, 106, 234)', null, {timeout: 8000});
+    await third.waitForTimeout(300);
+    const [button, label, page] = [await color(third, '#thirdbutton'), await color(third, '#thirdbutton', 'color'), await color(third, 'body')];
+    assert(ratio(button, page) >= 2.5 && ratio(label, button) >= 4.5, `A button stands out from the page, with a readable label: ${label} on ${button} on ${page}`);
+    await dockOf(third).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(third).waitFor({state: 'detached'});
+    await third.close();
   }
   // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
   {
