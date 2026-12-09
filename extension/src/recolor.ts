@@ -1056,6 +1056,8 @@ function fixColors(el: Element) {
 function keepButton(el: Element, original: Original | undefined) {
   const before = parseColor(original?.colors["background-color"] ?? "");
   if (!before || before.a < 0.99 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
+  // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
+  if (pictureUnder(el, true)) return;
   const now = parseColor(getComputedStyle(el).backgroundColor);
   const surface = surfaceColors(el);
   if (!now || !surface) return;
