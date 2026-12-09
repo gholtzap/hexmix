@@ -313,6 +313,9 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c05030'; c.fillRect(0, 0, 40, 40);</script>
 </body></html>`;
 // A plain page for checking the dock's own interface.
+// A page a dialog holds in place: its body is fixed while the dialog is open, so the page scrolls no
+// further than the window, and a large dark band in it covers most of that.
+const lockedPage = `<!doctype html><html lang="en"><head><title>Locked</title></head><body style="position:fixed;width:100%;margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><main style="padding:24px"><h1>Top stories</h1><p>Plain text on a white page.</p></main><section style="background:#111111;color:#ffffff;height:900px;padding:24px"><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2></section><div style="height:2400px">More stories</div><div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="position:fixed;left:30%;top:30%;background:#ffffff;padding:24px">Legal terms</div></div></body></html>`;
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 // A gray page whose only color is its logo.
@@ -368,6 +371,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
       res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
       return res.end(cspPage);
     }
+    if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
@@ -1151,6 +1155,21 @@ try {
     await dockOf(gray).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(gray).waitFor({state: 'detached'});
     await gray.close();
+  }
+  // A page held in place by an open dialog keeps its white background as the page's, though a dark band covers
+  // most of the window.
+  {
+    const locked = await context.newPage();
+    locked.on('pageerror', e => errors.push(e.message));
+    await locked.goto(`${site.url}/locked`);
+    await openDock(context, locked);
+    await locked.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 8000});
+    near(await color(locked, 'body'), blueHour.background, 'A page held in place by a dialog', 6);
+    // The backdrop dimming the page behind the dialog stays a see-through black.
+    assert.equal(await locked.locator('#backdrop').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0.4)', 'A dialog backdrop stays dark');
+    await dockOf(locked).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(locked).waitFor({state: 'detached'});
+    await locked.close();
   }
   // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
   {
