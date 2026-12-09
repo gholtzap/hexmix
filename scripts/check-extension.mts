@@ -250,6 +250,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <span class="btn">Brand</span>
 <img id="logo" src="/img/logo.svg" width="100" height="40" alt="Logo">
 <img id="flat" src="/img/flat.png" width="64" height="64" alt="">
+<img id="imagemap" src="/img/flat.png?imagemap" usemap="#regions" width="64" height="64" alt=""><map name="regions"><area shape="rect" coords="0,0,32,64" href="#" alt="West"></map>
 <div id="menu" class="menu"></div>
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
@@ -1052,6 +1053,9 @@ try {
   await recolored('#flat');
   near(await pixelOf(pics, '#flat', 0.2, 0.5), palette.primary, 'Flat PNG brand color', 6);
   near(await pixelOf(pics, '#flat', 0.9, 0.5), palette.background, 'Flat PNG white', 6);
+  // An image map, like a weather map with clickable regions, keeps the colors that tell its regions apart.
+  near(await pixelOf(pics, '#imagemap', 0.9, 0.5), '#ffffff', 'An image map keeps its white', 6);
+  assert.equal(await pics.locator('#imagemap').evaluate(el => getComputedStyle(el).content), 'normal', 'An image map keeps its own picture');
   assert.equal(await pics.locator('#flat').evaluate(async (el: HTMLImageElement) => { const img = new Image(); img.src = getComputedStyle(el).content.match(/url\("([^"]+)/)![1]; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!; c.drawImage(img, 0, 0); return c.getImageData(1, 1, 1, 1).data[3]; }), 0, 'Transparent pixels stay transparent');
   // Responsive images: the picture the browser chose is recolored, and the page's own addresses stay,
   // so its scripts still read them.

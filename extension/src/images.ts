@@ -788,6 +788,8 @@ export function createImages(host: ImageHost) {
       return;
     }
     if (el instanceof HTMLCanvasElement) return tone(el, true);
+    // An image map, like a weather map with clickable regions, is read by its colors, as a photo is.
+    if (el instanceof HTMLImageElement && el.useMap) return tone(el, true);
     // A video's poster and frames are toned together.
     if (el instanceof HTMLVideoElement) return tone(el, true);
     if (el.localName === "use" && !externalUse(el)) return;
