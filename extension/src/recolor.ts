@@ -9,7 +9,8 @@ import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHsl
 import { createImages, imageAttributes, keepVisible, type Surface } from "./images.ts";
 
 type Overrides = Record<string, Role>;
-type Stat = { color: RGBA; area: number; text: number };
+/** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
+type Stat = { color: RGBA; area: number; text: number; panel?: boolean };
 type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>> };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
@@ -597,6 +598,8 @@ async function scan() {
       pictures.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
     }
     record(parseColor(style.backgroundColor), area * boost);
+    const fill = parseColor(style.backgroundColor);
+    if (fill && fill.a > 0.5 && Math.min(rect.width, rect.height) >= 100 && area >= 40000) stats.get(hex(fill))!.panel = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
     if (style.backgroundImage !== "none") {
@@ -661,9 +664,10 @@ function buildModel() {
   }
 
   const target = Object.fromEntries(Object.entries(palette!).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
-  // Barely tinted colors covering a large part of the page, like a pale blue panel holding white cards.
+  // Barely tinted colors covering a large part of the page, like a pale blue panel holding white cards,
+  // or filling one large box, like a cookie banner floating over a long page.
   const total = entries.reduce((sum, s) => sum + s.area, 0);
-  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && s.area >= total * 0.03; }).map((s) => hex(s.color)));
+  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && (s.area >= total * 0.03 || s.panel); }).map((s) => hex(s.color)));
   model = { bg: toOklch(bg.color), text: toOklch(text.color), clusters, target, panels };
   mapped.clear();
   produced.clear();
