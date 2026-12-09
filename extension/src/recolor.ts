@@ -490,11 +490,25 @@ function canvasNow() {
 /**
  * The text an element draws in its own color. Text put into a component's slot is drawn in the
  * slot's color, from inside the component, so it counts for the slot and not for the element.
+ * So does text its ::before and ::after boxes draw, like an icon font's glyph.
  */
 const textOf = (el: Element) => {
   const nodes = el instanceof HTMLSlotElement ? el.assignedNodes({ flatten: true }) : Array.from(el.childNodes).filter((node) => !(node as Text).assignedSlot);
-  return nodes.filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent!.trim()).join(" ").trim();
+  const own = nodes.filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent!.trim()).join(" ").trim();
+  return own || generatedText(el);
 };
+
+function generatedText(el: Element) {
+  if (!(el instanceof HTMLElement)) return "";
+  let text = "";
+  for (const layer of ["::before", "::after"]) {
+    const style = getComputedStyle(el, layer);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const quoted = style.content.match(/^"((?:[^"\\]|\\.)*)"$/);
+    if (quoted?.[1].trim()) text += " " + quoted[1].trim();
+  }
+  return text.trim();
+}
 const hasText = (el: Element) => !!textOf(el);
 
 const shaping = (el: Element) => el instanceof SVGElement && !!el.closest("mask, clipPath");
