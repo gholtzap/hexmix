@@ -305,10 +305,11 @@ function visualParent(node: Element): Element | null {
 }
 
 /**
- * The color text is drawn on. Gradients count as the average of their colors over the
- * background color; a picture filling the box makes the surface unknown (null).
+ * The color text is drawn on. A linear gradient counts as its color at the given point, such as
+ * the middle of the text; other gradients count as the average of their colors. Both are over the
+ * background color. A picture filling the box makes the surface unknown (null).
  */
-function effectiveBackground(el: Element | null): RGBA | null {
+function effectiveBackground(el: Element | null, at?: { x: number; y: number }): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
     const style = getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
@@ -326,7 +327,9 @@ function effectiveBackground(el: Element | null): RGBA | null {
       }
       const stops: RGBA[] = [];
       visit(style.backgroundImage, "x", (c) => (stops.push(c), null));
-      const under = base && base.a > 0.5 ? base : stops.some((c) => c.a > 0.5) ? effectiveBackground(visualParent(node)) : null;
+      const under = base && base.a > 0.5 ? base : stops.some((c) => c.a > 0.5) ? effectiveBackground(visualParent(node), at) : null;
+      const there = at && under ? linearAt(style, node.getBoundingClientRect(), at) : null;
+      if (there) return { r: under!.r + (there.r - under!.r) * there.a, g: under!.g + (there.g - under!.g) * there.a, b: under!.b + (there.b - under!.b) * there.a, a: 1 };
       if (stops.length && under) {
         const over = (c: RGBA, ch: "r" | "g" | "b") => under[ch] + (c[ch] - under[ch]) * c.a;
         const average = (ch: "r" | "g" | "b") => stops.reduce((sum, c) => sum + over(c, ch), 0) / stops.length;
@@ -338,6 +341,73 @@ function effectiveBackground(el: Element | null): RGBA | null {
     if (base && base.a > 0.5) return base;
   }
   return canvasNow();
+}
+
+/**
+ * The color of a box's linear gradient at a point on the screen, or null when the background is
+ * anything else: several layers, a sized or repeating gradient, or one the color can't be read from.
+ */
+function linearAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: number }): RGBA | null {
+  const image = style.backgroundImage;
+  const inner = image.match(/^linear-gradient\((.*)\)$/)?.[1];
+  if (!inner || !/^auto( auto)?$/.test(style.backgroundSize) || style.backgroundAttachment === "fixed") return null;
+  const args: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === "(") depth++;
+    else if (inner[i] === ")") depth--;
+    else if (inner[i] === "," && depth === 0) { args.push(inner.slice(start, i).trim()); start = i + 1; }
+  }
+  args.push(inner.slice(start).trim());
+  // The direction, as a unit vector on the screen; the default runs top to bottom.
+  const w = box.width, h = box.height;
+  let dx = 0, dy = 1;
+  const first = args[0];
+  const angle = first.match(/^(-?[\d.]+)(deg|turn|rad|grad)$/);
+  if (angle) {
+    const turns = { deg: 1 / 360, turn: 1, rad: 1 / (2 * Math.PI), grad: 1 / 400 }[angle[2] as "deg"] * parseFloat(angle[1]);
+    dx = Math.sin(turns * 2 * Math.PI); dy = -Math.cos(turns * 2 * Math.PI);
+    args.shift();
+  } else if (first.startsWith("to ")) {
+    const sx = /right/.test(first) ? 1 : /left/.test(first) ? -1 : 0, sy = /bottom/.test(first) ? 1 : /top/.test(first) ? -1 : 0;
+    // Toward a corner, the gradient runs at right angles to the other diagonal.
+    [dx, dy] = sx && sy ? [sx * h, sy * w] : [sx, sy];
+    const n = Math.hypot(dx, dy) || 1;
+    dx /= n; dy /= n;
+    args.shift();
+  }
+  const length = Math.abs(w * dx) + Math.abs(h * dy);
+  if (!length) return null;
+  const t = ((at.x - (box.left + w / 2)) * dx + (at.y - (box.top + h / 2)) * dy) / length + 0.5;
+  // Stops, each with a color and up to two positions along the line, as fractions.
+  const stops: { color: RGBA; pos: number | null }[] = [];
+  for (const arg of args) {
+    const color = arg.match(/^([a-z-]+\([^)]*\)|#[\da-f]+|[a-z]+)\s*(.*)$/i);
+    const parsed = color && parseColor(color[1]);
+    if (!parsed) return null;
+    const positions = color![2].split(/\s+/).filter(Boolean).map((p) => (p.endsWith("%") ? parseFloat(p) / 100 : p.endsWith("px") ? parseFloat(p) / length : NaN));
+    if (positions.some(Number.isNaN)) return null;
+    if (!positions.length) stops.push({ color: parsed, pos: null });
+    for (const pos of positions) stops.push({ color: parsed, pos });
+  }
+  if (stops.length < 2) return null;
+  // Stops without a position spread out evenly between their neighbors, and none comes before one earlier.
+  stops[0].pos ??= 0;
+  stops[stops.length - 1].pos ??= 1;
+  for (let i = 1; i < stops.length; i++) {
+    if (stops[i].pos === null) {
+      let j = i;
+      while (stops[j].pos === null) j++;
+      const from = stops[i - 1].pos!, to = stops[j].pos!;
+      for (let k = i; k < j; k++) stops[k].pos = from + ((to - from) * (k - i + 1)) / (j - i + 1);
+    }
+    stops[i].pos = Math.max(stops[i].pos!, stops[i - 1].pos!);
+  }
+  const after = stops.findIndex((stop) => stop.pos! >= t);
+  if (after <= 0) return stops[after === 0 ? 0 : stops.length - 1].color;
+  const a = stops[after - 1], b = stops[after];
+  const f = b.pos! === a.pos! ? 1 : (t - a.pos!) / (b.pos! - a.pos!);
+  return mix(a.color, b.color, f, a.color.a + (b.color.a - a.color.a) * f);
 }
 
 /** The color of the page behind everything when the page sets none. */
@@ -997,7 +1067,8 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
 function fixContrast(el: Element, originalContrast = 4.5) {
   const fg = parseColor(getComputedStyle(el).color);
   if (!fg) return;
-  let bg = effectiveBackground(el);
+  const box = el.getBoundingClientRect();
+  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
   const picture = bg && pictureUnder(el);
   if (picture) {
     const seen = pictureColor(picture, el);
