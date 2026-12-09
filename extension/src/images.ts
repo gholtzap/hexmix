@@ -1662,6 +1662,9 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // of it, where a photo spreads over hundreds of shades.
   const rest = opaque - sorted[0].n;
   if (!shaded && rest >= opaque * 0.05 && sorted.slice(1, 48).reduce((sum, bin) => sum + bin.n, 0) < rest * 0.75) return null;
+  // A large picture that still shows hundreds of distinct colors when shrunk, like a sale banner with
+  // product photos on a flat color, is made of photos. A logo's few colors and their edges show far fewer.
+  if (!shaded && Math.min(bitmap.width, bitmap.height) >= 150 && bins.size >= 300) return null;
   // A large picture in many distinct hues, like a climate map or a chart, is read by its colors: its
   // regions and series would merge if they took a palette's few colors. Logos keep to a few hues.
   // Small regions count, as a map's rarer zones do.

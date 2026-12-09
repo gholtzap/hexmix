@@ -196,6 +196,8 @@ const zones: [number, number, number, number][] = [[230, 30, 30, 255], [245, 150
 const zonesPNG = png(200, 200, (x, y) => y < 40 ? [255, 255, 255, 255] : zones[Math.floor(x / 25)]);
 // A photo of a person on a wide plain backdrop, like an error page's.
 const backdropPhotoPNG = png(400, 200, (x, y) => x >= 170 && x < 250 && y >= 50 && y < 170 ? [Math.round(230 - (y - 50) * 1.2 + noise() / 4), Math.round(110 + (x - 170) * 0.8 + noise() / 4), Math.round(50 + (y - 50) * 0.5 + noise() / 4), 255] : [248, 249, 250, 255]);
+// A sale banner: a flat color with a product photo on it, mostly two colors with fine detail in many.
+const bannerPNG = png(400, 200, (x, y) => x >= 320 && x < 360 && y >= 40 && y < 100 ? [(x * 6) % 256, (y * 4) % 256, 140, 255] : x >= 200 && x < 320 && y >= 40 && y < 160 ? (x < 260 ? [245, 196, 0, 255] : [34, 34, 34, 255]) : [29, 107, 47, 255]);
 const shadedPNG = png(64, 64, (x, y) => inCircle(x, y) ? [20 + x * 1.5, 80 + y * 1.6, 235, 255].map(Math.round) as [number, number, number, number] : [0, 0, 0, 0]);
 const cutoutPNG = png(64, 64, (x, y) => inCircle(x, y) ? [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number] : [0, 0, 0, 0]);
 // An animated graphic: two frames, the second mirrored, each shown for 200ms, looping forever.
@@ -259,6 +261,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="imagemap" src="/img/flat.png?imagemap" usemap="#regions" width="64" height="64" alt=""><map name="regions"><area shape="rect" coords="0,0,32,64" href="#" alt="West"></map>
 <img id="zones" src="/img/zones.png" width="200" height="200" alt="Climate zones">
 <img id="backdropphoto" src="/img/backdrop.png" width="400" height="200" alt="">
+<img id="salebanner" src="/img/banner.png" width="400" height="200" alt="Up to 45% off tools">
 <div id="menu" class="menu"></div>
 <svg id="svgpic" width="64" height="64" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="64" height="64" xlink:href="/img/flat.png?xlink"/></svg>
 <img id="photo" src="/img/photo.png" width="96" height="64" alt="">
@@ -400,6 +403,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
+    if (path === '/img/banner.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(bannerPNG); }
     if (path === '/img/backdrop.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(backdropPhotoPNG); }
     if (path === '/img/zones.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(zonesPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
@@ -1084,6 +1088,10 @@ try {
   await pics.locator('#backdropphoto').scrollIntoViewIfNeeded();
   await pics.waitForTimeout(1500);
   assert.equal(await pics.locator('#backdropphoto').evaluate(el => getComputedStyle(el).content), 'normal', 'A photo on a plain backdrop keeps its own picture');
+  // So does a banner with product photos on a flat color.
+  await pics.locator('#salebanner').scrollIntoViewIfNeeded();
+  await pics.waitForTimeout(1500);
+  assert.equal(await pics.locator('#salebanner').evaluate(el => getComputedStyle(el).content), 'normal', 'A banner made of photos keeps its own picture');
   assert.equal(await pics.locator('#flat').evaluate(async (el: HTMLImageElement) => { const img = new Image(); img.src = getComputedStyle(el).content.match(/url\("([^"]+)/)![1]; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: 64, height: 64}).getContext('2d')!; c.drawImage(img, 0, 0); return c.getImageData(1, 1, 1, 1).data[3]; }), 0, 'Transparent pixels stay transparent');
   // Responsive images: the picture the browser chose is recolored, and the page's own addresses stay,
   // so its scripts still read them.
