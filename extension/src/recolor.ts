@@ -1143,7 +1143,7 @@ function pictureUnder(el: Element, layer = false): Element | null {
   let below: Element | null = null;
   for (const p of pictures) {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
-    if (p.el === el || p.el.contains(el) || el.contains(p.el)) continue;
+    if (p.el === el || p.el.contains(el) || el.contains(p.el) || !drawn(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
     if (below.contains(p.el) && (layer || !layerOver(p.el, el, rect))) return p.el;
   }
@@ -1169,6 +1169,13 @@ function boxBetween(el: Element): RGBA | null {
     return !original || keepsBackground(node) ? before : mapColor(before);
   }
   return null;
+}
+
+/** Whether a picture shows anything: an image with no source, or one that failed to load, draws nothing. */
+function drawn(picture: Element) {
+  const image = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+  if (image instanceof HTMLImageElement && (!image.currentSrc || (image.complete && !image.naturalWidth))) return false;
+  return picture.checkVisibility({ opacityProperty: true });
 }
 
 /**
