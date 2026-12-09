@@ -15,7 +15,7 @@ import {expectUI} from 'lintapple/playwright';
 // Runs inside the extension's service worker, where `chrome` exists.
 declare const chrome: any;
 import {quickPickPresets} from '../src/lib/palette.ts';
-import {keepApart} from '../extension/src/images.ts';
+import {keepApart, keepVisible} from '../extension/src/images.ts';
 import {presets} from '../src/lib/palette-presets.ts';
 
 const out = 'artifacts/extension';
@@ -530,6 +530,10 @@ try {
   const toHexColor = (c: {r: number; g: number; b: number}) => '#' + [c.r, c.g, c.b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
   const [greenField, greenLettering] = keepApart([rgb('#0058a3'), rgb('#ffdb00')], [rgb('#5f7d5f'), rgb('#6e8c6a')], [0.7, 0.3]).map(toHexColor);
   assert(ratio(greenField, greenLettering) >= 3 && luminance(greenLettering) > luminance(greenField), `Lettering moved to one color with its field is set apart again: ${greenLettering} on ${greenField}`);
+  // An orange logo on a white tile is under 3:1 but plainly visible; a palette turning it a pale tint of
+  // the tile's new color gets it back to where it was.
+  const paleLogo = toHexColor(keepVisible(rgb('#ff6116'), rgb('#e4e9d6'), {before: rgb('#f8f8f8'), after: rgb('#f3f6f0')}));
+  assert(ratio(paleLogo, '#f3f6f0') >= 2.5, `An orange logo on a white tile stays visible: ${paleLogo} on #f3f6f0`);
   // A very dark navy logo on a white header stays visible when the header turns dark, drawn inline too.
   const inlineNavy = await color(fixture, '#navyinline circle', 'fill');
   assert(ratio(inlineNavy, await color(fixture, '#logobar')) >= 3, `A dark inline logo stays visible on its header: ${inlineNavy} on ${await color(fixture, '#logobar')}`);
