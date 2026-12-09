@@ -1020,6 +1020,7 @@ function restyle(el: Element) {
   const now = parseColor(getComputedStyle(el).backgroundColor), then = parseColor(was);
   if (now && then && hex(now) === hex(then)) return;
   surfaces = new WeakMap();
+  photos = new WeakMap();
   for (const inner of Array.from(el.querySelectorAll("*")).slice(0, 400)) {
     if (inner instanceof SVGElement || hasText(inner)) fixElement(inner);
   }
@@ -1072,10 +1073,12 @@ function fixColors(el: Element) {
     const before = original ? parseColor(original.colors[prop]) : produced.has(hex(now)) ? null : now;
     if (!before || before.a === 0) continue;
     let expected = mapColor(before);
-    // A shape, like a logo drawn inline, stays visible on what it's drawn on.
+    // A shape, like a logo drawn inline, stays visible on what it's drawn on. On a photo, it keeps
+    // the color it was designed for, as text there does.
     if (svg && (prop === "fill" || prop === "stroke")) {
       const under = surfaceUnder(el);
-      if (under) expected = keepVisible(before, expected, under);
+      if (onPhoto(el)) expected = before;
+      else if (under) expected = keepVisible(before, expected, under);
     }
     if (hex(expected) !== hex(now)) setInline(el, prop, format(expected));
   }
@@ -1164,6 +1167,20 @@ function surfaceColors(el: Element): Surface | null {
 }
 
 let surfaces = new WeakMap<Element, Surface | null>();
+let photos = new WeakMap<Element, boolean>();
+/** Whether an SVG shape's drawing lies on a picture that isn't recolored, like a photo or a video. */
+function onPhoto(el: Element) {
+  let root = el;
+  while (root.parentElement instanceof SVGElement) root = root.parentElement;
+  if (!photos.has(root)) {
+    const picture = pictureUnder(root);
+    const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+    // A spot that can't be read, like one in a picture from another site, counts as the photo.
+    const seen = picture?.matches(pictureSelector) ? pictureColor(picture, root) : undefined;
+    photos.set(root, !!picture?.matches(pictureSelector) && (!seen || seen.a >= 0.5) && !(source && images.drawable(source)));
+  }
+  return photos.get(root)!;
+}
 /** The surface under an SVG shape: the one under its outermost <svg>, worked out once per drawing. */
 function surfaceUnder(el: Element) {
   let root = el;
@@ -1528,6 +1545,7 @@ function undo(keepReplacements: boolean) {
   ownInline.clear();
   processed = new WeakSet();
   surfaces = new WeakMap();
+  photos = new WeakMap();
   cssPending.length = 0;
   skippedURLs.length = 0;
   cssPendingElements.clear();
