@@ -1657,6 +1657,11 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
   if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
+  // A photo on a wide flat backdrop, like a cut-out of a person on a plain error page, passes that
+  // count on its backdrop alone. Apart from the backdrop, a logo's few colors still cover nearly all
+  // of it, where a photo spreads over hundreds of shades.
+  const rest = opaque - sorted[0].n;
+  if (!shaded && rest >= opaque * 0.05 && sorted.slice(1, 48).reduce((sum, bin) => sum + bin.n, 0) < rest * 0.75) return null;
   // A large picture in many distinct hues, like a climate map or a chart, is read by its colors: its
   // regions and series would merge if they took a palette's few colors. Logos keep to a few hues.
   // Small regions count, as a map's rarer zones do.
