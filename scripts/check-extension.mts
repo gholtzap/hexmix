@@ -56,6 +56,7 @@ main { padding: 24px; }
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
 <iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe>
 <div style="background:url(/photo.png) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
+<div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="/img/lightphoto.png"><span id="onlightphoto" style="position:absolute;left:16px;top:24px;color:#fff;font-size:24px">Headline on a bright photo</span></div>
 <p><a id="iconlink" href="#" style="color:#1d4ed8;background:url(/icon.png) right center no-repeat;padding-right:16px">Link with an icon</a></p>
 <div style="position:relative;width:300px"><video width="300" height="100" style="display:block"></video><div id="scrim" style="position:absolute;inset:0;background:linear-gradient(90deg, #000, transparent)"></div><span id="onvideo" style="position:absolute;left:16px;top:40px;color:#fff">Text on a video</span></div>
 <div id="dynamic" style="padding:4px">Colored by a script later</div>
@@ -113,6 +114,8 @@ const stripPNG = png(1, 40, (x, y) => [37, Math.round(99 - y), Math.round(235 - 
 let seed = 7;
 const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 60 - 30;
 const photoPNG = png(96, 64, (x, y) => [180 + noise() - x, 120 + noise() + y, 60 + noise() + x / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
+// A bright photo, like a sunlit wall, for a white headline set on it.
+const lightPhotoPNG = png(300, 80, (x, y) => [214 + noise() + (x % 37) / 3, 204 + noise() + (y % 11), 190 + noise() - (x % 23) / 2, 255].map(v => Math.max(0, Math.min(255, Math.round(v)))) as [number, number, number, number]);
 // A shaded icon (a circle shaded across both directions) and a photo cut out in the same circle.
 const inCircle = (x: number, y: number) => (x - 31.5) ** 2 + (y - 31.5) ** 2 <= 28 ** 2;
 // Line art on a dark square: a gray used enough to count as one of its colors, and a few lighter
@@ -297,6 +300,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/animated.png') { res.writeHead(200, {'content-type': 'application/octet-stream'}); return res.end(animatedPNG); }
     if (path === '/img/wide.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(widePNG); }
     if (path === '/img/huge.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(hugePNG); }
+    if (path === '/img/lightphoto.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(lightPhotoPNG); }
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
     if (path === '/img/stack.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(stackSVG); }
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
@@ -424,6 +428,7 @@ try {
   const onPicture = await color(fixture, '#onpicture', 'color');
   assert(ratio(onPicture, pictureNow) >= 4.5, `Text on a recolored picture is readable on it: ${onPicture} on ${pictureNow}`);
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
+  assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   assert.match(await fixture.locator('#scrim').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(0, 0, 0\)/, 'A dark layer over a video stays dark');
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');

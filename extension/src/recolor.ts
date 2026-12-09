@@ -969,8 +969,11 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   const picture = bg && pictureUnder(el);
   if (picture) {
     const seen = pictureColor(picture, el);
-    // Where the picture can be read, its own color is the surface; transparent spots show the background.
-    if (seen) bg = { r: bg!.r + (seen.r - bg!.r) * seen.a, g: bg!.g + (seen.g - bg!.g) * seen.a, b: bg!.b + (seen.b - bg!.b) * seen.a, a: 1 };
+    const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+    // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.
+    if (seen && seen.a >= 0.5 && !(source && images.drawable(source))) bg = null;
+    // Where a recolored picture can be read, its own color is the surface; transparent spots show the background.
+    else if (seen) bg = { r: bg!.r + (seen.r - bg!.r) * seen.a, g: bg!.g + (seen.g - bg!.g) * seen.a, b: bg!.b + (seen.b - bg!.b) * seen.a, a: 1 };
     // A picture the page can't read is taken to be solid when it's a video, or an image that is a
     // JPEG or fills the text's surface, or when the text was hard to read on its background alone.
     // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
