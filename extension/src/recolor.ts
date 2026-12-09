@@ -56,7 +56,7 @@ let palette: Palette | null = null;
 let overrides: Overrides = {};
 let applied = false;
 let picking: (() => void) | null = null;
-let model: { bg: OKLCH; bgKey: string; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string> } | null = null;
+let model: { bg: OKLCH; bgKey: string; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string>; large: Set<string> } | null = null;
 const mapped = new Map<string, RGBA>();
 const produced = new Map<string, string>();
 const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
@@ -679,8 +679,9 @@ function buildModel() {
   // Barely tinted colors covering a large part of the page, like a pale blue panel holding white cards,
   // or filling one large box, like a cookie banner floating over a long page.
   const total = entries.reduce((sum, s) => sum + s.area, 0);
-  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && (s.area >= total * 0.03 || s.panel); }).map((s) => hex(s.color)));
-  model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels };
+  const large = new Set(entries.filter((s) => s.area >= total * 0.03 || s.panel).map((s) => hex(s.color)));
+  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && large.has(hex(s.color)); }).map((s) => hex(s.color)));
+  model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels, large };
   mapped.clear();
   produced.clear();
 }
@@ -709,7 +710,7 @@ function mapColor(color: RGBA): RGBA {
     else if (isNeutral(lch) || !clusters.length) {
       next = grayFor(lch.l);
     } else {
-      next = toCluster(lch, nearestCluster(clusters, lch)!, model!.panels.has(key));
+      next = toCluster(lch, nearestCluster(clusters, lch)!, model!.panels.has(key), model!.large.has(key));
     }
     mapped.set(key, next);
     produced.set(hex(next), key);
@@ -732,15 +733,18 @@ function grayFor(l: number) {
 }
 
 /** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
-function toCluster(lch: OKLCH, cluster: Cluster, panel = false) {
+function toCluster(lch: OKLCH, cluster: Cluster, panel = false, large = false) {
   const role = toOklch(model!.target[cluster.role]);
   // In a family led by a pale tint, like a large pale panel with only a thin stronger border, the pale
   // tints are tinted surfaces: they stay as close to the page as a gray would, with the role's hue,
   // instead of turning into the role's full color. The family's stronger colors, like a button's, still
   // take the role.
   // So is a large, barely tinted panel, like a pale blue one holding white cards on a page with a blue
-  // brand color: led by the brand color it would come out a bright block on a dark palette. A small
-  // pale tag stays a light tint behind its darker text.
+  // brand color: led by the brand color it would come out a bright block on a dark palette.
+  // But a family of only pale tints in small boxes, like a pale yellow tag or a search highlight, has
+  // nothing stronger to stand behind: it stays a light tint behind its text on any palette, like its
+  // sibling tags whose families are led by their text, instead of turning into a dark block.
+  if (lch.l >= 0.85 && cluster.rep.l >= 0.85 && !cluster.strong && !large && !panel) return fromOklch({ l: lch.l, c: Math.min(lch.c, role.c), h: role.h });
   const pale = lch.l >= 0.85 && (cluster.rep.l >= 0.85 || panel);
   // Those stronger colors are measured against the strongest of them, so a button takes the role's
   // own color instead of one as much darker than it as the button is darker than the pale tint.
@@ -770,7 +774,7 @@ function mapColors(colors: RGBA[], weights: number[]) {
     });
   return colors.map((color) => {
     const lch = toOklch(color);
-    return isNeutral(lch) || !local.length || overrides[hex(color)] ? mapColor(color) : { ...toCluster(lch, nearestCluster(local, lch)!), a: color.a };
+    return isNeutral(lch) || !local.length || overrides[hex(color)] ? mapColor(color) : { ...toCluster(lch, nearestCluster(local, lch)!, false, true), a: color.a };
   });
 }
 
