@@ -1044,7 +1044,23 @@ function fixColors(el: Element) {
   if (original && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
   }
+  keepButton(el, original);
   if (hasText(el)) fixContrast(el, original?.textContrast);
+}
+
+/**
+ * A filled button keeps standing out from what it's on. Its color family can map to a palette
+ * color close to the page's, like a blue button that turns a brown almost as dark as a dark page:
+ * the label stays readable, but the button itself disappears.
+ */
+function keepButton(el: Element, original: Original | undefined) {
+  const before = parseColor(original?.colors["background-color"] ?? "");
+  if (!before || before.a < 0.99 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
+  const now = parseColor(getComputedStyle(el).backgroundColor);
+  const surface = surfaceColors(el);
+  if (!now || !surface) return;
+  const next = keepVisible(before, now, surface);
+  if (hex(next) !== hex(now)) setInline(el, "background-color", format(next));
 }
 
 /**
