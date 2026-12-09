@@ -762,6 +762,16 @@ try {
   // CSS content can offer pictures for several screen densities; the one this screen uses is recolored, at its size.
   await recolored('#denseset');
   near(await pixelOf(pics, '#denseset', 0.2, 0.5), palette.primary, 'Image drawn from a CSS image set', 6);
+  // Zooming to 200% switches the image set to its 2x picture, which is recolored in turn.
+  const oneX = await pics.locator('#denseset').evaluate(el => getComputedStyle(el).content);
+  const cdp = await context.newCDPSession(pics);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 450, height: 450, deviceScaleFactor: 2, mobile: false});
+  await pics.waitForFunction(old => { const c = getComputedStyle(document.getElementById('denseset')!).content; return c.includes('blob:') && c !== old; }, oneX, {timeout: 8000})
+    .catch(() => { throw new Error('An image set’s picture for a denser screen is not recolored'); });
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await pics.waitForFunction(old => getComputedStyle(document.getElementById('denseset')!).content === old, oneX, {timeout: 8000})
+    .catch(() => { throw new Error('An image set’s 1x picture does not come back'); });
+  await cdp.detach();
   // A product photo on a plain background, saved as JPEG, stays a photo.
   await pics.waitForTimeout(1000);
   assert.equal(await pics.locator('#product').evaluate(el => getComputedStyle(el).content), 'normal', 'A product photo on a plain background is not recolored as a graphic');
