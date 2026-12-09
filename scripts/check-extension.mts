@@ -194,6 +194,23 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <img id="stack" src="/img/stack.svg#mark" width="40" height="40" alt=""><div id="stackbg" class="stackbg"></div>
 <img id="dense" class="dense" src="/img/white.png?dense" width="64" height="64" alt="">
 <img id="denseset" class="denseset" src="/img/white.png?denseset" width="64" height="64" alt="">
+<img id="product" width="100" height="100" alt="">
+<script>{
+  // A product photo on a plain white studio background, saved as JPEG.
+  const canvas = Object.assign(document.createElement('canvas'), {width: 200, height: 200}), x = canvas.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 200);
+  const shade = x.createRadialGradient(85, 80, 5, 100, 100, 70);
+  shade.addColorStop(0, '#8a9a5a'); shade.addColorStop(0.6, '#4d5a2a'); shade.addColorStop(1, '#262d12');
+  x.fillStyle = shade; x.beginPath(); x.ellipse(100, 105, 60, 80, 0, 0, Math.PI * 2); x.fill();
+  const image = x.getImageData(0, 0, 200, 200);
+  let seed = 7;
+  for (let i = 0; i < image.data.length; i += 4) {
+    if (image.data[i] > 240) continue;
+    for (let k = 0; k < 3; k++) { seed = (seed * 16807) % 2147483647; image.data[i + k] = Math.max(0, Math.min(255, image.data[i + k] + (seed / 2147483647) * 24 - 12)); }
+  }
+  x.putImageData(image, 0, 0);
+  canvas.toBlob(blob => { document.getElementById('product').src = URL.createObjectURL(blob); }, 'image/jpeg', 0.9);
+}</script>
 <img id="revoked" width="64" height="64" alt="">
 <script>fetch('/img/logo.svg?revoked').then(r => r.blob()).then(blob => {
   const img = document.getElementById('revoked'), url = URL.createObjectURL(blob);
@@ -731,6 +748,9 @@ try {
   // CSS content can offer pictures for several screen densities; the one this screen uses is recolored, at its size.
   await recolored('#denseset');
   near(await pixelOf(pics, '#denseset', 0.2, 0.5), palette.primary, 'Image drawn from a CSS image set', 6);
+  // A product photo on a plain background, saved as JPEG, stays a photo.
+  await pics.waitForTimeout(1000);
+  assert.equal(await pics.locator('#product').evaluate(el => getComputedStyle(el).content), 'normal', 'A product photo on a plain background is not recolored as a graphic');
   // A picture from a blob: URL the page let go of once it loaded is read from the image itself.
   await recolored('#revoked').catch(() => { throw new Error('A picture from a revoked blob: URL is not recolored'); });
   near(await pixelOf(pics, '#revoked', 0.1, 0.5), palette.primary, 'Revoked blob picture', 6);

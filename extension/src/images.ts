@@ -228,7 +228,7 @@ export function createImages(host: ImageHost) {
       if (!bitmap.width || !bitmap.height) return { kind: "skip" };
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
       // An animation is judged by its first frame.
-      const graphic = analyze(bitmap);
+      const graphic = analyze(bitmap, isLossy(head));
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
@@ -1362,6 +1362,14 @@ function isSVG(type: string, head: Uint8Array) {
 }
 
 /** Whether the file holds more than one frame: GIF, PNG (APNG), WebP and AVIF animations. */
+/** Whether a picture is in a format made for photos: JPEG, AVIF or HEIC, or WebP with lossy data. */
+function isLossy(head: Uint8Array) {
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return true;
+  const text = String.fromCharCode(...head.subarray(0, 64));
+  if (text.slice(4, 8) === "ftyp" && /^(avi[fs]|hei[cxms]|mif1)/.test(text.slice(8, 12))) return true;
+  return text.startsWith("RIFF") && text.slice(8, 12) === "WEBP" && text.includes("VP8 ");
+}
+
 function isAnimated(head: Uint8Array, bytes: Uint8Array) {
   const ascii = (at: number, length: number) => String.fromCharCode(...head.subarray(at, at + length));
   const has = (text: string, within = bytes) => {
@@ -1396,7 +1404,7 @@ function gifFrames(bytes: Uint8Array) {
  * Decides whether a picture is a flat-color graphic and finds its colors. Photos spread over
  * thousands of shades; logos, icons and illustrations use a few, plus anti-aliasing between them.
  */
-function analyze(bitmap: ImageBitmap): Graphic | null {
+function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   const scale = Math.min(1, 160 / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
   const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
@@ -1432,7 +1440,9 @@ function analyze(bitmap: ImageBitmap): Graphic | null {
   // background, changes smoothly, and keeps to a few hues, where a cut-out photo has texture and many hues.
   const families = hues.filter((n) => n > vivid * 0.05).length;
   const shaded = 1 - opaque / (data.length / 4) >= 0.1 && pairs > 0 && smoothPairs / pairs >= 0.9 && families <= 3;
-  if (covered < 0.85 && !shaded) return null;
+  // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
+  // few colors over most of its area, so in these formats a graphic must keep to even fewer.
+  if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {
