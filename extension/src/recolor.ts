@@ -56,7 +56,7 @@ let palette: Palette | null = null;
 let overrides: Overrides = {};
 let applied = false;
 let picking: (() => void) | null = null;
-let model: { bg: OKLCH; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string> } | null = null;
+let model: { bg: OKLCH; bgKey: string; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string> } | null = null;
 const mapped = new Map<string, RGBA>();
 const produced = new Map<string, string>();
 const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
@@ -639,7 +639,8 @@ function buildModel() {
   const heaviest = (list: Stat[], by: (s: Stat) => number) => list.reduce((best, s) => (by(s) > by(best) ? s : best), list[0]);
   const neutrals = entries.filter(neutral);
   const page = surface && stats!.get(hex(surface));
-  const bg = (page && neutral(page) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
+  // A page tinted a little, like a newspaper's salmon pink, is still the page's background.
+  const bg = (page && (neutral(page) || toOklch(page.color).c <= 0.07) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
   const texts = entries.filter((s) => s.text > 0 && s !== bg);
   const neutralTexts = texts.filter(neutral);
   const text = heaviest(neutralTexts.length ? neutralTexts : texts, (s) => s.text) ?? { color: parseColor(toOklch(bg.color).l > 0.5 ? "#000000" : "#ffffff")!, area: 0, text: 0 };
@@ -676,7 +677,7 @@ function buildModel() {
   // or filling one large box, like a cookie banner floating over a long page.
   const total = entries.reduce((sum, s) => sum + s.area, 0);
   const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && (s.area >= total * 0.03 || s.panel); }).map((s) => hex(s.color)));
-  model = { bg: toOklch(bg.color), text: toOklch(text.color), clusters, target, panels };
+  model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels };
   mapped.clear();
   produced.clear();
 }
@@ -698,6 +699,8 @@ function mapColor(color: RGBA): RGBA {
     const lch = toOklch(color);
     const override = overrides[key];
     if (override) next = target[override];
+    // The page's own background, even a tinted one, becomes the palette's.
+    else if (key === model!.bgKey) next = target.background;
     else if (isNeutral(lch) || !clusters.length) {
       next = grayFor(lch.l);
     } else {
