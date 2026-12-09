@@ -98,9 +98,19 @@ const watchers = new Set<(status: Status) => void>();
 
 // ---------- Reading the page ----------
 
+/** Custom properties a page keeps as bare channels, like `88, 204, 2`, and draws with rgb(var(--name)). */
+let rgbVariables = new Set<string>();
+
 function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): string {
   if (value.includes("light-dark(")) value = resolveLightDark(value);
   const custom = prop.startsWith("--");
+  if (custom && rgbVariables.has(prop)) {
+    const channels = value.trim().match(/^(\d{1,3})(\s*,\s*|\s+)(\d{1,3})\2(\d{1,3})$/);
+    if (channels && [channels[1], channels[3], channels[4]].every((c) => +c <= 255)) {
+      const next = fn({ r: +channels[1], g: +channels[3], b: +channels[4], a: 1 });
+      return next ? [next.r, next.g, next.b].map(Math.round).join(channels[2]) : value;
+    }
+  }
   if (custom) {
     const triplet = hslTriplet(value);
     if (triplet) {
@@ -462,7 +472,12 @@ async function scan() {
   stats = new Map();
   originals = new WeakMap();
   pictures = [];
-  for (const sheet of await readableSheets()) {
+  const sheets = await readableSheets();
+  rgbVariables = new Set();
+  for (const sheet of sheets) {
+    walkRules(sheet.cssRules, (style) => { for (const use of style.cssText.matchAll(/rgba?\(\s*var\(\s*(--[\w-]+)/g)) rgbVariables.add(use[1]); });
+  }
+  for (const sheet of sheets) {
     walkRules(sheet.cssRules, (style) => eachDeclaration(style, (prop, value) => { visit(value, prop, (color) => (record(color, 1), null)); }));
   }
   const html = getComputedStyle(document.documentElement), body = document.body && getComputedStyle(document.body);
