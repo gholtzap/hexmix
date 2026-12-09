@@ -83,6 +83,7 @@ main { padding: 24px; }
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/img/photo.png?overphoto) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="background:url(/img/photo.png?ancestor) center/cover;padding:8px"><img id="ancestorlogo" alt="Brand" width="80" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></section>
+<style>:root{--ink:#000000}#scrimcard::before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--ink),transparent 80%)}</style><div style="position:relative;width:400px;height:200px"><div id="scrimcard" style="position:absolute;inset:0;background:url(/img/photo.png?scrimcard) center/cover"></div><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff">Why bears hunt</h3></div>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
 <div id="brokenbg" style="background:#f1f1f1 url(/img/missing.jpg) center/cover;padding:8px"><p id="brokentext" style="color:#000;margin:0">We're working on it.</p></div>
 <section style="position:relative;height:80px;background:linear-gradient(135deg,#333333,#333333)"><div style="position:absolute;inset:0;background:url(/img/photo.png?btnhero) center/cover"></div><button id="photobtn" style="position:relative;margin:20px;background:#1ce783;color:#000;border:0;padding:8px 24px">Get both</button></section>
@@ -548,6 +549,11 @@ try {
   await fixture.locator('#ancestorlogo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1000);
   assert.equal(await pixelOf(fixture, '#ancestorlogo', 0.25, 0.5), '#ffffff', 'A logo in a box with a background photo keeps its colors');
+  // A gradient a photo draws over itself with ::before keeps its dark color under the white headline.
+  await fixture.locator('#scrimcard').scrollIntoViewIfNeeded();
+  await fixture.waitForTimeout(1000);
+  const scrimLayer = await fixture.locator('#scrimcard').evaluate(el => getComputedStyle(el, '::before').backgroundImage);
+  assert(scrimLayer.includes('rgb(0, 0, 0)'), `A photo's own gradient scrim keeps its color: ${scrimLayer}`);
   // Text on a box whose picture turns out not to be one is checked against the box's color.
   await fixture.locator('#brokenbg').scrollIntoViewIfNeeded();
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('brokentext')!).color !== 'rgb(0, 0, 0)', null, {timeout: 8000}).catch(() => {});
