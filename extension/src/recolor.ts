@@ -501,7 +501,9 @@ async function scan() {
     if (hasText(el)) {
       const size = parseFloat(style.fontSize);
       const fg = parseColor(style.color), bg = effectiveBackground(el);
-      record(fg, 0, textOf(el).length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
+      // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
+      // element shown only through its contents has no box of its own, but its text shows.
+      if (area || style.display === "contents") record(fg, 0, textOf(el).length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
       if (fg && bg) original.textContrast = contrast(hex(fg), hex(bg));
     }
   }
