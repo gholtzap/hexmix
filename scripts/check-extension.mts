@@ -83,6 +83,7 @@ main { padding: 24px; }
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/img/photo.png?overphoto) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="background:url(/img/photo.png?ancestor) center/cover;padding:8px"><img id="ancestorlogo" alt="Brand" width="80" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></section>
+<style>.playicon::before{content:"\\25B6"}</style><div style="position:relative;width:200px;height:120px"><img alt="" src="/img/photo.png?glyph" style="position:absolute;inset:0;width:100%;height:100%"><span id="photoglyph" class="playicon" aria-hidden="true" style="position:absolute;left:12px;top:12px;color:#ffffff;font-size:24px"></span></div>
 <style>:root{--ink:#000000}#scrimcard::before{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--ink),transparent 80%)}</style><div style="position:relative;width:400px;height:200px"><div id="scrimcard" style="position:absolute;inset:0;background:url(/img/photo.png?scrimcard) center/cover"></div><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff">Why bears hunt</h3></div>
 <style>#fadehero::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 30%,var(--ink))}</style><section id="fadehero" style="position:relative;width:400px;height:200px;background:#000000"><img alt="" src="/img/photo.png?fadehero" style="position:absolute;inset:0;width:100%;height:100%"><h3 style="position:absolute;left:16px;bottom:8px;margin:0;color:#ffffff;z-index:1">Space</h3></section>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
@@ -550,6 +551,11 @@ try {
   await fixture.locator('#ancestorlogo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1000);
   assert.equal(await pixelOf(fixture, '#ancestorlogo', 0.25, 0.5), '#ffffff', 'A logo in a box with a background photo keeps its colors');
+  // An icon font's glyph on a photo keeps its color, as text there does.
+  await fixture.locator('#photoglyph').scrollIntoViewIfNeeded();
+  await fixture.waitForTimeout(1000);
+  const glyph = toHex(await fixture.locator('#photoglyph').evaluate(el => getComputedStyle(el, '::before').color));
+  assert.equal(glyph, '#ffffff', 'An icon glyph laid over a photo keeps its color');
   // A gradient a photo draws over itself with ::before keeps its dark color under the white headline.
   await fixture.locator('#scrimcard').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1000);
