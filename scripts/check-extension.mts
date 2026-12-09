@@ -375,6 +375,7 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
 const tintedPage = `<!doctype html><html lang="en"><head><title>Verification</title></head><body style="margin:0;background:#fff1e5;color:#33302e;font:16px system-ui;padding:24px"><h1 style="color:#000000">Financial Daily</h1><h2>Security verification</h2><p id="tintedtext">Reviewing the security of your connection. For help visit <a href="#" style="color:#0d7680">help.example.com</a>.</p><div id="tintedbox" style="background:#f2dfce;padding:24px;width:700px;color:#4d4845">The following information can help our support team.</div></body></html>`;
+const badgesPage = `<!doctype html><html lang="en"><head><title>Badges</title><style>.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}</style></head><body style="margin:0;background:#ffffff;color:#111827;font:16px system-ui;padding:24px"><p><span id="okbadge" class="badge" style="background:#dcfce7;color:#166534">Passing</span> <span id="warnbadge" class="badge" style="background:#fef9c3;color:#854d0e">Flaky</span> <span id="errbadge" class="badge" style="background:#fee2e2;color:#991b1b">Failing</span></p><p>Search results with <mark id="hit" style="background:#fff3a3">highlighted words</mark> in them.</p></body></html>`;
 const navyPage = `<!doctype html><html lang="en"><head><title>Navy</title></head><body style="margin:0;background:#0b1d3a;color:#e8eef7;font:16px system-ui;padding:24px"><h1 style="color:#ffffff">Navy Company</h1><p>Plain words on a navy page.</p><div id="navypanel" style="background:#13284d;padding:24px;width:700px">A panel a shade lighter than the page.</div><a id="navybutton" href="#" style="display:inline-block;margin-top:16px;background:#ffb000;color:#0b1d3a;padding:10px 16px">Get started</a></body></html>`;
 const underlinePage = `<!doctype html><html lang="en"><head><title>News</title></head><body style="margin:0;background:#ffffff;color:#000000;font:18px system-ui;padding:24px"><div style="background:#a31f34;color:#ffffff;height:160px;padding:24px">Institute news</div><a href="#" style="display:inline-block;background:#ff1423;color:#ffffff;padding:10px 16px">Search</a><p>Like Plutarch's <a id="underlink" href="#" style="color:#000000;text-decoration:none;background-image:linear-gradient(rgba(0,0,0,0) calc(100% - 2px), #ff1423 0)">Ship of Theseus</a>, the network is rebuilt.</p></body></html>`;
 const floatBannerPage = `<!doctype html><html lang="en"><head><title>Questions</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui;padding:24px"><h1>Newest questions</h1><div style="background:#0a95ff;color:#ffffff;width:700px;height:200px;padding:24px">Ask a question</div><p style="color:#0a95ff">Browse all tags</p><div style="height:6000px"></div><div id="floatbanner" style="position:fixed;left:16px;bottom:16px;width:410px;height:180px;background:#edf5fd;padding:16px;box-sizing:border-box">By continuing to use this website, you agree we can store cookies.</div></body></html>`;
@@ -449,6 +450,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
     if (req.url === '/carousel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(carouselPage); }
+    if (req.url === '/badges') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(badgesPage); }
     if (req.url === '/navy') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(navyPage); }
     // A deep purple page is tinted more strongly, though it is as dark.
     if (req.url === '/purple') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(navyPage.replace('#0b1d3a', '#1e0b3a').replace('#13284d', '#2a1250')); }
@@ -1537,6 +1539,28 @@ try {
     await dockOf(tinted).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(tinted).waitFor({state: 'detached'});
     await tinted.close();
+  }
+  // A small pale yellow tag and highlight stay light tints like their sibling tags, not dark blocks.
+  {
+    const tags = await context.newPage();
+    tags.on('pageerror', e => errors.push(e.message));
+    await tags.goto(`${site.url}/badges`);
+    await openDock(context, tags);
+    await dockOf(tags).getByRole('button', {name: /^Browse palettes/}).click();
+    await dockOf(tags).getByRole('button', {name: 'Apply After hours'}).click();
+    await bodyIs(tags, palette.background);
+    await tags.waitForTimeout(1000);
+    const ok = await color(tags, '#okbadge');
+    for (const sel of ['#warnbadge', '#hit']) {
+      const bg = await color(tags, sel);
+      assert(lightness(bg) > 600, `A small pale tint stays light like its siblings: ${sel} ${bg}, beside ${ok}`);
+      assert(ratio(await color(tags, sel, 'color'), bg) >= 4.5, `Its text stays readable: ${sel}`);
+    }
+    await dockOf(tags).getByRole('button', {name: 'Apply Blue hour'}).click();
+    await tags.waitForTimeout(300);
+    await dockOf(tags).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(tags).waitFor({state: 'detached'});
+    await tags.close();
   }
   // On a navy or deep purple page, a panel a shade lighter stays a surface near the page instead of becoming a brand-colored block.
   for (const route of ['/navy', '/purple']) {
