@@ -10,7 +10,10 @@ import { createImages, imageAttributes, keepVisible, type Surface } from "./imag
 
 type Overrides = Record<string, Role>;
 type Stat = { color: RGBA; area: number; text: number };
-type Original = { colors: Record<string, string>; textContrast?: number };
+type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>> };
+/** A ::before or ::after box, and the background it is drawn with. */
+type Layer = "::before" | "::after";
+type Shade = { color: string; image: string };
 /** A hue family: its leading color, and in a family led by a pale tint, its strongest stronger color. */
 type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH };
 type Root = Document | ShadowRoot;
@@ -537,6 +540,10 @@ async function scan() {
     const colors: Record<string, string> = {};
     for (const prop of elementProps) colors[prop] = style.getPropertyValue(prop);
     const original: Original = { colors };
+    for (const layer of ["::before", "::after"] as const) {
+      const shade = tint(getComputedStyle(el, layer));
+      if (shade) (original.layers ??= {})[layer] = shade;
+    }
     originals.set(el, original);
     // Hidden elements keep their originals for later but don't count toward the page's colors, and
     // neither do the shapes of masks and clip paths, which are never seen.
@@ -1046,6 +1053,7 @@ function fixColors(el: Element) {
     if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) setInline(el, prop, expected);
   }
   keepScrim(el, original);
+  keepLayerScrims(el, original);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
@@ -1244,6 +1252,48 @@ function keepScrim(el: Element, original: Original | undefined) {
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
 }
 
+/** A see-through background drawn by a ::before or ::after box: a gradient or a partly see-through color. */
+function tint(style: CSSStyleDeclaration): Shade | null {
+  if (style.content === "none" || style.display === "none") return null;
+  const color = parseColor(style.backgroundColor), image = style.backgroundImage;
+  const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
+  return tinted ? { color: style.backgroundColor, image } : null;
+}
+
+/** Rules that put back the original backgrounds of ::before and ::after scrims, one sheet for each document or shadow root. */
+const layerSheets = new Map<Root, HTMLStyleElement>();
+const layerKept = new Map<Element, string>();
+let layerCount = 0;
+
+/**
+ * A ::before or ::after scrim drawn over a picture, like the dark gradient a photo card lays over
+ * its own photo under the headline, keeps its original colors as a box's own scrim does.
+ */
+function keepLayerScrims(el: Element, original: Original | undefined) {
+  if (!original?.layers || layerKept.has(el)) return;
+  const style = getComputedStyle(el);
+  if (!el.matches(pictureSelector) && !coverURL(style) && !pictureUnder(el, true)) return;
+  const rules: string[] = [];
+  const id = String(++layerCount);
+  for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
+    const now = getComputedStyle(el, layer);
+    if (now.backgroundColor === shade.color && now.backgroundImage === shade.image) continue;
+    rules.push(`[data-hexmix-layer="${id}"]${layer}{background-color:${shade.color}!important;background-image:${shade.image}!important}`);
+  }
+  if (!rules.length) return;
+  const root = el.getRootNode() as Root;
+  let sheet = layerSheets.get(root);
+  if (!sheet) {
+    sheet = Object.assign(document.createElement("style"), { textContent: "" });
+    sheet.setAttribute("data-hexmix-ui", "");
+    (root instanceof Document ? root.head ?? root.documentElement : root).append(sheet);
+    layerSheets.set(root, sheet);
+  }
+  sheet.textContent += rules.join("");
+  el.setAttribute("data-hexmix-layer", id);
+  layerKept.set(el, id);
+}
+
 function scrim(el: Element, original: Original) {
   const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
   const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
@@ -1408,6 +1458,10 @@ function withoutTransitions(task: () => void) {
 
 function undo(keepReplacements: boolean) {
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
+  for (const el of layerKept.keys()) el.removeAttribute("data-hexmix-layer");
+  layerKept.clear();
+  for (const sheet of layerSheets.values()) sheet.remove();
+  layerSheets.clear();
   variableEdits.length = 0;
   // Copies the page made since the last change still carry the extension's declarations.
   for (const root of roots()) root.querySelectorAll('[style*="important"]').forEach(unclone);
