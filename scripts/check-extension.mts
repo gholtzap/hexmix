@@ -55,7 +55,7 @@ main { padding: 24px; }
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
-<x-card></x-card> <x-closed></x-closed>
+<x-card></x-card> <x-closed></x-closed> <x-pill id="pill">Personal</x-pill>
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
 <iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe> <iframe id="inline" srcdoc="<body style='margin:0;background:#fff'><div id='fbtn' style='background:#2563eb;color:#fff;padding:8px'>Written in place</div></body>" width="200" height="60"></iframe>
@@ -78,6 +78,10 @@ many.innerHTML = '<i></i>'.repeat(12500);
 document.currentScript.before(many);
 const far = Object.assign(document.createElement('div'), {id: 'far', textContent: 'Far down a large page'}); far.style.background = '#2563eb'; far.style.color = '#fff';
 document.currentScript.before(far);
+// A component that colors the text put in it from its own stylesheet.
+customElements.define('x-pill', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<style>:host { display: inline-block; } .pill { background: #0f2c59; padding: 6px 12px; border-radius: 99px; } slot { color: #fff; }</style><span class="pill"><slot></slot></span>'; }
+});
 customElements.define('x-card', class extends HTMLElement {
   constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<style>.inner { background: #2563eb; color: #fff; padding: 8px; } .inner:hover { background: #1d4ed8; }</style><div class="inner">Inside a shadow root</div>'; }
 });</script>
@@ -503,6 +507,9 @@ try {
   assert(distance(insertedHover, '#1d4ed8') > 40 && lightness(insertedHover) < lightness(palette.primary), `Inserted hover rule is a darker primary: ${insertedHover}`);
   await fixture.mouse.move(1, 1);
 
+  // Text a component colors from inside its shadow root is checked in the color it's drawn in.
+  const [pillText, pillBg] = await fixture.locator('#pill').evaluate(el => [getComputedStyle(el.shadowRoot!.querySelector('slot')!).color, getComputedStyle(el.shadowRoot!.querySelector('.pill')!).backgroundColor]);
+  assert(ratio(toHex(pillText), toHex(pillBg)) >= 4.5, `Text put in a component stays readable: ${pillText} on ${pillBg}`);
   // Shadow DOM: the component's own styles and hover state.
   const inner = fixture.locator('x-card .inner');
   near(toHex(await inner.evaluate(el => getComputedStyle(el).backgroundColor)), palette.primary, 'Shadow root content');
