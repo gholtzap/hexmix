@@ -38,17 +38,20 @@ export type Surface = { before: RGBA; after: RGBA };
 /**
  * A color drawn on a surface, kept visible there: a dark logo on a light header that turns dark
  * would vanish into it. When the palette's color all but disappears on the surface where the
- * original stood out, it takes the original's distance in lightness from the surface instead, on
- * the side away from the new one. A softer color, like a light brand color on a light page, stays.
+ * original plainly showed, like an orange logo on a white tile, it takes the original's distance in
+ * lightness from the surface instead, on the side away from the new one, until it stands out as
+ * much as it did, up to 3:1. A softer color, like a light brand color on a light page, stays.
  */
 export function keepVisible(before: RGBA, after: RGBA, surface: Surface): RGBA {
-  if (contrast(hex(before), hex(surface.before)) < 3 || contrast(hex(after), hex(surface.after)) >= 1.5) return after;
+  const was = contrast(hex(before), hex(surface.before));
+  if (was < 2 || contrast(hex(after), hex(surface.after)) >= 1.5) return after;
+  const goal = Math.min(3, was);
   const from = toOklab(after), under = toOklab(surface.after).L;
   const up = under < 0.5;
   let gap = Math.abs(toOklab(before).L - toOklab(surface.before).L), out = after;
   for (; gap <= 1; gap += 0.05) {
     out = fromOklab({ L: Math.min(1, Math.max(0, under + (up ? gap : -gap))), a: from.a, b: from.b }, after.a);
-    if (contrast(hex(out), hex(surface.after)) >= 3) break;
+    if (contrast(hex(out), hex(surface.after)) >= goal) break;
   }
   return out;
 }
