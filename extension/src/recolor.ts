@@ -569,9 +569,7 @@ function mapColor(color: RGBA): RGBA {
     const override = overrides[key];
     if (override) next = target[override];
     else if (isNeutral(lch) || !clusters.length) {
-      const span = text.l - bg.l;
-      const t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (lch.l - bg.l) / span));
-      next = mix(target.background, target.text, t);
+      next = grayFor(lch.l);
     } else {
       next = toCluster(lch, nearestCluster(clusters, lch)!);
     }
@@ -581,12 +579,25 @@ function mapColor(color: RGBA): RGBA {
   return { ...next, a: color.a };
 }
 
+/** Where a gray of this lightness goes: placed between the palette's background and text as it stood between the page's. */
+function grayFor(l: number) {
+  const { bg, text, target } = model!;
+  const span = text.l - bg.l;
+  const t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (l - bg.l) / span));
+  return mix(target.background, target.text, t);
+}
+
 /** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
 function toCluster(lch: OKLCH, cluster: Cluster) {
   const role = toOklch(model!.target[cluster.role]);
+  // In a family led by a pale tint, like a large pale panel with only a thin stronger border, the pale
+  // tints are tinted surfaces: they stay as close to the page as a gray would, with the role's hue,
+  // instead of turning into the role's full color. The family's stronger colors, like a button's, still
+  // take the role.
+  const pale = cluster.rep.l >= 0.85 && lch.l >= 0.85;
   return fromOklch({
-    l: Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
-    c: role.c * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
+    l: pale ? toOklch(grayFor(lch.l)).l : Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
+    c: (pale ? Math.min(role.c, cluster.rep.c * 1.5) : role.c) * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
     h: role.h,
   });
 }

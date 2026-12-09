@@ -54,6 +54,7 @@ main { padding: 24px; }
 <section id="gradhero" style="background:linear-gradient(#ffffff 50%, #111111 100%);height:240px;width:320px"><h2 id="gradhead" style="color:#181818;margin:0;padding:16px">Gradient headline</h2></section>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
+<div id="palepanel" style="background:#fdf7e7;border:1px solid #f4d27b;width:300px;height:160px;padding:8px">The Overflow Blog</div>
 <img id="logogrid" src="/img/logogrid.png" width="200" height="100" alt="Partners">
 <img id="twotone" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='98' height='40'%3E%3Crect width='98' height='40' fill='%230058a3'/%3E%3Cellipse cx='49' cy='20' rx='47' ry='18' fill='%23ffdb00'/%3E%3Crect x='30' y='14' width='38' height='12' fill='%230058a3'/%3E%3C/svg%3E" width="98" height="40" alt="Store">
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
@@ -472,6 +473,10 @@ try {
 
   // Variable-driven and HSL-triplet colors, neutrals and the main brand color.
   near(await color(fixture, 'body'), palette.background, 'Page background');
+  // A pale panel whose only stronger shade of its hue is a thin border stays close to the page, not the
+  // palette's full brand color.
+  const panel = await color(fixture, '#palepanel'), page = await color(fixture, 'body');
+  assert(ratio(panel, page) < 1.6, `A pale panel stays close to the page: ${panel} on ${page}`);
   // Text the page hides, like a video player's popups, doesn't decide the page's text color, so a
   // light gray border stays light.
   const searchBorder = await color(fixture, '#searchbox', 'border-top-color');
