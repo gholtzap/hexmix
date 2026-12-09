@@ -382,7 +382,7 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }):
         // icon or a texture, sits on the background color or on whatever is behind the box.
         const url = coverURL(style);
         // A recolored picture's own average color stands in for it.
-        if (url !== null) return (url && images.averageOf(url)) || null;
+        if (url !== null && !(url && images.isBroken(url))) return (url && images.averageOf(url)) || null;
         if (base && base.a > 0.5) return base;
         continue;
       }
@@ -766,7 +766,7 @@ const images = createImages({
         for (const el of elements) if (el.isConnected) fixElement(el);
         // Text drawn on a CSS picture is checked again on the recolored picture.
         for (const el of pageElements()) {
-          if (hasText(el) && urlsIn(getComputedStyle(surfaceOf(el)).backgroundImage).split(" ").some(images.isMade)) fixContrast(el, originals.get(el)?.textContrast);
+          if (hasText(el) && urlsIn(getComputedStyle(surfaceOf(el)).backgroundImage).split(" ").some((u) => images.isMade(u) || images.isBroken(u))) fixContrast(el, originals.get(el)?.textContrast);
         }
       });
     });
@@ -1288,8 +1288,10 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
   // as text inside the box is.
   const url = picture && !picture.matches(pictureSelector) ? coverURL(getComputedStyle(picture)) : null;
-  if (url !== null) bg = (url && images.averageOf(url)) || null;
-  else if (picture) {
+  // A picture that isn't one, like an error page in its place, shows only its box's color.
+  const broken = !!url && images.isBroken(url);
+  if (url !== null && !broken) bg = (url && images.averageOf(url)) || null;
+  else if (picture && !broken) {
     const seen = pictureColor(picture, el);
     const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
     // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.

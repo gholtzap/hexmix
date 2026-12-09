@@ -251,6 +251,9 @@ export function createImages(host: ImageHost) {
     return kind === "blob" ? URL.createObjectURL(blob) : kind === "data" ? await dataURL(blob) : null;
   }
 
+  /** Pictures whose download isn't a picture the browser can draw. */
+  const broken = new Set<string>();
+
   function source(url: string) {
     let found = sources.get(url);
     if (!found) {
@@ -284,7 +287,8 @@ export function createImages(host: ImageHost) {
     }
     if (isSVG(blob.type, head)) return { kind: "svg", text: await blob.text(), url };
     let bitmap: ImageBitmap;
-    try { bitmap = await createImageBitmap(blob); } catch { return { kind: "skip" }; }
+    // A download that isn't a picture, like an error page served in place of a missing one, draws nothing.
+    try { bitmap = await createImageBitmap(blob); } catch { broken.add(url); return { kind: "skip" }; }
     try {
       // Even a 1-pixel picture can show: a gradient strip repeated across a header, or a color used as a background.
       if (!bitmap.width || !bitmap.height) return { kind: "skip" };
@@ -732,6 +736,11 @@ export function createImages(host: ImageHost) {
   /** The average color of a recolored picture, for text drawn on it. */
   function averageOf(url: string) {
     return entryOf(url)?.average ?? null;
+  }
+
+  /** Whether a picture turned out not to be one, so the box shows only its background color. */
+  function isBroken(url: string) {
+    return broken.has(bare(fromOf(url) ?? url));
   }
 
   /** The picture a recolored URL was made from. */
@@ -1308,7 +1317,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 

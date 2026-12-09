@@ -69,7 +69,7 @@ main { padding: 24px; }
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
 <iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe> <iframe id="inline" srcdoc="<body style='margin:0;background:#fff'><div id='fbtn' style='background:#2563eb;color:#fff;padding:8px'>Written in place</div></body>" width="200" height="60"></iframe>
-<div style="background:url(/photo.png) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
+<div style="background:url(/img/photo.png?onphoto) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
 <div style="background:#ffffff;width:320px;height:400px"><div style="position:relative;height:120px"><img alt="" src="BLOCKED/img/lightphoto.png?cover" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"><a id="oncover" href="#" style="position:relative;color:#18181b;font-size:20px">Pricing</a></div></div>
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="/img/lightphoto.png"><span id="onlightphoto" style="position:absolute;left:16px;top:24px;color:#fff;font-size:24px">Headline on a bright photo</span></div>
 <p><a id="iconlink" href="#" style="color:#1d4ed8;background:url(/icon.png) right center no-repeat;padding-right:16px">Link with an icon</a></p>
@@ -80,9 +80,10 @@ main { padding: 24px; }
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' fill='%23f5f5f7'/%3E%3C/svg%3E"><span id="onpicture" style="position:absolute;left:16px;top:24px;color:#18181b">Text on a picture</span></div>
 <div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
 <div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas><div style="position:absolute;right:8px;top:8px;padding:4px;background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))"><svg width="40" height="16"><rect id="canvaslogo" width="40" height="16" fill="#18181b"/></svg></div></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
-<div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/photo.png) center/cover;height:120px"></section></div>
+<div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/img/photo.png?overphoto) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="position:relative;height:100px"><div style="position:absolute;inset:0;background:url(/img/photo.png?ribbon) center/cover"></div><div style="position:absolute;left:0;right:0;bottom:0;height:60px;background:#0f495c linear-gradient(#0f495c,#08141f) center/cover"><img id="ribbonlogo" alt="Bundle" width="80" height="24" style="margin:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></div></section>
+<div id="brokenbg" style="background:#f1f1f1 url(/img/missing.jpg) center/cover;padding:8px"><p id="brokentext" style="color:#000;margin:0">We're working on it.</p></div>
 <img id="wordmark" alt="Service" src="/img/wordmark.png" width="160" height="16">
 <div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
 <script>{
@@ -372,6 +373,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
     if (path === '/img/strip.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(stripPNG); }
     if (path === '/img/logogrid.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(logoGridPNG); }
+    // A site's error page served in place of a missing picture.
+    if (path === '/img/missing.jpg') { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<!doctype html><title>Not found</title><p>Not found</p>'); }
     if (path === '/img/wordmark.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(wordmarkPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
     if (path === '/img/ring.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(ringPNG); }
@@ -532,6 +535,11 @@ try {
   await fixture.locator('#photologo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(2000);
   assert.equal(await pixelOf(fixture, '#photologo', 0.25, 0.5), '#ffffff', 'A logo laid over a background photo keeps its colors');
+  // Text on a box whose picture turns out not to be one is checked against the box's color.
+  await fixture.locator('#brokenbg').scrollIntoViewIfNeeded();
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('brokentext')!).color !== 'rgb(0, 0, 0)', null, {timeout: 8000}).catch(() => {});
+  const [brokenText, brokenBg] = [await color(fixture, '#brokentext', 'color'), await color(fixture, '#brokenbg')];
+  assert(ratio(brokenText, brokenBg) >= 4.5, `Text on a box with a broken picture stays readable: ${brokenText} on ${brokenBg}`);
   // A black wordmark with anti-aliased gray edges on a see-through banner is recolored like a logo, not kept as a photo.
   await fixture.locator('#wordmark').scrollIntoViewIfNeeded();
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('wordmark')!).content.includes('blob:'), null, {timeout: 8000}).catch(() => {});
