@@ -30,8 +30,11 @@ export type ImageHost = {
   refresh(): void;
   /** The color an element is drawn on, as the page had it and as it is now. */
   surfaceOf(el: Element): Surface | null;
-  /** The picture drawn under an element, like a hero photo under a logo: "video" for a video, or its address. */
-  pictureUnder(el: Element): string | null;
+  /**
+   * The picture drawn under an element, like a hero photo under a logo: "video" for a video, or its
+   * address. With `layer`, it looks under the element's own background.
+   */
+  pictureUnder(el: Element, layer?: boolean): string | null;
   /** Adds a rule for one of an element's ::before or ::after layers. */
   layerRule(el: Element, layer: "::before" | "::after", body: string): void;
 };
@@ -358,10 +361,16 @@ export function createImages(host: ImageHost) {
   };
   const bare = (url: string) => url.slice(0, url.length - fragmentOf(url).length);
   const entryOf = (url: string) => made.get(url) ?? made.get(bare(url));
+  /** SVG data URLs recolored where the page names them, each with the one it was made from. */
+  const inlineFrom = new Map<string, string>();
+  function madeFrom(url: string, from: string) {
+    inlineFrom.set(url, from);
+    if (inlineFrom.size > maxSources) inlineFrom.delete(inlineFrom.keys().next().value!);
+  }
   /** The picture a URL the extension made was made from, with its fragment; null for any other URL. */
   const fromOf = (url: string) => {
     const entry = entryOf(url);
-    return entry ? entry.from + fragmentOf(url) : null;
+    return entry ? entry.from + fragmentOf(url) : inlineFrom.get(url) ?? null;
   };
 
   /** What a picture looks like under the current mapping, computed once per picture and mapping. */
@@ -968,6 +977,12 @@ export function createImages(host: ImageHost) {
     }
   }
 
+  /** The address of a computed background that is one url() and nothing else, unescaped. */
+  function onlyURL(value: string) {
+    const match = /^url\("((?:[^"\\]|\\.)*)"\)$/.exec(value);
+    return match ? match[1].replace(/\\(.)/g, "$1") : null;
+  }
+
   /**
    * A logo an element draws as a CSS background, its own or a ::before or ::after's, on a photo,
    * keeps its colors, as an image there does. The page's rules share one recolored copy, so the
@@ -978,23 +993,27 @@ export function createImages(host: ImageHost) {
     for (const layer of [null, "::before", "::after"] as const) {
       const style = getComputedStyle(el, layer);
       if (layer && (style.content === "none" || style.content === "normal")) continue;
-      const value = style.backgroundImage;
-      const match = /^url\("(.*)"\)$/.exec(value);
-      if (!match || match[1].includes('"')) continue;
-      const original = fromOf(match[1]) ?? match[1];
+      const shown = onlyURL(style.backgroundImage);
+      if (!shown) continue;
+      const original = fromOf(shown) ?? shown;
       if (original.startsWith("blob:")) continue;
       const run = generation;
       const found = await source(bare(original)).catch(() => null);
       if (!found || !(found.kind === "svg" || (found.kind === "raster" && found.graphic))) continue;
-      if (!(await onPhoto(el)) || run !== generation || !active || getComputedStyle(el, layer).backgroundImage !== value) return;
-      if (layer) host.layerRule(el, layer, `background-image:url("${original}")!important`);
-      else host.setInline(el, "background-image", `url("${original}")`);
+      // The picture is the element's own background, so what's under it is what's under the element's.
+      if (!(await onPhoto(el, true)) || run !== generation || !active) return;
+      // The page's rules may have taken the recolored copy meanwhile; it's still the same picture.
+      const now = onlyURL(getComputedStyle(el, layer).backgroundImage);
+      if (!now || (fromOf(now) ?? now) !== original) continue;
+      const css = `url("${original.replace(/["\\]/g, "\\$&").replace(/\n/g, "\\a ")}")`;
+      if (layer) host.layerRule(el, layer, `background-image:${css}!important`);
+      else host.setInline(el, "background-image", css);
     }
   }
 
   /** Whether an image is drawn on a photo or a video, which keep their colors. */
-  async function onPhoto(el: Element) {
-    const under = host.pictureUnder(el);
+  async function onPhoto(el: Element, layer = false) {
+    const under = host.pictureUnder(el, layer);
     if (!under) return false;
     if (under === "video") return true;
     const found = await source(bare(under)).catch(() => null);
@@ -1351,7 +1370,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
