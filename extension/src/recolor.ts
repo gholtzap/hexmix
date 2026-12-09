@@ -771,6 +771,7 @@ const images = createImages({
   tones,
   setInline,
   removeInline,
+  layerRule,
   blocked(origin) {
     if (imageBlocked.has(origin)) return;
     imageBlocked.add(origin);
@@ -1339,10 +1340,30 @@ function filled(el: Element) {
   return pictures.some((p) => p.el !== el && holds(el, p.el) && drawn(p.el) && (p.right - p.left) * (p.bottom - p.top) >= area * 0.6);
 }
 
-/** Rules that put back the original backgrounds of ::before and ::after scrims, one sheet for each document or shadow root. */
+/** Rules for elements' ::before and ::after layers, like scrims put back, one sheet for each document or shadow root. */
 const layerSheets = new Map<Root, HTMLStyleElement>();
-const layerKept = new Map<Element, string>();
+const layerIds = new Map<Element, string>();
+const layerKept = new Set<Element>();
 let layerCount = 0;
+
+/** Adds a rule for one of an element's ::before or ::after layers. */
+function layerRule(el: Element, layer: Layer, body: string) {
+  let id = layerIds.get(el);
+  if (!id) {
+    id = String(++layerCount);
+    layerIds.set(el, id);
+    el.setAttribute("data-hexmix-layer", id);
+  }
+  const root = el.getRootNode() as Root;
+  let sheet = layerSheets.get(root);
+  if (!sheet) {
+    sheet = Object.assign(document.createElement("style"), { textContent: "" });
+    sheet.setAttribute("data-hexmix-ui", "");
+    (root instanceof Document ? root.head ?? root.documentElement : root).append(sheet);
+    layerSheets.set(root, sheet);
+  }
+  sheet.textContent += `[data-hexmix-layer="${id}"]${layer}{${body}}`;
+}
 
 /**
  * A ::before or ::after scrim drawn over a picture, like the dark gradient a photo card lays over
@@ -1354,27 +1375,14 @@ function keepLayerScrims(el: Element, original: Original | undefined) {
   // The box's own picture is under its layers wherever they're stacked; another picture is only under those drawn in front.
   const own = el.matches(pictureSelector) || !!coverURL(style);
   if (!own && !filled(el) && !pictureUnder(el, true)) return;
-  const rules: string[] = [];
-  const id = String(++layerCount);
   for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
     const now = getComputedStyle(el, layer);
     if (now.backgroundColor === shade.color && now.backgroundImage === shade.image) continue;
     // A layer put behind the page's contents, like a backdrop fading into a grid, isn't over another picture.
     if (!own && parseInt(now.zIndex) < 0) continue;
-    rules.push(`[data-hexmix-layer="${id}"]${layer}{background-color:${shade.color}!important;background-image:${shade.image}!important}`);
+    layerRule(el, layer, `background-color:${shade.color}!important;background-image:${shade.image}!important`);
+    layerKept.add(el);
   }
-  if (!rules.length) return;
-  const root = el.getRootNode() as Root;
-  let sheet = layerSheets.get(root);
-  if (!sheet) {
-    sheet = Object.assign(document.createElement("style"), { textContent: "" });
-    sheet.setAttribute("data-hexmix-ui", "");
-    (root instanceof Document ? root.head ?? root.documentElement : root).append(sheet);
-    layerSheets.set(root, sheet);
-  }
-  sheet.textContent += rules.join("");
-  el.setAttribute("data-hexmix-layer", id);
-  layerKept.set(el, id);
 }
 
 function scrim(el: Element, original: Original) {
@@ -1541,7 +1549,8 @@ function withoutTransitions(task: () => void) {
 
 function undo(keepReplacements: boolean) {
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
-  for (const el of layerKept.keys()) el.removeAttribute("data-hexmix-layer");
+  for (const el of layerIds.keys()) el.removeAttribute("data-hexmix-layer");
+  layerIds.clear();
   layerKept.clear();
   for (const sheet of layerSheets.values()) sheet.remove();
   layerSheets.clear();

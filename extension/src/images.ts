@@ -32,6 +32,8 @@ export type ImageHost = {
   surfaceOf(el: Element): Surface | null;
   /** The picture drawn under an element, like a hero photo under a logo: "video" for a video, or its address. */
   pictureUnder(el: Element): string | null;
+  /** Adds a rule for one of an element's ::before or ::after layers. */
+  layerRule(el: Element, layer: "::before" | "::after", body: string): void;
 };
 
 /** The color under something drawn, before the palette and after. */
@@ -967,20 +969,27 @@ export function createImages(host: ImageHost) {
   }
 
   /**
-   * A logo an element draws as its own CSS background, on a photo, keeps its colors, as an image
-   * there does. The page's rules share one recolored copy, so the element is given the original.
+   * A logo an element draws as a CSS background, its own or a ::before or ::after's, on a photo,
+   * keeps its colors, as an image there does. The page's rules share one recolored copy, so the
+   * element is given the original.
    */
   async function backgroundOnPhoto(el: Element) {
-    const value = getComputedStyle(el).backgroundImage;
-    const match = /^url\("(.*)"\)$/.exec(value);
-    if (!match || match[1].includes('"')) return;
-    const original = fromOf(match[1]) ?? match[1];
-    if (original.startsWith("blob:")) return;
-    const run = generation;
-    const found = await source(bare(original)).catch(() => null);
-    if (!found || !(found.kind === "svg" || (found.kind === "raster" && found.graphic))) return;
-    if (!(await onPhoto(el)) || run !== generation || !active || getComputedStyle(el).backgroundImage !== value) return;
-    host.setInline(el, "background-image", `url("${original}")`);
+    // The element's own background, then its ::before and ::after, like a wordmark beside a logo.
+    for (const layer of [null, "::before", "::after"] as const) {
+      const style = getComputedStyle(el, layer);
+      if (layer && (style.content === "none" || style.content === "normal")) continue;
+      const value = style.backgroundImage;
+      const match = /^url\("(.*)"\)$/.exec(value);
+      if (!match || match[1].includes('"')) continue;
+      const original = fromOf(match[1]) ?? match[1];
+      if (original.startsWith("blob:")) continue;
+      const run = generation;
+      const found = await source(bare(original)).catch(() => null);
+      if (!found || !(found.kind === "svg" || (found.kind === "raster" && found.graphic))) continue;
+      if (!(await onPhoto(el)) || run !== generation || !active || getComputedStyle(el, layer).backgroundImage !== value) return;
+      if (layer) host.layerRule(el, layer, `background-image:url("${original}")!important`);
+      else host.setInline(el, "background-image", `url("${original}")`);
+    }
   }
 
   /** Whether an image is drawn on a photo or a video, which keep their colors. */
