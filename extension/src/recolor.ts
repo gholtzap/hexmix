@@ -480,7 +480,12 @@ function linearAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: 
     const color = arg.match(/^([a-z-]+\([^)]*\)|#[\da-f]+|[a-z]+)\s*(.*)$/i);
     const parsed = color && parseColor(color[1]);
     if (!parsed) return null;
-    const positions = color![2].split(/\s+/).filter(Boolean).map((p) => (p.endsWith("%") ? parseFloat(p) / 100 : p.endsWith("px") ? parseFloat(p) / length : NaN));
+    // A position can be a percentage moved by pixels, like an underline's calc(100% - 2px).
+    const positions = (color![2].match(/calc\([^)]*\)|\S+/g) ?? []).map((p) => {
+      const calc = p.match(/^calc\(\s*(-?[\d.]+)%\s*([+-])\s*([\d.]+)px\s*\)$/);
+      if (calc) return parseFloat(calc[1]) / 100 + (calc[2] === "-" ? -1 : 1) * parseFloat(calc[3]) / length;
+      return p.endsWith("%") ? parseFloat(p) / 100 : p.endsWith("px") ? parseFloat(p) / length : NaN;
+    });
     if (positions.some(Number.isNaN)) return null;
     if (!positions.length) stops.push({ color: parsed, pos: null });
     for (const pos of positions) stops.push({ color: parsed, pos });
