@@ -47,6 +47,7 @@ main { padding: 24px; }
 <main>
 <h1>Recolor fixture <svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#2563eb"/></svg></h1>
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
+<div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
 <x-card></x-card> <x-closed></x-closed>
@@ -401,6 +402,10 @@ try {
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');
   near(await color(fixture, 'h1', 'color'), palette.text, 'Body text');
+  // A picture and text blended into a light tile with multiply are drawn plainly once the tile is dark.
+  assert(luminance(await color(fixture, '#blendtile')) < 0.2, 'The light tile turns dark');
+  assert.equal(await fixture.locator('#blended').evaluate(el => getComputedStyle(el).mixBlendMode), 'normal', 'A multiplied picture on a dark tile is drawn plainly');
+  assert.equal(await fixture.locator('#blendtext').evaluate(el => getComputedStyle(el).mixBlendMode), 'normal', 'Multiplied text on a dark tile is drawn plainly');
   near(await color(fixture, '#btn'), palette.primary, 'Brand button uses primary');
   assert.notEqual(await color(fixture, '#header'), '#27272a', 'Inline header background is remapped');
   const card = await color(fixture, '#card');
