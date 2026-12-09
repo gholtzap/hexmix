@@ -58,18 +58,6 @@ main { padding: 24px; }
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
 <div class="grad" id="grad">From a sheet that blocks reading</div>
 <div class="vignette" id="vignette"></div>
-<div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
-<div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
-<div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
-<script>{
-  // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
-  const gl = document.getElementById('gl').getContext('webgl');
-  let frames = 0;
-  const draw = () => { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(200, 0, 120, 120); gl.clearColor(0.85, 0.1, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); if (++frames < 120) requestAnimationFrame(draw); };
-  draw();
-  const flat = document.getElementById('flatcanvas').getContext('2d');
-  flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
-}</script>
 <x-card></x-card> <x-closed></x-closed> <x-pill id="pill">Personal</x-pill>
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
@@ -81,6 +69,19 @@ main { padding: 24px; }
 <div style="position:relative;width:300px"><video width="300" height="100" style="display:block"></video><div id="scrim" style="position:absolute;inset:0;background:linear-gradient(90deg, #000, transparent)"></div><span id="onvideo" style="position:absolute;left:16px;top:40px;color:#fff">Text on a video</span></div>
 <div id="dynamic" style="padding:4px">Colored by a script later</div>
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' fill='%23f5f5f7'/%3E%3C/svg%3E"><span id="onpicture" style="position:absolute;left:16px;top:24px;color:#18181b">Text on a picture</span></div>
+<div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
+<div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
+<div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/photo.png) center/cover;height:120px"></section></div>
+<div id="wavehero" style="background:#fff;width:320px;height:120px;overflow:hidden;position:relative"><canvas width="320" height="120" style="position:absolute;left:120px;top:0"></canvas></div>
+<script>{
+  // A hero drawn in 3D for a couple of seconds, and one drawn flat that's see-through on its left.
+  const gl = document.getElementById('gl').getContext('webgl');
+  let frames = 0;
+  const draw = () => { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(200, 0, 120, 120); gl.clearColor(0.85, 0.1, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); if (++frames < 120) requestAnimationFrame(draw); };
+  draw();
+  const flat = document.getElementById('flatcanvas').getContext('2d');
+  flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
+}</script>
 </main>
 <!-- Nested dark tiles add up to more area than anything else, but the page itself stays white. -->
 <section class="tile"><div>Dark tile</div></section><section class="tile"><div>Another dark tile</div></section>
@@ -466,6 +467,8 @@ try {
   const onPicture = await color(fixture, '#onpicture', 'color');
   assert(ratio(onPicture, pictureNow) >= 4.5, `Text on a recolored picture is readable on it: ${onPicture} on ${pictureNow}`);
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
+  // A menu laid over the hero's background photo, outside the hero, is on the photo too.
+  assert.equal(await color(fixture, '#overphoto', 'color'), '#ffffff', 'A link laid over a background photo keeps its color');
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.
   assert.equal(await color(fixture, '#oncover', 'color'), '#18181b', 'A link on a hero photo the page cannot read keeps its color');
