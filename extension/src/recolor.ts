@@ -648,7 +648,8 @@ function buildModel() {
   const clusters: (Cluster & { weight: number })[] = [];
   // Vivid, heavily used colors lead their hue family; pale tints and dark shades follow them.
   const vividness = (s: Stat) => (s.area + s.text) * toOklch(s.color).c;
-  for (const stat of entries.filter((s) => !neutral(s)).sort((a, b) => vividness(b) - vividness(a))) {
+  // A tinted page's own color is the page, not a brand color.
+  for (const stat of entries.filter((s) => !neutral(s) && s !== bg).sort((a, b) => vividness(b) - vividness(a))) {
     const lch = toOklch(stat.color);
     const cluster = clusters.find((c) => hueDistance(c.rep.h, lch.h) < hueTolerance);
     if (cluster) {
@@ -701,6 +702,8 @@ function mapColor(color: RGBA): RGBA {
     if (override) next = target[override];
     // The page's own background, even a tinted one, becomes the palette's.
     else if (key === model!.bgKey) next = target.background;
+    // Shades of a tinted page, like a navy panel a little lighter than a navy page, are surfaces too.
+    else if (shadeOfPage(lch)) next = grayFor(lch.l);
     else if (isNeutral(lch) || !clusters.length) {
       next = grayFor(lch.l);
     } else {
@@ -710,6 +713,12 @@ function mapColor(color: RGBA): RGBA {
     produced.set(hex(next), key);
   }
   return { ...next, a: color.a };
+}
+
+/** Whether a color is a barely different shade of a tinted page's own color. */
+function shadeOfPage(lch: OKLCH) {
+  const { bg } = model!;
+  return !isNeutral(bg) && lch.c <= Math.max(0.07, bg.c * 1.5) && Math.abs(lch.l - bg.l) <= 0.15 && hueDistance(lch.h, bg.h) < hueTolerance;
 }
 
 /** Where a gray of this lightness goes: placed between the palette's background and text as it stood between the page's. */
