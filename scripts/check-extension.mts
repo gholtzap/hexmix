@@ -369,6 +369,7 @@ const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></hea
 const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const fieldLabelPage = `<!doctype html><html lang="en"><head><title>Field</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><div style="position:relative;width:400px;height:140px"><img alt="" src="/img/photo.png?field" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:absolute;left:24px;top:40px;width:300px;height:56px"><div style="position:absolute;inset:0;background:rgba(22,22,22,.7);border-radius:4px"></div><label id="floatlabel" style="position:absolute;left:16px;top:18px;color:rgba(255,255,255,.7)">Email address</label></div></div><h1>Unlimited movies</h1><p>Plain text on a black page.</p></body></html>`;
 const palePanelPage = `<!doctype html><html lang="en"><head><title>Panels</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui;padding:24px"><h1>Courses</h1><div style="background:#0056d2;color:#ffffff;width:700px;height:220px;padding:24px">Start, switch, or advance your career</div><a href="#" style="display:inline-block;background:#0056d2;color:#ffffff;padding:10px 16px">Join for free</a><p style="color:#0056d2">Browse all courses</p><div id="palepanel" style="background:#e3edfc;padding:24px;width:700px;height:360px"><h2>Most popular</h2><div id="panelcard" style="background:#ffffff;padding:16px">Data Analytics</div></div><span style="background:#fee2e2;color:#b91c1c;padding:2px 6px">New</span></body></html>`;
+const carouselPage = `<!doctype html><html lang="en"><head><title>Carousel</title></head><body style="margin:0;background:#ffffff;color:#1f1f1f;font:16px system-ui"><h1>Gifts</h1><div style="width:300px;overflow:hidden"><div id="track" style="display:flex;width:600px"><div style="position:relative;width:300px;height:200px;flex:none"><img src="/img/photo.png?slidea" alt="" style="position:absolute;inset:0;width:100%;height:100%"><p style="position:relative;margin:0;padding:16px;color:#ffffff">Holiday shop</p></div><div style="position:relative;width:300px;height:200px;flex:none"><img src="/img/photo.png?slideb" alt="" style="position:absolute;inset:0;width:100%;height:100%"><p id="nextslide" style="position:relative;margin:0;padding:16px;color:#ffffff">Home edit</p></div></div></div></body></html>`;
 const coveredNavPage = `<!doctype html><html lang="en"><head><title>Covered</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><nav style="padding:12px"><a href="#" style="color:#000000"><span id="coveredlabel">Products</span></a></nav><div id="cookiebanner" style="position:fixed;top:0;left:0;right:0;height:80px;background:#1f1f1f;color:#ffffff;padding:12px">We use cookies.</div><h1>Platform</h1><p>Plain text on a white page.</p></body></html>`;
 const shadowNavPage = `<!doctype html><html lang="en"><head><title>Shadow</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><top-nav></top-nav><h1>Library</h1><p>Plain text on a white page.</p><script>customElements.define('top-nav', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<nav style="background:#222222;padding:12px"><a href="#" style="color:#ffffff"><span id="shadowlabel">Texts</span></a></nav>'; } });</script></body></html>`;
 const ghostImagePage = `<!doctype html><html lang="en"><head><title>Ghost</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><h1 id="ghosttext">New on the store</h1><p>Plain text on a white page.</p><div style="position:relative;height:200px;overflow:hidden"><img alt="" loading="lazy" style="position:fixed;inset:0;width:100%;height:100%"></div></body></html>`;
@@ -435,6 +436,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
+    if (req.url === '/carousel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(carouselPage); }
     if (req.url === '/palepanel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(palePanelPage); }
     if (req.url === '/coverednav') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(coveredNavPage); }
     if (req.url === '/shadownav') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(shadowNavPage); }
@@ -1447,6 +1449,26 @@ try {
     await dockOf(shadow).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(shadow).waitFor({state: 'detached'});
     await shadow.close();
+  }
+  // Text on a carousel's photo keeps its colors on the next palette, after the carousel has slid.
+  {
+    const slides = await context.newPage();
+    slides.on('pageerror', e => errors.push(e.message));
+    await slides.goto(`${site.url}/carousel`);
+    await openDock(context, slides);
+    await slides.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 8000});
+    await slides.waitForTimeout(500);
+    await slides.locator('#track').evaluate(el => { (el as HTMLElement).style.transform = 'translateX(-300px)'; });
+    await dockOf(slides).getByRole('button', {name: /^Browse palettes/}).click();
+    await dockOf(slides).getByRole('button', {name: 'Apply Garden party'}).click();
+    await slides.waitForTimeout(800);
+    assert.equal(await slides.locator('#nextslide').evaluate(el => getComputedStyle(el).color), 'rgb(255, 255, 255)', 'Text on the slide now shown keeps its colors on the next palette');
+    // Later pages open with the last palette used.
+    await dockOf(slides).getByRole('button', {name: 'Apply Blue hour'}).click();
+    await slides.waitForTimeout(300);
+    await dockOf(slides).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(slides).waitFor({state: 'detached'});
+    await slides.close();
   }
   // A large pale panel tinted with the brand's hue stays a surface on a dark palette, not a bright block.
   {

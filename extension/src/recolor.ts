@@ -547,6 +547,14 @@ function pageElements(): Element[] {
   return elements;
 }
 
+/** Measures pictures again where they are now: a carousel slides its photos after the page is first read. */
+function placePictures() {
+  pictures = pictures.filter((p) => p.el.isConnected).map((p) => {
+    const rect = p.el.getBoundingClientRect();
+    return { el: p.el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY };
+  });
+}
+
 async function scan() {
   stats = new Map();
   originals = new WeakMap();
@@ -794,6 +802,7 @@ const images = createImages({
       if (!applied) return;
       const changed = new Set(els);
       withoutTransitions(() => {
+        placePictures();
         for (const el of pageElements()) {
           if (!hasText(el)) continue;
           const below = pictureUnder(el);
@@ -1628,6 +1637,7 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
   const elements = pageElements();
   withoutTransitions(() => {
     undo(true);
+    placePictures();
     images.begin();
     writeDefaults(sheets);
     for (const sheet of sheets) rewriteSheet(sheet);
