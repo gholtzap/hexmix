@@ -1556,6 +1556,11 @@ try {
       const accent = await color(controls, sel, 'accent-color');
       assert(ratio(accent, '#ffffff') >= 3.7, `A control's accent is dark enough for light tracks on a light palette: ${sel} ${accent}`);
     }
+    // The keyboard focus ring takes the palette's accent instead of the browser's blue.
+    await controls.locator('#rng').focus();
+    await controls.keyboard.press('ArrowRight');
+    const [ring, accent] = [await color(controls, '#rng', 'outline-color'), await color(controls, '#rng', 'accent-color')];
+    assert(distance(ring, accent) < 4, `The focus ring takes the palette's accent: ${ring}, accent ${accent}`);
     await dockOf(controls).getByRole('button', {name: 'Apply Blue hour'}).click();
     await controls.waitForTimeout(300);
     await dockOf(controls).getByRole('button', {name: 'Restore original colors and close'}).click();
