@@ -89,6 +89,7 @@ main { padding: 24px; }
 <section style="position:relative;background:#ffffff;width:400px;height:120px"><img alt="" src="/img/photo.png?tintbtn" style="position:absolute;inset:0;width:100%;height:100%"><a href="#" style="position:relative;display:inline-block;margin:16px;padding:8px;background-image:linear-gradient(90deg,rgba(255,0,0,.3),rgba(0,0,255,.3))"><span id="tintlabel" style="color:#000000">Try for free</span></a></section>
 <div style="position:relative;width:300px;height:60px"><canvas width="0" height="0" style="position:absolute;inset:0;width:100%;height:100%"></canvas><svg width="40" height="20" viewBox="0 0 40 20" style="position:relative;margin:20px"><path id="unreadlogo" d="M0 0h40v20H0z" fill="#000000"/></svg></div>
 <style>.bglogo{position:relative;background:url(/img/logo.svg?bglogo) no-repeat 0 0/48px 22px}.bglogo::after{content:"";position:absolute;left:56px;top:0;width:80px;height:22px;background:url(/img/logo.svg?wordmark) no-repeat 0 0/80px 22px}</style><div style="background:url(/img/photo.png?bglogo) center/cover;padding:8px"><div id="bglogo" class="bglogo" style="width:48px;height:22px;text-indent:-9999px">Brand</div></div>
+<div id="gridbar" style="background:#f8f8f8 url(/img/grid.svg) 0 0/cover;width:400px;height:60px;padding:16px;box-sizing:border-box"><span id="gridtext" style="color:#171717">My Portfolio</span></div>
 <style>.herologo{background:url(/img/logo.svg?herologo) no-repeat 0 0/80px 24px}.datalogo{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect width='80' height='24' fill='%23ffffff'/%3E%3C/svg%3E") no-repeat 0 0/80px 24px}</style><section style="position:relative;background:#ffffff;width:400px;height:100px"><img alt="" src="/img/photo.png?herologo" style="position:absolute;inset:0;width:100%;height:100%"><div style="position:relative;padding:8px"><a id="herologo" class="herologo" href="#" style="display:block;width:80px;height:24px"></a><a id="datalogo" class="datalogo" href="#" style="display:block;width:80px;height:24px"></a></div></section>
 <div id="containhero" style="width:400px;height:200px;background:url(/img/backdrop.png) no-repeat center/contain"><p id="containtext" style="margin:0;padding:16px;color:#333333">Something went wrong on our end</p></div>
 <style>#gridfade::after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle,#fff0 40px,#ffffff 240px)}</style><div id="gridfade" style="position:relative;width:400px;height:200px"><img alt="" src="/img/photo.png?gridfade" style="width:100%;height:100%"></div>
@@ -224,6 +225,8 @@ const stackSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" wi
 // A logo like many sites draw: brand fills, a gradient, a shape with no fill (black), a mask and a stylesheet.
 // A sprite of two separate drawings: a blue mark, and a wordmark drawn with no color of its own, so black.
 const iconSheetSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80"><svg id="mark" width="100" height="40"><rect width="100" height="40" fill="#60a5fa"/></svg><svg id="wordmark" y="40" width="100" height="40"><rect width="100" height="40"/></svg></svg>`;
+// A faint grid drawn over a box's own color, like a banner's texture: thin lines on a transparent field.
+const gridSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="60"><g stroke="#dcdcdc" stroke-width="1">${Array.from({length: 20}, (_, i) => `<line x1="${i * 20 + 0.5}" y1="0" x2="${i * 20 + 0.5}" y2="60"/>`).join('')}${Array.from({length: 3}, (_, i) => `<line x1="0" y1="${i * 20 + 0.5}" x2="400" y2="${i * 20 + 0.5}"/>`).join('')}</g><rect x="300" y="0" width="100" height="60" fill="#cfe3f5" fill-opacity="0.3"/></svg>`;
 const logoSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" width="100" height="40">
 <style>.text-white { fill: #f5c05a; }</style>
 <defs><linearGradient id="g"><stop offset="0" stop-color="#2563eb"/><stop offset="1" style="stop-color:#1d4ed8"/></linearGradient>
@@ -424,6 +427,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (path === '/img/photo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(photoPNG); }
     if (path === '/img/stack.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(stackSVG); }
     if (path === '/img/iconsheet.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(iconSheetSVG); }
+    if (path === '/img/grid.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(gridSVG); }
     if (path === '/img/logo.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(logoSVG); }
     if (path === '/img/sprite.svg') { res.writeHead(200, {'content-type': 'image/svg+xml'}); return res.end(spriteSVG); }
     if (path === '/images') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(imagesPage.replaceAll('BLOCKED', blockedURL)); }
@@ -597,6 +601,12 @@ try {
   const layerMark = await fixture.locator('#bglogo').evaluate(el => getComputedStyle(el, '::after').backgroundImage);
   assert(layerMark.includes('/img/logo.svg?wordmark'), `A wordmark a logo's ::after draws on a photo keeps its colors: ${layerMark.slice(0, 60)}`);
   // So does one drawn over a photo laid on a box's own background color, like a hero's video.
+  // Text on a box with a faint recolored grid over its color stays readable on the box's new color.
+  await fixture.locator('#gridbar').scrollIntoViewIfNeeded();
+  await fixture.waitForFunction(() => getComputedStyle(document.querySelector('#gridbar')!).backgroundImage.includes('blob:') || getComputedStyle(document.querySelector('#gridbar')!).backgroundImage.includes('data:'), null, {timeout: 8000});
+  await fixture.waitForTimeout(500);
+  const [gridText, gridBox] = [await color(fixture, '#gridtext', 'color'), await color(fixture, '#gridbar')];
+  assert(ratio(gridText, gridBox) >= 4.5, `Text on a faint grid stays readable: ${gridText} on ${gridBox}`);
   await fixture.locator('#herologo').scrollIntoViewIfNeeded();
   await fixture.waitForTimeout(1500);
   const heroLogo = await fixture.locator('#herologo').evaluate(el => getComputedStyle(el).backgroundImage);
