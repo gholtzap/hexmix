@@ -253,6 +253,12 @@ const frame = `<!doctype html><body style="margin:0"><style>body { background: #
 const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kind => new Promise<{url: string; close: () => void}>(resolve => {
   const server = createServer((req, res) => {
     if (kind === 'cdn') { res.writeHead(200, {'content-type': 'text/css', 'access-control-allow-origin': '*'}); return res.end(cdn); }
+    // Like many image hosts, it refuses pictures to requests that don't come from the site's pages.
+    if (kind === 'pictures' && req.url === '/img/guarded.png') {
+      const fromSite = req.headers.referer === `${blockedURL}/`;
+      res.writeHead(fromSite ? 200 : 403, {'content-type': 'image/png'});
+      return res.end(fromSite ? flatPNG : '');
+    }
     if (kind === 'pictures') {
       const signedIn = /(^|;\s*)hx=1(;|$)/.test(req.headers.cookie ?? '');
       res.writeHead(signedIn ? 200 : 403, {'content-type': 'image/png'});
@@ -260,7 +266,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     if (kind === 'blocked' && req.url === '/signed-in') {
       res.writeHead(200, {'content-type': 'text/html', 'set-cookie': 'hx=1; Path=/'});
-      return res.end(`<!doctype html><html lang="en"><head><title>Signed in</title></head><body style="background:#fff"><img id="avatar" src="${picturesURL}/img/avatar.png" width="64" height="64" alt="Avatar"></body></html>`);
+      return res.end(`<!doctype html><html lang="en"><head><title>Signed in</title></head><body style="background:#fff"><img id="avatar" src="${picturesURL}/img/avatar.png" width="64" height="64" alt="Avatar"><img id="guarded" src="${picturesURL}/img/guarded.png" width="64" height="64" alt=""></body></html>`);
     }
     const path = (req.url ?? '').split('?')[0];
     if (path === '/img/flat.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(flatPNG); }
@@ -1097,6 +1103,10 @@ try {
   await openDock(allowed.context, signedIn);
   await signedIn.waitForFunction(() => getComputedStyle(document.getElementById('avatar')!).content.includes('blob:'), null, {timeout: 8000});
   near(await pixelOf(signedIn, '#avatar', 0.2, 0.5), palette.primary, 'Signed-in picture', 6);
+  // A picture whose server checks that requests come from the site's pages is downloaded as the page downloads it.
+  assert(await signedIn.evaluate(() => (document.getElementById('guarded') as HTMLImageElement).naturalWidth > 0), 'The page shows the guarded picture');
+  await signedIn.waitForFunction(() => getComputedStyle(document.getElementById('guarded')!).content.includes('blob:'), null, {timeout: 8000})
+    .catch(() => { throw new Error('A picture from a server that refuses other sites is not recolored'); });
   await dockOf(signedIn).getByRole('button', {name: 'Restore original colors and close'}).click();
   await signedIn.close();
 
