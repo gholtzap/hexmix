@@ -942,6 +942,10 @@ function fixColors(el: Element) {
     if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) setInline(el, prop, expected);
   }
   keepScrim(el, original);
+  // A box a canvas fills keeps its color, like the canvas does.
+  if (original && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
+    setInline(el, "background-color", original.colors["background-color"]);
+  }
   if (hasText(el)) fixContrast(el, original?.textContrast);
 }
 
@@ -1031,12 +1035,32 @@ function keepScrim(el: Element, original: Original | undefined) {
 
 function solidPicture(picture: Element, text: Element) {
   if (picture instanceof HTMLVideoElement) return true;
+  if (picture instanceof HTMLCanvasElement) return !!canvasBox(picture);
   const image = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
   if (!(image instanceof HTMLImageElement)) return false;
   // A JPEG has no see-through parts; a picture cropped to fill its box, like a hero, is a photo.
   if (/\.jpe?g(\?|#|$)/i.test(image.currentSrc) || getComputedStyle(image).objectFit === "cover") return true;
   const box = picture.getBoundingClientRect(), surface = surfaceOf(text).getBoundingClientRect();
   return box.width * box.height >= surface.width * surface.height * 0.8;
+}
+
+/**
+ * The box a canvas fills, when the box has its own solid background, like a hero drawn in 3D with a
+ * dark color behind it while it loads. The canvas is the hero's artwork, and the box is its backdrop.
+ */
+function canvasBox(canvas: HTMLCanvasElement): Element | null {
+  const inner = canvas.getBoundingClientRect();
+  // Wrappers the canvas fills lead to the box.
+  for (let box = visualParent(canvas); box && box !== document.body && box !== document.documentElement; box = visualParent(box)) {
+    // The canvas covers nearly all of the box, not just a corner of it, like a wave off to one side.
+    const outer = box.getBoundingClientRect();
+    const width = Math.min(inner.right, outer.right) - Math.max(inner.left, outer.left);
+    const height = Math.min(inner.bottom, outer.bottom) - Math.max(inner.top, outer.top);
+    if (width <= 0 || height <= 0 || width * height < outer.width * outer.height * 0.9) return null;
+    const color = parseColor(originals.get(box)?.colors["background-color"] ?? "");
+    if (color && color.a > 0.5) return box;
+  }
+  return null;
 }
 
 let sampler: CanvasRenderingContext2D | null = null;
@@ -1078,9 +1102,14 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
       sum.r += r * a; sum.g += g * a; sum.b += b * a; sum.a += a;
     }
   } catch {
+    // A picture from another site the page can't read leaves the sampler unreadable for good; the
+    // next picture gets a fresh one.
+    sampler = null;
     return undefined;
   }
-  if (!sum.a) return { r: 0, g: 0, b: 0, a: 0 };
+  // A 3D canvas reads back empty between frames, so an empty canvas can't be told apart from one
+  // that draws there.
+  if (!sum.a) return source instanceof HTMLCanvasElement ? undefined : { r: 0, g: 0, b: 0, a: 0 };
   return { r: sum.r / sum.a, g: sum.g / sum.a, b: sum.b / sum.a, a: Math.min(1, sum.a / 255 / 3) };
 }
 
@@ -1095,8 +1124,14 @@ function fixContrast(el: Element, originalContrast = 4.5) {
     const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
     // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.
     if (seen && seen.a >= 0.5 && !(source && images.drawable(source))) bg = null;
-    // Where a recolored picture can be read, its own color is the surface; transparent spots show the background.
-    else if (seen) bg = { r: bg!.r + (seen.r - bg!.r) * seen.a, g: bg!.g + (seen.g - bg!.g) * seen.a, b: bg!.b + (seen.b - bg!.b) * seen.a, a: 1 };
+    // Where a recolored picture can be read, its own color is the surface; transparent spots show
+    // what's under the picture, which isn't always what's under the text.
+    else if (seen) {
+      // A canvas's box keeps its own color, though it may not have been given it back yet.
+      const box = picture instanceof HTMLCanvasElement ? canvasBox(picture) : null;
+      const under = (box && parseColor(originals.get(box)!.colors["background-color"])) || effectiveBackground(visualParent(picture)) || bg!;
+      bg = { r: under.r + (seen.r - under.r) * seen.a, g: under.g + (seen.g - under.g) * seen.a, b: under.b + (seen.b - under.b) * seen.a, a: 1 };
+    }
     // A picture the page can't read is taken to be solid when it's a video, or an image that is a
     // JPEG or fills the text's surface, or when the text was hard to read on its background alone.
     // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
