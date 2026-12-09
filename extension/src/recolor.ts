@@ -196,7 +196,10 @@ function recolorURL(token: string, fn: (color: RGBA) => RGBA | null): string {
     let svg: string;
     try { svg = svgData[2]?.includes("base64") ? atob(svgData[3]) : decodeURIComponent(svgData[3]); } catch { return token; }
     const next: string = fn === mapColor ? images.recolorSVGNow(svg) ?? visit(svg, "x", fn) : visit(svg, "x", fn);
-    return next === svg ? token : `url("data:image/svg+xml,${encodeURIComponent(next)}")`;
+    if (next === svg) return token;
+    const made = `data:image/svg+xml,${encodeURIComponent(next)}`;
+    images.madeFrom(made, `data:image/svg+xml${svgData[2] ?? ""},${svgData[3]}`);
+    return `url("${made}")`;
   }
   if (fn !== mapColor || urlBase === null) return token;
   const raw = token.match(/^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)$/i);
@@ -746,8 +749,8 @@ function tones(): [RGBA, RGBA, RGBA] {
 const images = createImages({
   mapColors,
   surfaceOf: surfaceColors,
-  pictureUnder(el) {
-    const picture = pictureUnder(el);
+  pictureUnder(el, layer = false) {
+    const picture = pictureUnder(el, layer);
     if (!picture) return coverUnder(el);
     // The pictures' places were read when the page was scanned; the page may have moved since.
     const box = el.getBoundingClientRect(), under = picture.getBoundingClientRect();
