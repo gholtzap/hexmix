@@ -1079,6 +1079,9 @@ function fixColors(el: Element) {
       const under = surfaceUnder(el);
       if (onPhoto(el)) expected = before;
       else if (under) expected = keepVisible(before, expected, under);
+    } else if (!svg && /^(border|outline)/.test(prop) && (parseColor(computed.backgroundColor)?.a ?? 0) < 0.5 && computed.backgroundImage === "none" && onPhoto(el)) {
+      // So does the outline of a see-through box on a photo, like a button's.
+      expected = before;
     }
     if (hex(expected) !== hex(now)) setInline(el, prop, format(expected));
   }
@@ -1168,7 +1171,7 @@ function surfaceColors(el: Element): Surface | null {
 
 let surfaces = new WeakMap<Element, Surface | null>();
 let photos = new WeakMap<Element, boolean>();
-/** Whether an SVG shape's drawing lies on a picture that isn't recolored, like a photo or a video. */
+/** Whether an element, or an SVG shape's drawing, lies on a picture that isn't recolored, like a photo or a video. */
 function onPhoto(el: Element) {
   let root = el;
   while (root.parentElement instanceof SVGElement) root = root.parentElement;
