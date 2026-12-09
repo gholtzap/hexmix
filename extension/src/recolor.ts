@@ -111,6 +111,10 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
       return next ? [next.r, next.g, next.b].map(Math.round).join(channels[2]) : value;
     }
   }
+  if (prop === "box-shadow" || prop === "text-shadow") {
+    const layers = splitLayers(value);
+    if (layers.some(dropShadow)) return layers.map((layer) => (dropShadow(layer) ? layer : visit(layer, "x", fn))).join(",");
+  }
   if (custom) {
     const triplet = hslTriplet(value);
     if (triplet) {
@@ -125,6 +129,36 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
     const next = fn(color);
     return next ? format({ ...next, a: color.a }) : token;
   });
+}
+
+/** A value's comma-separated layers, as written, so joining them with commas gives it back. */
+function splitLayers(value: string) {
+  const layers: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    else if (value[i] === ")") depth--;
+    else if (value[i] === "," && depth === 0) { layers.push(value.slice(start, i)); start = i + 1; }
+  }
+  return [...layers, value.slice(start)];
+}
+
+/**
+ * A shadow layer that darkens what's under it, like a card's soft black shadow. It stays dark
+ * with any palette: mapped like other colors, black can turn into a light glow, or into the
+ * page's own color and vanish. A ring with no offset or blur works as a border and is mapped.
+ */
+function dropShadow(layer: string) {
+  let dark = false;
+  const lengths = layer.replace(tokensWithNames, (token) => {
+    const color = /^url\(/i.test(token) ? null : parseColor(token);
+    if (color) {
+      const { l, c } = toOklch(color);
+      dark = l < 0.3 && c < 0.05;
+    }
+    return " ";
+  }).match(/-?[\d.]+(?=[a-z%]*\b)/gi)?.map(Number) ?? [];
+  return dark && lengths.slice(0, 3).some((n) => n !== 0);
 }
 
 /**
