@@ -89,6 +89,7 @@ main { padding: 24px; }
   const flat = document.getElementById('flatcanvas').getContext('2d');
   flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
 }</script>
+<ul style="list-style:none;display:flex;gap:8px;padding:0"><li style="filter:grayscale(1)"><img class="graymark" id="graymark1" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%23635bff'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li><li style="filter:grayscale(1)"><img class="graymark" id="graymark2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%2316a34a'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li><li style="filter:grayscale(1)"><img class="graymark" id="graymark3" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='24'%3E%3Crect x='6' y='4' width='48' height='16' fill='%23ea580c'/%3E%3C/svg%3E" width="60" height="24" alt="Partner"></li></ul>
 </main>
 <!-- Nested dark tiles add up to more area than anything else, but the page itself stays white. -->
 <section class="tile"><div>Dark tile</div></section><section class="tile"><div>Another dark tile</div></section>
@@ -532,6 +533,16 @@ try {
     const mark = await pixelOf(fixture, '#logogrid', (mx + 3) / 200, (my + 2.5) / 100);
     assert(ratio(mark, tile) >= 3, `A small logo stays visible on its tile: ${mark} on ${tile}`);
   }
+  // Partner logos a page shows only in grays stay visible as grays.
+  await fixture.locator('#graymark1').scrollIntoViewIfNeeded();
+  for (const i of [1, 2, 3]) {
+    await fixture.waitForFunction(id => getComputedStyle(document.getElementById(id)!).content.includes('blob:'), `graymark${i}`, {timeout: 8000});
+    const drawn = await pixelOf(fixture, `#graymark${i}`, 0.5, 0.5);
+    const v = Math.round(0.2126 * parseInt(drawn.slice(1, 3), 16) + 0.7152 * parseInt(drawn.slice(3, 5), 16) + 0.0722 * parseInt(drawn.slice(5, 7), 16));
+    const shown = '#' + v.toString(16).padStart(2, '0').repeat(3);
+    assert(ratio(shown, palette.background) >= 3, `A logo shown in grays stays visible: ${shown} (from ${drawn}) on ${palette.background}`);
+  }
+  await fixture.evaluate(() => scrollTo(0, 0));
   // A sprite's black wordmark stays visible on the page: the sprite's blue mark is another drawing, so the
   // two needn’t be kept apart.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('iconsheet')!).backgroundImage.includes('blob:'), null, {timeout: 8000});
