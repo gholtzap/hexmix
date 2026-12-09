@@ -612,8 +612,10 @@ async function scan() {
     record(parseColor(style.backgroundColor), area * boost);
     const fill = parseColor(style.backgroundColor);
     // A box fills like a panel when it's large, or wide and tall enough to hold a line of text with
-    // room around it, like a pale callout across an article.
-    const panelSized = (Math.min(rect.width, rect.height) >= 100 && area >= 40000) || (rect.width >= 400 && rect.height >= 48);
+    // room around it, like a pale callout across an article, or when it's a block as wide as a
+    // sidebar row, like a selected item in a menu. Tags and highlights sit in a line of text.
+    const panelSized = (Math.min(rect.width, rect.height) >= 100 && area >= 40000) || (rect.width >= 400 && rect.height >= 48) ||
+      (!style.display.startsWith("inline") && rect.width >= 160 && rect.height >= 24);
     if (fill && fill.a > 0.5 && panelSized) stats.get(hex(fill))!.panel = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
