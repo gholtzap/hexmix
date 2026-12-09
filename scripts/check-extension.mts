@@ -47,6 +47,8 @@ main { padding: 24px; }
 <main>
 <h1>Recolor fixture <svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#2563eb"/></svg></h1>
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
+<div id="darkbar" style="background:#18181b;padding:8px;width:48px"><img id="inverted" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23111111'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
+<div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
@@ -54,7 +56,7 @@ main { padding: 24px; }
 <x-card></x-card> <x-closed></x-closed>
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
-<iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe>
+<iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe> <iframe id="inline" srcdoc="<body style='margin:0;background:#fff'><div id='fbtn' style='background:#2563eb;color:#fff;padding:8px'>Written in place</div></body>" width="200" height="60"></iframe>
 <div style="background:url(/photo.png) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
 <p><a id="iconlink" href="#" style="color:#1d4ed8;background:url(/icon.png) right center no-repeat;padding-right:16px">Link with an icon</a></p>
 <div style="position:relative;width:300px"><video width="300" height="100" style="display:block"></video><div id="scrim" style="position:absolute;inset:0;background:linear-gradient(90deg, #000, transparent)"></div><span id="onvideo" style="position:absolute;left:16px;top:40px;color:#fff">Text on a video</span></div>
@@ -428,6 +430,16 @@ try {
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');
   near(await color(fixture, 'h1', 'color'), palette.text, 'Body text');
+  // A black icon the page inverts to white on a dark bar stays visible on the bar.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('inverted')!).content.includes('blob:'), null, {timeout: 8000});
+  const drawn = await pixelOf(fixture, '#inverted', 0.5, 0.5);
+  const shown = '#' + [1, 3, 5].map(i => (255 - parseInt(drawn.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('');
+  assert(ratio(shown, await color(fixture, '#darkbar')) >= 3, `An icon the page inverts stays visible: ${shown} on ${await color(fixture, '#darkbar')}`);
+  // And a white icon the page inverts to black on a light bar, which the palette turns dark.
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('inverted2')!).content.includes('blob:'), null, {timeout: 8000});
+  const drawn2 = await pixelOf(fixture, '#inverted2', 0.5, 0.5);
+  const shown2 = '#' + [1, 3, 5].map(i => (255 - parseInt(drawn2.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('');
+  assert(ratio(shown2, await color(fixture, '#lightbar')) >= 3, `An icon the page inverts on a light bar stays visible: ${shown2} on ${await color(fixture, '#lightbar')}`);
   // An element the page removes, as an endless feed does, is restored and forgotten; added back, it is recolored again.
   assert.notEqual(await color(fixture, '#feeditem'), '#2563eb', 'The feed item is recolored');
   await fixture.evaluate(() => { const el = document.getElementById('feeditem')!; (window as any).feedItem = el; el.remove(); });
@@ -508,6 +520,7 @@ try {
 
   // Same-site frames are recolored; cross-site frames are left alone without errors.
   near(toHex(await fixture.frameLocator('#same').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor)), palette.primary, 'Same-site frame');
+  near(toHex(await fixture.frameLocator('#inline').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor)), palette.primary, 'Frame written in place');
   assert.equal(await fixture.frameLocator('#cross').locator('#fbtn').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(37, 99, 235)', 'Cross-site frame is untouched');
   // A frame added after the palette was applied is recolored when it loads.
   await fixture.frameLocator('#lateframe').locator('#fbtn').waitFor();
