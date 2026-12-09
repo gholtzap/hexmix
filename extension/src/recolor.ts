@@ -10,7 +10,7 @@ import { createImages, imageAttributes, keepVisible, type Surface } from "./imag
 
 type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
-type Stat = { color: RGBA; area: number; text: number; panel?: boolean };
+type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
 type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>> };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
@@ -617,6 +617,7 @@ async function scan() {
     const panelSized = (Math.min(rect.width, rect.height) >= 100 && area >= 40000) || (rect.width >= 400 && rect.height >= 48) ||
       (!style.display.startsWith("inline") && rect.width >= 160 && rect.height >= 24);
     if (fill && fill.a > 0.5 && panelSized) stats.get(hex(fill))!.panel = true;
+    if (fill && fill.a > 0 && stats.has(hex(fill))) stats.get(hex(fill))!.filled = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
     if (style.backgroundImage !== "none") {
@@ -624,7 +625,11 @@ async function scan() {
       visit(style.backgroundImage, "x", (color) => (stops.push(color), null));
       for (const stop of stops) record(stop, (area * gradientWeight) / stops.length);
     }
-    if (parseFloat(style.borderTopWidth) > 0) record(parseColor(style.borderTopColor), (rect.width + rect.height) * 2 * parseFloat(style.borderTopWidth));
+    if (parseFloat(style.borderTopWidth) > 0) {
+      const edge = parseColor(style.borderTopColor);
+      record(edge, (rect.width + rect.height) * 2 * parseFloat(style.borderTopWidth));
+      if (edge && stats.has(hex(edge))) stats.get(hex(edge))!.line = true;
+    }
     if (el instanceof SVGElement) {
       record(parseColor(style.fill), area * 0.3);
       if (style.stroke !== "none") record(parseColor(style.stroke), area * 0.1);
@@ -689,7 +694,10 @@ function buildModel() {
   // or filling one large box, like a cookie banner floating over a long page.
   const total = entries.reduce((sum, s) => sum + s.area, 0);
   const large = new Set(entries.filter((s) => s.area >= total * 0.03 || s.panel).map((s) => hex(s.color)));
-  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && large.has(hex(s.color)); }).map((s) => hex(s.color)));
+  // A pale tint drawn only as thin lines, like a pale blue border around an alert, is a line near the
+  // page, as a gray border is, not a bright outline on a dark palette.
+  const outline = (s: Stat) => s.line && !s.filled && !s.text;
+  const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && (large.has(hex(s.color)) || outline(s)); }).map((s) => hex(s.color)));
   model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels, large };
   mapped.clear();
   produced.clear();
