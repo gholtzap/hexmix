@@ -416,7 +416,15 @@ function canvasNow() {
   return parseColor(scheme.includes("dark") && !scheme.includes("light") ? "#121212" : "#ffffff");
 }
 
-const hasText = (el: Element) => Array.from(el.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim());
+/**
+ * The text an element draws in its own color. Text put into a component's slot is drawn in the
+ * slot's color, from inside the component, so it counts for the slot and not for the element.
+ */
+const textOf = (el: Element) => {
+  const nodes = el instanceof HTMLSlotElement ? el.assignedNodes({ flatten: true }) : Array.from(el.childNodes).filter((node) => !(node as Text).assignedSlot);
+  return nodes.filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent!.trim()).join(" ").trim();
+};
+const hasText = (el: Element) => !!textOf(el);
 
 function pageElements(): Element[] {
   const elements: Element[] = [];
@@ -477,7 +485,7 @@ async function scan() {
     if (hasText(el)) {
       const size = parseFloat(style.fontSize);
       const fg = parseColor(style.color), bg = effectiveBackground(el);
-      record(fg, 0, el.textContent!.trim().length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
+      record(fg, 0, textOf(el).length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
       if (fg && bg) original.textContrast = contrast(hex(fg), hex(bg));
     }
   }
