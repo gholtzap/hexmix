@@ -639,8 +639,10 @@ function buildModel() {
   const heaviest = (list: Stat[], by: (s: Stat) => number) => list.reduce((best, s) => (by(s) > by(best) ? s : best), list[0]);
   const neutrals = entries.filter(neutral);
   const page = surface && stats!.get(hex(surface));
-  // A page tinted a little, like a newspaper's salmon pink, is still the page's background.
-  const bg = (page && (neutral(page) || toOklch(page.color).c <= 0.07) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
+  // A page tinted a little, like a newspaper's salmon pink, is still the page's background, and so
+  // is a very dark or very light one in any tint, like a deep purple page.
+  const pageLike = (lch: OKLCH) => lch.c <= 0.07 || lch.l <= 0.3 || lch.l >= 0.9;
+  const bg = (page && (neutral(page) || pageLike(toOklch(page.color))) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
   const texts = entries.filter((s) => s.text > 0 && s !== bg);
   const neutralTexts = texts.filter(neutral);
   const text = heaviest(neutralTexts.length ? neutralTexts : texts, (s) => s.text) ?? { color: parseColor(toOklch(bg.color).l > 0.5 ? "#000000" : "#ffffff")!, area: 0, text: 0 };

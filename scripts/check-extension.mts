@@ -450,6 +450,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/fieldlabel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fieldLabelPage); }
     if (req.url === '/carousel') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(carouselPage); }
     if (req.url === '/navy') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(navyPage); }
+    // A deep purple page is tinted more strongly, though it is as dark.
+    if (req.url === '/purple') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(navyPage.replace('#0b1d3a', '#1e0b3a').replace('#13284d', '#2a1250')); }
     if (req.url === '/tinted') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(tintedPage); }
     if (req.url === '/underline') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(underlinePage); }
     if (req.url === '/floatbanner') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(floatBannerPage); }
@@ -1536,18 +1538,18 @@ try {
     await dockOf(tinted).waitFor({state: 'detached'});
     await tinted.close();
   }
-  // On a navy page, a panel a shade lighter stays a surface near the page instead of becoming a brand-colored block.
-  {
+  // On a navy or deep purple page, a panel a shade lighter stays a surface near the page instead of becoming a brand-colored block.
+  for (const route of ['/navy', '/purple']) {
     const navy = await context.newPage();
     navy.on('pageerror', e => errors.push(e.message));
-    await navy.goto(`${site.url}/navy`);
+    await navy.goto(`${site.url}${route}`);
     await openDock(context, navy);
     await dockOf(navy).getByRole('button', {name: /^Browse palettes/}).click();
     await dockOf(navy).getByRole('button', {name: 'Apply After hours'}).click();
     await navy.waitForTimeout(1500);
     const [page, panel, button] = [await color(navy, 'body'), await color(navy, '#navypanel'), await color(navy, '#navybutton')];
-    assert(distance(page, palette.background) < 4, `A navy page takes the palette's background: ${page}`);
-    assert(distance(panel, page) < 40, `A panel a shade off a navy page stays near the page: ${panel} on ${page}`);
+    assert(distance(page, palette.background) < 4, `A ${route.slice(1)} page takes the palette's background: ${page}`);
+    assert(distance(panel, page) < 40, `A panel a shade off a ${route.slice(1)} page stays near the page: ${panel} on ${page}`);
     assert(distance(button, page) > 80, `The page's brand button still stands out: ${button} on ${page}`);
     // Later pages open with the last palette used.
     await dockOf(navy).getByRole('button', {name: 'Apply Blue hour'}).click();
