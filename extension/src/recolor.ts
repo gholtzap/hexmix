@@ -108,6 +108,10 @@ let rgbVariables = new Set<string>();
 
 function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): string {
   if (value.includes("light-dark(")) value = resolveLightDark(value);
+  if (prop === "accent-color") {
+    const map = fn;
+    fn = (color) => { const next = map(color); return next && model ? accentFor(next) : next; };
+  }
   const custom = prop.startsWith("--");
   if (custom && rgbVariables.has(prop)) {
     const channels = value.trim().match(/^(\d{1,3})(\s*,\s*|\s+)(\d{1,3})\2(\d{1,3})$/);
@@ -960,6 +964,21 @@ function writeThemeColor() {
   }
 }
 
+/**
+ * A checkbox, slider or progress bar color that stands out from the page. Chrome draws an accent
+ * that's light next to white with a dark track and dark empty boxes, so on a light palette a pale
+ * brand color would turn those controls dark: it's darkened until it clearly isn't light.
+ */
+function accentFor(color: RGBA): RGBA {
+  const page = model!.target.background;
+  const dark = toOklch(page).l < 0.5;
+  const against = dark ? hex(page) : "#ffffff";
+  const goal = dark ? 3 : 4;
+  let lch = toOklch(color);
+  for (let i = 0; i < 50 && contrast(hex(fromOklch(lch)), against) < goal; i++) lch = { ...lch, l: Math.min(1, Math.max(0, lch.l + (dark ? 0.02 : -0.02))) };
+  return fromOklch(lch, color.a);
+}
+
 function writeDefaults(sheets: CSSStyleSheet[]) {
   const { target } = model!;
   const dark = toOklch(target.background).l < toOklch(target.text).l;
@@ -968,7 +987,7 @@ function writeDefaults(sheets: CSSStyleSheet[]) {
     `:root { color-scheme: ${dark ? "dark" : "light"} !important; }`,
     // Layered rules lose to the site's own, so they only fill gaps.
     `@layer hexmix-defaults {`,
-    `  :root { accent-color: ${primary}; }`,
+    `  :root { accent-color: ${hex(accentFor(target.primary))}; }`,
     `  ::selection { background-color: ${primary}; color: ${foregroundForSurface(palette!.text, primary)}; }`,
     canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
     `}`,
