@@ -1600,8 +1600,11 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Black-and-white photos use only grays, so they look like few colors. Their tones spread over
   // many levels of gray, where a graphic's grays are a few flat ones; recoloring them would make
   // them look like negatives.
+  // A wordmark cut out on a see-through banner isn't a photo, even when its anti-aliased letters
+  // and their halo spread over many grays.
+  const wordmark = bitmap.width >= bitmap.height * 3 && opaque / (data.length / 4) < 0.6;
   const levels = grays.map((n) => n / opaque).sort((a, b) => b - a);
-  if (levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
+  if (!wordmark && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {
