@@ -14,7 +14,7 @@ const browser=await chromium.launch({channel:'chrome'});
 async function check(page,audit,width,theme) {
  const colors=theme==='light'?'0c0a09-ffffff-e98878-ffe291-a8655f':'ffffff-0c0a09-e98878-ffe291-a8655f';
  await page.goto(base+'/compare?preview=workspace&a=111111-ffffff-ff6467-ffe291-a8655f&b=ffffff-101820-00a896-2f4858-f9c80e&customA=1&customB=1');await page.locator('[data-app-ready]').waitFor();
- if(width===390)await page.getByRole('button',{name:'Show palette B',exact:true}).filter({visible:true}).click();
+ if(width===390)await page.getByRole('group',{name:'Visible palette',exact:true}).getByRole('button').nth(1).click();
  const frame=await (await page.locator('iframe[title="Palette B preview"]').elementHandle()).contentFrame();
  await frame.locator('[data-comparison-toolbar]').waitFor();
  await clickToolbarAction(frame,'Compare palettes');
