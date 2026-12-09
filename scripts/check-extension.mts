@@ -336,6 +336,7 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
 <x-pictures></x-pictures>
 <img id="swapped" src="/img/flat.png?first" width="64" height="64" alt="">
 <img id="silhouette" src="/img/flat.png?white" width="32" height="32" style="filter: brightness(0) invert(1) drop-shadow(0 0 1px #000)" alt="">
+<div id="darkbar" style="position:relative;background:#101010;padding:8px;width:48px"><canvas width="64" height="48" style="position:absolute;inset:0;width:100%;height:100%"></canvas><img id="darksilhouette" src="/img/flat.png?darkbar" width="32" height="32" style="position:relative;filter: brightness(0) invert(1)" alt=""></div>
 </main>
 <img id="lazy" loading="lazy" src="/img/flat.png?lazy" width="64" height="64" style="display:block;margin-top:2400px" alt="">
 <script>customElements.define('x-pictures', class extends HTMLElement {
@@ -1184,6 +1185,11 @@ try {
   const fillId = (await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter)).match(/hexmix-fill-([0-9a-f]{6})/)![1];
   near(`#${fillId}`, palette.background, 'Silhouette color follows white', 12);
   assert.match(await pics.locator('#silhouette').evaluate(el => getComputedStyle(el).filter), /drop-shadow/, 'Silhouette keeps its shadow');
+  // On a bar that stays dark, a white silhouette stays light enough to see.
+  await pics.waitForFunction(() => getComputedStyle(document.getElementById('darksilhouette')!).filter.includes('hexmix-fill-'), null, {timeout: 8000});
+  const darkFill = '#' + (await pics.locator('#darksilhouette').evaluate(el => getComputedStyle(el).filter)).match(/hexmix-fill-([0-9a-f]{6})/)![1];
+  const darkBar = await color(pics, '#darkbar');
+  assert(ratio(darkFill, darkBar) >= 3, `A white silhouette stays visible on a dark bar: ${darkFill} on ${darkBar}`);
   // A picture far down the page is recolored once it comes near.
   assert.equal(await pics.locator('#lazy').getAttribute('src'), '/img/flat.png?lazy', 'Far picture waits');
   await pics.locator('#lazy').scrollIntoViewIfNeeded();

@@ -1145,7 +1145,8 @@ export function createImages(host: ImageHost) {
 
   /**
    * A CSS filter like `brightness(0) invert(1)` draws a picture as one flat color, often a
-   * white logo for a dark header. That color follows the palette like any other.
+   * white logo for a dark header. That color follows the palette like any other, and stays visible
+   * on the surface under it.
    */
   function silhouette(el: Element) {
     const filter = getComputedStyle(el).filter;
@@ -1153,7 +1154,11 @@ export function createImages(host: ImageHost) {
     const level = flatLevel(filter);
     if (!level) return false;
     const value = Math.round(level.value * 255);
-    const [color] = host.mapColors([{ r: value, g: value, b: value, a: 1 }], [1]);
+    const flat = { r: value, g: value, b: value, a: 1 };
+    let [color] = host.mapColors([flat], [1]);
+    // It stays visible on what it's drawn on, like a white logo on a bar that stays dark.
+    const surface = host.surfaceOf(el);
+    if (surface) color = keepVisible(flat, color, surface);
     const id = `hexmix-fill-${hexOf(color)}`;
     const root = el.getRootNode() as Document | ShadowRoot;
     if (!fills.has(root)) fills.set(root, new Set());
