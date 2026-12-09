@@ -772,7 +772,10 @@ export function createImages(host: ImageHost) {
       if (/\bicon\b/i.test(el.rel)) void handle(el);
       return;
     }
-    if (!el.matches(kinds)) return;
+    if (!el.matches(kinds)) {
+      void backgroundOnPhoto(el);
+      return;
+    }
     if (el instanceof HTMLCanvasElement) return tone(el, true);
     // A video's poster and frames are toned together.
     if (el instanceof HTMLVideoElement) return tone(el, true);
@@ -961,6 +964,23 @@ export function createImages(host: ImageHost) {
     } finally {
       if (waiting.get(el) === run) waiting.delete(el);
     }
+  }
+
+  /**
+   * A logo an element draws as its own CSS background, on a photo, keeps its colors, as an image
+   * there does. The page's rules share one recolored copy, so the element is given the original.
+   */
+  async function backgroundOnPhoto(el: Element) {
+    const value = getComputedStyle(el).backgroundImage;
+    const match = /^url\("(.*)"\)$/.exec(value);
+    if (!match || match[1].includes('"')) return;
+    const original = fromOf(match[1]) ?? match[1];
+    if (original.startsWith("blob:")) return;
+    const run = generation;
+    const found = await source(bare(original)).catch(() => null);
+    if (!found || !(found.kind === "svg" || (found.kind === "raster" && found.graphic))) return;
+    if (!(await onPhoto(el)) || run !== generation || !active || getComputedStyle(el).backgroundImage !== value) return;
+    host.setInline(el, "background-image", `url("${original}")`);
   }
 
   /** Whether an image is drawn on a photo or a video, which keep their colors. */
