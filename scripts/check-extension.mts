@@ -60,6 +60,7 @@ main { padding: 24px; }
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
 <iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe> <iframe id="inline" srcdoc="<body style='margin:0;background:#fff'><div id='fbtn' style='background:#2563eb;color:#fff;padding:8px'>Written in place</div></body>" width="200" height="60"></iframe>
 <div style="background:url(/photo.png) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
+<div style="background:#ffffff;width:320px;height:400px"><div style="position:relative;height:120px"><img alt="" src="BLOCKED/img/lightphoto.png?cover" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"><a id="oncover" href="#" style="position:relative;color:#18181b;font-size:20px">Pricing</a></div></div>
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="/img/lightphoto.png"><span id="onlightphoto" style="position:absolute;left:16px;top:24px;color:#fff;font-size:24px">Headline on a bright photo</span></div>
 <p><a id="iconlink" href="#" style="color:#1d4ed8;background:url(/icon.png) right center no-repeat;padding-right:16px">Link with an icon</a></p>
 <div style="position:relative;width:300px"><video width="300" height="100" style="display:block"></video><div id="scrim" style="position:absolute;inset:0;background:linear-gradient(90deg, #000, transparent)"></div><span id="onvideo" style="position:absolute;left:16px;top:40px;color:#fff">Text on a video</span></div>
@@ -433,6 +434,8 @@ try {
   assert(ratio(onPicture, pictureNow) >= 4.5, `Text on a recolored picture is readable on it: ${onPicture} on ${pictureNow}`);
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
+  // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.
+  assert.equal(await color(fixture, '#oncover', 'color'), '#18181b', 'A link on a hero photo the page cannot read keeps its color');
   assert.match(await fixture.locator('#scrim').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(0, 0, 0\)/, 'A dark layer over a video stays dark');
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');

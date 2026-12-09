@@ -1014,7 +1014,8 @@ function solidPicture(picture: Element, text: Element) {
   if (picture instanceof HTMLVideoElement) return true;
   const image = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
   if (!(image instanceof HTMLImageElement)) return false;
-  if (/\.jpe?g(\?|#|$)/i.test(image.currentSrc)) return true;
+  // A JPEG has no see-through parts; a picture cropped to fill its box, like a hero, is a photo.
+  if (/\.jpe?g(\?|#|$)/i.test(image.currentSrc) || getComputedStyle(image).objectFit === "cover") return true;
   const box = picture.getBoundingClientRect(), surface = surfaceOf(text).getBoundingClientRect();
   return box.width * box.height >= surface.width * surface.height * 0.8;
 }
