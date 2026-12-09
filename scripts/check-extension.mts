@@ -332,6 +332,7 @@ const videoHeroPage = `<!doctype html><html lang="en"><head><title>Video hero</t
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
 // A gray page whose only color is its logo.
+const paleLedPage = `<!doctype html><html lang="en"><head><title>Pale</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#e8f1ff;height:600px;padding:24px"><h1>Build a site</h1><a id="paleledbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></section><p>Plain text on a white page.</p></body></html>`;
 const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title><style>.mark { content: url("/img/logo.svg?day"); } .night .mark, .badge { content: url("/img/flat.png?night"); }</style></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p><img class="mark" id="mark" src="/img/white.png?mark" width="64" height="64" alt=""><img class="badge" src="/img/white.png?badge" width="16" height="16" alt=""></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
@@ -387,6 +388,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     }
     if (req.url === '/videohero') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(videoHeroPage); }
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
+    if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
@@ -1251,6 +1253,19 @@ try {
     await dockOf(hero).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(hero).waitFor({state: 'detached'});
     await hero.close();
+  }
+  // A button whose color family is led by a large pale tint of it takes the palette's color for it,
+  // not one as much darker as the button is than the tint.
+  {
+    const pale = await context.newPage();
+    pale.on('pageerror', e => errors.push(e.message));
+    await pale.goto(`${site.url}/paleled`);
+    await openDock(context, pale);
+    await pale.waitForFunction(() => getComputedStyle(document.getElementById('paleledbutton')!).backgroundColor !== 'rgb(22, 106, 234)', null, {timeout: 8000});
+    near(await color(pale, '#paleledbutton'), '#82a4d3', 'A button in a family led by a pale tint', 12);
+    await dockOf(pale).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(pale).waitFor({state: 'detached'});
+    await pale.close();
   }
   // On a page that allows no recolored copies, graphics are toned like photos when photos are on.
   {

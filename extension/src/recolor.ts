@@ -11,7 +11,8 @@ import { createImages, imageAttributes, keepVisible, type Surface } from "./imag
 type Overrides = Record<string, Role>;
 type Stat = { color: RGBA; area: number; text: number };
 type Original = { colors: Record<string, string>; textContrast?: number };
-type Cluster = { rep: OKLCH; members: number; role: Role };
+/** A hue family: its leading color, and in a family led by a pale tint, its strongest stronger color. */
+type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH };
 type Root = Document | ShadowRoot;
 
 // Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
@@ -583,7 +584,11 @@ function buildModel() {
   for (const stat of entries.filter((s) => !neutral(s)).sort((a, b) => vividness(b) - vividness(a))) {
     const lch = toOklch(stat.color);
     const cluster = clusters.find((c) => hueDistance(c.rep.h, lch.h) < hueTolerance);
-    if (cluster) { cluster.members++; cluster.weight += vividness(stat); }
+    if (cluster) {
+      cluster.members++;
+      cluster.weight += vividness(stat);
+      if (cluster.rep.l >= 0.85 && lch.l < 0.85) cluster.strong ??= lch;
+    }
     else clusters.push({ rep: lch, members: 1, weight: vividness(stat), role: "primary" });
   }
   clusters.sort((a, b) => b.weight - a.weight).forEach((cluster, i) => (cluster.role = brandRoles[i % brandRoles.length]));
@@ -650,9 +655,12 @@ function toCluster(lch: OKLCH, cluster: Cluster) {
   // instead of turning into the role's full color. The family's stronger colors, like a button's, still
   // take the role.
   const pale = cluster.rep.l >= 0.85 && lch.l >= 0.85;
+  // Those stronger colors are measured against the strongest of them, so a button takes the role's
+  // own color instead of one as much darker than it as the button is darker than the pale tint.
+  const lead = !pale && cluster.rep.l >= 0.85 && cluster.strong ? cluster.strong : cluster.rep;
   return fromOklch({
-    l: pale ? toOklch(grayFor(lch.l)).l : Math.min(1, Math.max(0, shiftLightness(lch.l, cluster.rep.l, role.l))),
-    c: (pale ? Math.min(role.c, cluster.rep.c * 1.5) : role.c) * Math.min(1.5, Math.max(0.25, lch.c / (cluster.rep.c || 1))),
+    l: pale ? toOklch(grayFor(lch.l)).l : Math.min(1, Math.max(0, shiftLightness(lch.l, lead.l, role.l))),
+    c: (pale ? Math.min(role.c, cluster.rep.c * 1.5) : role.c) * Math.min(1.5, Math.max(0.25, lch.c / (lead.c || 1))),
     h: role.h,
   });
 }
