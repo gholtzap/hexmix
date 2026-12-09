@@ -607,7 +607,10 @@ async function scan() {
     }
     record(parseColor(style.backgroundColor), area * boost);
     const fill = parseColor(style.backgroundColor);
-    if (fill && fill.a > 0.5 && Math.min(rect.width, rect.height) >= 100 && area >= 40000) stats.get(hex(fill))!.panel = true;
+    // A box fills like a panel when it's large, or wide and tall enough to hold a line of text with
+    // room around it, like a pale callout across an article.
+    const panelSized = (Math.min(rect.width, rect.height) >= 100 && area >= 40000) || (rect.width >= 400 && rect.height >= 48);
+    if (fill && fill.a > 0.5 && panelSized) stats.get(hex(fill))!.panel = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
     if (style.backgroundImage !== "none") {
