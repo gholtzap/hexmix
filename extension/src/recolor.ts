@@ -381,6 +381,15 @@ function coverURL(style: CSSStyleDeclaration) {
   return style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1] ?? "";
 }
 
+/** Whether every background layer is sized to cover only a thin strip of its box. */
+function strip(style: CSSStyleDeclaration, box: DOMRect) {
+  const thin = (part: string, length: number) => (part.endsWith("%") ? parseFloat(part) < 50 : part.endsWith("px") ? parseFloat(part) < length / 2 : false);
+  return splitLayers(style.backgroundSize).every((layer) => {
+    const [width, height = "auto"] = layer.trim().split(/\s+/);
+    return thin(width, box.width) || thin(height, box.height);
+  });
+}
+
 function effectiveBackground(el: Element | null, at?: { x: number; y: number }): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
     const style = getComputedStyle(node);
@@ -392,6 +401,11 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }):
         const url = coverURL(style);
         // A recolored picture's own average color stands in for it.
         if (url !== null && !(url && images.isBroken(url))) return (url && images.averageOf(url)) || null;
+        if (base && base.a > 0.5) return base;
+        continue;
+      }
+      // A gradient sized to a thin strip, like an underline drawn as a background, isn't what text is on.
+      if (strip(style, node.getBoundingClientRect())) {
         if (base && base.a > 0.5) return base;
         continue;
       }
