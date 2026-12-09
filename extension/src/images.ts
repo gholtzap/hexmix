@@ -1463,7 +1463,7 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   context.drawImage(bitmap, 0, 0, width, height);
   const data = context.getImageData(0, 0, width, height).data;
   const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
-  let opaque = 0, pairs = 0, smoothPairs = 0, vivid = 0;
+  let opaque = 0, pairs = 0, smoothPairs = 0, steps = 0, vivid = 0;
   const hues = new Array<number>(12).fill(0);
   const grays = new Array<number>(16).fill(0);
   for (let i = 0; i < data.length; i += 4) {
@@ -1472,7 +1472,10 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
     // Shaded icons change gradually from pixel to pixel; photos are full of texture and noise.
     if ((i / 4) % width > 0 && data[i - 1] >= 128) {
       pairs++;
-      if (Math.max(Math.abs(data[i] - data[i - 4]), Math.abs(data[i + 1] - data[i - 3]), Math.abs(data[i + 2] - data[i - 2])) <= 12) smoothPairs++;
+      const change = Math.max(Math.abs(data[i] - data[i - 4]), Math.abs(data[i + 1] - data[i - 3]), Math.abs(data[i + 2] - data[i - 2]));
+      if (change <= 12) smoothPairs++;
+      // A gradient changes a little from one pixel to the next; flat color doesn't change at all.
+      if (change > 0 && change <= 12) steps++;
     }
     const lab = toOklab({ r: data[i], g: data[i + 1], b: data[i + 2], a: 1 });
     if (Math.hypot(lab.a, lab.b) > 0.04) {
@@ -1495,6 +1498,10 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
   if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
+  // A large picture with no see-through parts that is mostly soft gradient, like an ad banner with a
+  // glow behind its words, is artwork: its shades would break into bands, and its words could lose
+  // their contrast with what's behind them.
+  if (Math.min(bitmap.width, bitmap.height) >= 100 && opaque / (data.length / 4) >= 0.95 && pairs > 0 && steps / pairs >= 0.3) return null;
   // Black-and-white photos use only grays, so they look like few colors. Their tones spread over
   // many levels of gray, where a graphic's grays are a few flat ones; recoloring them would make
   // them look like negatives.

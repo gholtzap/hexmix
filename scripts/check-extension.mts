@@ -244,9 +244,23 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
     pg.fillStyle = light; pg.fillRect(40, top, 160, 95);
   }
   page.toBlob(blob => { document.getElementById('grayphotos').src = URL.createObjectURL(blob); }, 'image/png');
+  // An ad banner saved as PNG: a soft glow on navy with bright words, and a flat one of the same size.
+  const png = (id, w, h, draw) => {
+    const c = Object.assign(document.createElement('canvas'), {width: w, height: h}), g = c.getContext('2d');
+    draw(g);
+    c.toBlob(blob => { document.getElementById(id).src = URL.createObjectURL(blob); }, 'image/png');
+  };
+  png('banner', 400, 120, g => {
+    g.fillStyle = '#0a1020'; g.fillRect(0, 0, 400, 120);
+    const glow = g.createRadialGradient(300, 60, 4, 300, 60, 200);
+    glow.addColorStop(0, '#1d4f7a'); glow.addColorStop(1, '#0a1020');
+    g.fillStyle = glow; g.fillRect(0, 0, 400, 120);
+    g.fillStyle = '#5eead4'; g.fillRect(20, 30, 150, 18); g.fillRect(20, 60, 110, 18);
+  });
+  png('flatbanner', 400, 120, g => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 400, 120); g.fillStyle = '#2563eb'; g.fillRect(20, 30, 150, 18); g.fillRect(20, 60, 110, 18); });
   flat('jpeglogo', 240, 60, g => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 240, 60); g.fillStyle = '#2563eb'; g.fillRect(10, 10, 60, 40); g.fillRect(90, 20, 140, 20); });
 }</script>
-<img id="cover" width="150" height="150" alt=""><img id="grayphotos" width="100" height="130" alt=""><img id="jpeglogo" width="120" height="30" alt="">
+<img id="cover" width="150" height="150" alt=""><img id="banner" width="200" height="60" alt=""><img id="flatbanner" width="200" height="60" alt=""><img id="grayphotos" width="100" height="130" alt=""><img id="jpeglogo" width="120" height="30" alt="">
 <img id="revoked" width="64" height="64" alt="">
 <script>fetch('/img/logo.svg?revoked').then(r => r.blob()).then(blob => {
   const img = document.getElementById('revoked'), url = URL.createObjectURL(blob);
@@ -859,6 +873,9 @@ try {
   assert.equal(await pics.locator('#grayphotos').evaluate(el => getComputedStyle(el).content), 'normal', 'Black-and-white photos in a flat design are not recolored as a graphic');
   assert.equal(await pics.locator('#cover').evaluate(el => getComputedStyle(el).content), 'normal', 'Album art saved as a photo is not recolored as a graphic');
   await recolored('#jpeglogo').catch(() => { throw new Error('A flat logo saved as JPEG is not recolored'); });
+  // A banner with a soft glow is a picture; a flat one of the same size is a graphic.
+  assert.equal(await pics.locator('#banner').evaluate(el => getComputedStyle(el).content), 'normal', 'An ad banner with a soft glow is not recolored as a graphic');
+  await recolored('#flatbanner').catch(() => { throw new Error('A flat banner saved as PNG is not recolored'); });
   // A picture from a blob: URL the page let go of once it loaded is read from the image itself.
   await recolored('#revoked').catch(() => { throw new Error('A picture from a revoked blob: URL is not recolored'); });
   near(await pixelOf(pics, '#revoked', 0.1, 0.5), palette.primary, 'Revoked blob picture', 6);
