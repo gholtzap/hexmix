@@ -81,6 +81,8 @@ for (const site of sites) {
       await toggle();
       await dock.getByRole('toolbar').waitFor({state: 'hidden'});
       if (row.state !== 'applied') break;
+      // Some sites take a couple of seconds to recolor the first time; wait for the page to change.
+      if (mode === 'light') for (let waited = 0; waited < 6000 && (await paint(page)) === paintBefore; waited += 250) await page.waitForTimeout(250);
       row.ms = Date.now() - start;
       await page.waitForTimeout(900);
       await page.screenshot({path: `${out}/${name}-${mode}.png`});
