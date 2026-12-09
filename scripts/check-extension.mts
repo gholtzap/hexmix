@@ -213,7 +213,16 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
   }
   x.putImageData(image, 0, 0);
   canvas.toBlob(blob => { document.getElementById('product').src = URL.createObjectURL(blob); }, 'image/jpeg', 0.9);
+  // Album art: a flat cover saved as JPEG, and a flat logo saved the same way.
+  const flat = (id, w, h, draw) => {
+    const c = Object.assign(document.createElement('canvas'), {width: w, height: h}), g = c.getContext('2d');
+    draw(g);
+    c.toBlob(blob => { document.getElementById(id).src = URL.createObjectURL(blob); }, 'image/jpeg', 0.9);
+  };
+  flat('cover', 300, 300, g => { g.fillStyle = '#2b7fd6'; g.fillRect(0, 0, 300, 300); g.fillStyle = '#e8b21c'; g.fillRect(140, 60, 20, 180); g.fillRect(100, 110, 100, 20); });
+  flat('jpeglogo', 240, 60, g => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 240, 60); g.fillStyle = '#2563eb'; g.fillRect(10, 10, 60, 40); g.fillRect(90, 20, 140, 20); });
 }</script>
+<img id="cover" width="150" height="150" alt=""><img id="jpeglogo" width="120" height="30" alt="">
 <img id="revoked" width="64" height="64" alt="">
 <script>fetch('/img/logo.svg?revoked').then(r => r.blob()).then(blob => {
   const img = document.getElementById('revoked'), url = URL.createObjectURL(blob);
@@ -785,6 +794,8 @@ try {
   // A product photo on a plain background, saved as JPEG, stays a photo.
   await pics.waitForTimeout(1000);
   assert.equal(await pics.locator('#product').evaluate(el => getComputedStyle(el).content), 'normal', 'A product photo on a plain background is not recolored as a graphic');
+  assert.equal(await pics.locator('#cover').evaluate(el => getComputedStyle(el).content), 'normal', 'Album art saved as a photo is not recolored as a graphic');
+  await recolored('#jpeglogo').catch(() => { throw new Error('A flat logo saved as JPEG is not recolored'); });
   // A picture from a blob: URL the page let go of once it loaded is read from the image itself.
   await recolored('#revoked').catch(() => { throw new Error('A picture from a revoked blob: URL is not recolored'); });
   near(await pixelOf(pics, '#revoked', 0.1, 0.5), palette.primary, 'Revoked blob picture', 6);
