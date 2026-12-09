@@ -988,6 +988,8 @@ function writeDefaults(sheets: CSSStyleSheet[]) {
     // Layered rules lose to the site's own, so they only fill gaps.
     `@layer hexmix-defaults {`,
     `  :root { accent-color: ${hex(accentFor(target.primary))}; }`,
+    // The browser's own focus ring is blue whatever the page's colors are.
+    `  :focus-visible { outline-color: ${hex(accentFor(target.primary))}; }`,
     `  ::selection { background-color: ${primary}; color: ${foregroundForSurface(palette!.text, primary)}; }`,
     canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
     `}`,
