@@ -1192,11 +1192,18 @@ function surfaceUnder(el: Element) {
   return surfaces.get(root)!;
 }
 
-/** The nearest element whose own background hides what is behind it: a solid color or a picture. */
+/**
+ * The nearest element whose own background hides what is behind it: a solid color or a picture. A
+ * gradient that is see-through everywhere, like a tint on a button, doesn't.
+ */
 function surfaceOf(el: Element): Element {
   for (let node: Element | null = el; node; node = visualParent(node)) {
     const style = getComputedStyle(node);
-    if (style.backgroundImage !== "none" || (parseColor(style.backgroundColor)?.a ?? 0) > 0.5) return node;
+    if ((parseColor(style.backgroundColor)?.a ?? 0) > 0.5) return node;
+    const image = style.backgroundImage;
+    if (image === "none") continue;
+    const stops = /url\(/i.test(image) ? null : image.match(/rgba?\([^)]*\)/gi);
+    if (!stops?.length || stops.some((stop) => (parseColor(stop)?.a ?? 1) >= 0.5)) return node;
   }
   return document.documentElement;
 }
