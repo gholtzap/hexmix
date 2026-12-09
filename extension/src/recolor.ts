@@ -825,6 +825,7 @@ function fixColors(el: Element) {
   const computed = getComputedStyle(el);
   const original = originals.get(el);
   const svg = el instanceof SVGElement;
+  fixBlend(el, computed);
   for (const prop of singleProps.concat(svg ? svgProps : [])) {
     if (prop.startsWith("border") && parseFloat(computed.getPropertyValue(prop.replace("color", "width"))) === 0) continue;
     if (prop === "outline-color" && computed.outlineStyle === "none") continue;
@@ -847,6 +848,21 @@ function fixColors(el: Element) {
   }
   keepScrim(el, original);
   if (hasText(el)) fixContrast(el, original?.textContrast);
+}
+
+/**
+ * Blending made for one kind of surface. A product photo multiplied into a light tile, so its white
+ * background disappears, goes dark with the tile when the tile turns dark; a logo screened onto a
+ * dark surface washes out when the surface turns light. Such an element is drawn plainly instead.
+ */
+function fixBlend(el: Element, computed: CSSStyleDeclaration) {
+  const blend = computed.mixBlendMode;
+  const darkening = /^(multiply|darken|color-burn)$/.test(blend), lightening = /^(screen|lighten|color-dodge)$/.test(blend);
+  if (!darkening && !lightening) return;
+  const under = effectiveBackground(visualParent(el));
+  if (!under) return;
+  const lightness = toOklab(under).L;
+  if ((darkening && lightness < 0.5) || (lightening && lightness > 0.6)) setInline(el, "mix-blend-mode", "normal");
 }
 
 /** The nearest element whose own background hides what is behind it: a solid color or a picture. */
