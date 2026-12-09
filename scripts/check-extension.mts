@@ -220,9 +220,18 @@ main { padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: sta
     c.toBlob(blob => { document.getElementById(id).src = URL.createObjectURL(blob); }, 'image/jpeg', 0.9);
   };
   flat('cover', 300, 300, g => { g.fillStyle = '#2b7fd6'; g.fillRect(0, 0, 300, 300); g.fillStyle = '#e8b21c'; g.fillRect(140, 60, 20, 180); g.fillRect(100, 110, 100, 20); });
+  // A page design with black-and-white photos on a pale pink background, saved as PNG.
+  const page = Object.assign(document.createElement('canvas'), {width: 200, height: 260}), pg = page.getContext('2d');
+  pg.fillStyle = '#ece4e6'; pg.fillRect(0, 0, 200, 260);
+  for (const top of [40, 150]) {
+    const light = pg.createRadialGradient(120, top + 40, 5, 120, top + 40, 90);
+    light.addColorStop(0, '#f0f0f0'); light.addColorStop(0.5, '#777777'); light.addColorStop(1, '#111111');
+    pg.fillStyle = light; pg.fillRect(40, top, 160, 95);
+  }
+  page.toBlob(blob => { document.getElementById('grayphotos').src = URL.createObjectURL(blob); }, 'image/png');
   flat('jpeglogo', 240, 60, g => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 240, 60); g.fillStyle = '#2563eb'; g.fillRect(10, 10, 60, 40); g.fillRect(90, 20, 140, 20); });
 }</script>
-<img id="cover" width="150" height="150" alt=""><img id="jpeglogo" width="120" height="30" alt="">
+<img id="cover" width="150" height="150" alt=""><img id="grayphotos" width="100" height="130" alt=""><img id="jpeglogo" width="120" height="30" alt="">
 <img id="revoked" width="64" height="64" alt="">
 <script>fetch('/img/logo.svg?revoked').then(r => r.blob()).then(blob => {
   const img = document.getElementById('revoked'), url = URL.createObjectURL(blob);
@@ -800,6 +809,7 @@ try {
   // A product photo on a plain background, saved as JPEG, stays a photo.
   await pics.waitForTimeout(1000);
   assert.equal(await pics.locator('#product').evaluate(el => getComputedStyle(el).content), 'normal', 'A product photo on a plain background is not recolored as a graphic');
+  assert.equal(await pics.locator('#grayphotos').evaluate(el => getComputedStyle(el).content), 'normal', 'Black-and-white photos in a flat design are not recolored as a graphic');
   assert.equal(await pics.locator('#cover').evaluate(el => getComputedStyle(el).content), 'normal', 'Album art saved as a photo is not recolored as a graphic');
   await recolored('#jpeglogo').catch(() => { throw new Error('A flat logo saved as JPEG is not recolored'); });
   // A picture from a blob: URL the page let go of once it loaded is read from the image itself.
