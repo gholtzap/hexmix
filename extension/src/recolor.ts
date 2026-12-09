@@ -6,7 +6,7 @@ import { contrast, foregroundForSurface } from "../../browser/public/palette-con
 import type { Palette, Role } from "../../src/lib/palette.ts";
 import { setFonts } from "./page-fonts.ts";
 import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
-import { createImages, imageAttributes } from "./images.ts";
+import { createImages, imageAttributes, keepVisible, type Surface } from "./images.ts";
 
 type Overrides = Record<string, Role>;
 type Stat = { color: RGBA; area: number; text: number };
@@ -534,6 +534,7 @@ function tones(): [RGBA, RGBA, RGBA] {
 
 const images = createImages({
   mapColors,
+  surfaceOf: surfaceColors,
   refresh: () => { if (applied) void rescan(); },
   value: (value, prop, map = mapColor) => withURLs(null, false, () => visit(value, prop, map)),
   style: (style, map = mapColor) => withURLs(null, false, () => eachDeclaration(style, (prop, value) => {
@@ -833,7 +834,12 @@ function fixColors(el: Element) {
     if (!now || now.a === 0) continue;
     const before = original ? parseColor(original.colors[prop]) : produced.has(hex(now)) ? null : now;
     if (!before || before.a === 0) continue;
-    const expected = mapColor(before);
+    let expected = mapColor(before);
+    // A shape, like a logo drawn inline, stays visible on what it's drawn on.
+    if (svg && (prop === "fill" || prop === "stroke")) {
+      const under = surfaceUnder(el);
+      if (under) expected = keepVisible(before, expected, under);
+    }
     if (hex(expected) !== hex(now)) setInline(el, prop, format(expected));
   }
   for (const prop of layeredProps) {
@@ -863,6 +869,32 @@ function fixBlend(el: Element, computed: CSSStyleDeclaration) {
   if (!under) return;
   const lightness = toOklab(under).L;
   if ((darkening && lightness < 0.5) || (lightening && lightness > 0.6)) setInline(el, "mix-blend-mode", "normal");
+}
+
+/**
+ * The solid color an element is drawn on, as the page had it and with the palette. Null over a
+ * picture or a gradient, where the color under it isn't one color.
+ */
+function surfaceColors(el: Element): Surface | null {
+  for (let node = visualParent(el); node; node = visualParent(node)) {
+    const style = getComputedStyle(node);
+    if (style.backgroundImage !== "none") return null;
+    // The page's own color, mapped: the surface may not be recolored yet when a picture is.
+    const own = originals.get(node)?.colors["background-color"];
+    const before = parseColor(own ?? style.backgroundColor);
+    if (!before || before.a <= 0.5) continue;
+    return { before, after: own ? mapColor(before) : before };
+  }
+  return surface ? { before: surface, after: mapColor(surface) } : null;
+}
+
+let surfaces = new WeakMap<Element, Surface | null>();
+/** The surface under an SVG shape: the one under its outermost <svg>, worked out once per drawing. */
+function surfaceUnder(el: Element) {
+  let root = el;
+  while (root.parentElement instanceof SVGElement) root = root.parentElement;
+  if (!surfaces.has(root)) surfaces.set(root, surfaceColors(root));
+  return surfaces.get(root)!;
 }
 
 /** The nearest element whose own background hides what is behind it: a solid color or a picture. */
@@ -1016,6 +1048,7 @@ function undo(keepReplacements: boolean) {
   inlineEdits.clear();
   ownInline.clear();
   processed = new WeakSet();
+  surfaces = new WeakMap();
   cssPending.length = 0;
   skippedURLs.length = 0;
   cssPendingElements.clear();

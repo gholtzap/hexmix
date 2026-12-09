@@ -49,6 +49,7 @@ main { padding: 24px; }
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
 <div id="darkbar" style="background:#18181b;padding:8px;width:48px"><img id="inverted" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23111111'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
+<div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
 <div id="feeditem" style="background:#2563eb;color:#fff">Feed item</div>
 <div id="blendtile" style="background:#eeeeee;padding:8px;width:120px"><img id="blended" src="/img/white.png?blend" width="64" height="64" style="mix-blend-mode:multiply" alt=""><span id="blendtext" style="mix-blend-mode:multiply">Blended item</span></div>
 <button class="btn" id="btn">Buy now</button> <span class="tag" id="tag">Sale</span> <span class="cdn" id="cdn">From a cross-origin sheet</span>
@@ -445,6 +446,12 @@ try {
   const drawn2 = await pixelOf(fixture, '#inverted2', 0.5, 0.5);
   const shown2 = '#' + [1, 3, 5].map(i => (255 - parseInt(drawn2.slice(i, i + 2), 16)).toString(16).padStart(2, '0')).join('');
   assert(ratio(shown2, await color(fixture, '#lightbar')) >= 3, `An icon the page inverts on a light bar stays visible: ${shown2} on ${await color(fixture, '#lightbar')}`);
+  // A very dark navy logo on a white header stays visible when the header turns dark, drawn inline too.
+  const inlineNavy = await color(fixture, '#navyinline circle', 'fill');
+  assert(ratio(inlineNavy, await color(fixture, '#logobar')) >= 3, `A dark inline logo stays visible on its header: ${inlineNavy} on ${await color(fixture, '#logobar')}`);
+  await fixture.waitForFunction(() => getComputedStyle(document.getElementById('navylogo')!).content.includes('blob:'), null, {timeout: 8000});
+  const navy = await pixelOf(fixture, '#navylogo', 0.13, 0.5), logoBar = await color(fixture, '#logobar');
+  assert(ratio(navy, logoBar) >= 3, `A dark logo stays visible on its header: ${navy} on ${logoBar}`);
   // An element the page removes, as an endless feed does, is restored and forgotten; added back, it is recolored again.
   assert.notEqual(await color(fixture, '#feeditem'), '#2563eb', 'The feed item is recolored');
   await fixture.evaluate(() => { const el = document.getElementById('feeditem')!; (window as any).feedItem = el; el.remove(); });
