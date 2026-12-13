@@ -7,7 +7,7 @@ import {mkdir, readFile, rm} from 'node:fs/promises';
 import {resolve} from 'node:path';
 
 const manifest = JSON.parse(await readFile('extension/manifest.json', 'utf8'));
-const shipped = ['manifest.json', 'access.html', 'blocked.html', 'icons', 'dist'];
+const shipped = ['manifest.json', 'access.html', 'blocked.html', 'panel.html', 'icons', 'dist'];
 const zip = resolve(`artifacts/extension/hexmix-extension-${manifest.version}.zip`);
 
 // A clean build, so files left from older versions aren't shipped.

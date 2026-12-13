@@ -504,7 +504,11 @@ const {context, id} = await launch(['http://127.0.0.1/*', 'http://localhost/*'])
 const serviceWorker = async (ctx: BrowserContext): Promise<Worker> => ctx.serviceWorkers()[0] ?? ctx.waitForEvent('serviceworker');
 const tabOf = async (ctx: BrowserContext, url: string): Promise<number> => (await serviceWorker(ctx)).evaluate(async u => (await chrome.tabs.query({})).find((t: any) => t.url?.startsWith(u)).id, url);
 /** Does what clicking the toolbar icon does. */
-const clickIcon = async (ctx: BrowserContext, tabId: number) => (await serviceWorker(ctx)).evaluate(id => (globalThis as any).hexmixToggleDock(id), tabId);
+const clickIcon = async (ctx: BrowserContext, tabId: number) => (await serviceWorker(ctx)).evaluate(async id => {
+  // These checks are of the bar on the page unless a check has chosen another layout.
+  if (!('layout' in await chrome.storage.local.get('layout'))) await chrome.storage.local.set({layout: 'strip'});
+  await (globalThis as any).hexmixToggleDock(id);
+}, tabId);
 const dockOf = (target: Page) => target.locator('hexmix-dock');
 /** The dock's color swatches, by name, without the free slot. */
 const swatchesOf = (dock: ReturnType<typeof dockOf>) => dock.locator('button.swatch:not(.slot)').evaluateAll(els => els.map(el => el.getAttribute('aria-label')!.replace(' color', '')));
@@ -1863,6 +1867,137 @@ try {
   await plainDock.getByRole('button', {name: 'Save and export'}).click();
   await audit(plain, 'save');
   await plain.keyboard.press('Escape');
+
+  {
+  // Layouts. The bar on the page tucks away into five dots, and comes back.
+  await plain.setViewportSize({width: 1440, height: 900});
+  const layoutOf = async () => (await (await serviceWorker(context)).evaluate(() => chrome.storage.local.get('layout'))).layout;
+  await plainDock.getByRole('button', {name: 'Hide'}).click();
+  await plainDock.getByRole('button', {name: 'Show Hexmix'}).waitFor();
+  assert.equal(await plainDock.getByRole('button', {name: 'Fonts'}).count(), 0, 'A hidden bar shows only its dots');
+  await bodyIs(plain, blueHour.background);
+  await audit(plain, 'hidden');
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: 'Fonts'}).waitFor();
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: 'Show Hexmix'}).click();
+  // On a wide page the bar offers the palettes next to the current one.
+  await plain.setViewportSize({width: 1440, height: 900});
+  const tile = plainDock.getByRole('group', {name: 'Nearby palettes'}).getByRole('button', {name: /^Use /}).first();
+  const tileLabel = await tile.getAttribute('aria-label');
+  const tilePalette = presets.find(p => `Use ${p.name}` === tileLabel)!;
+  await tile.click();
+  await bodyIs(plain, tilePalette.colors.background);
+  await plain.setViewportSize({width: 900, height: 900});
+  assert.equal(await plainDock.getByRole('group', {name: 'Nearby palettes'}).isVisible(), false, 'A narrower page has no room for nearby palettes');
+  await plainDock.getByRole('button', {name: 'Layout'}).click();
+  assert.equal(await plainDock.getByRole('menuitemradio', {name: 'Filmstrip'}).getAttribute('aria-checked'), 'true');
+  await audit(plain, 'layout');
+
+  // The edge rail stands at the side of the page, and moves to the other side.
+  await plain.setViewportSize({width: 1440, height: 900});
+  await plainDock.getByRole('menuitemradio', {name: 'Edge rail'}).click();
+  const railBox = async () => (await plainDock.getByRole('toolbar', {name: 'Hexmix'}).boundingBox())!;
+  await plain.waitForFunction(() => { const r = document.querySelector('hexmix-dock')!.shadowRoot!.querySelector('.dock')!.getBoundingClientRect(); return r.height > r.width * 4; });
+  assert.equal(await layoutOf(), 'rail');
+  let rail = await railBox();
+  assert(rail.width <= 48 && rail.x + rail.width > 1440 - 64, `The rail is a narrow column at the right edge: ${JSON.stringify(rail)}`);
+  await plain.screenshot({path: `${out}/rail.png`});
+  await plainDock.getByRole('button', {name: /^Browse palettes/}).click();
+  await plainDock.getByRole('button', {name: 'Apply Garden party'}).click();
+  const gardenParty = presets.find(p => p.name === 'Garden party')!.colors;
+  await bodyIs(plain, gardenParty.background);
+  const listBox = (await plainDock.getByRole('dialog', {name: 'Palettes'}).boundingBox())!;
+  assert(listBox.width <= 280 && listBox.x + listBox.width <= rail.x, 'Palettes are a narrow list beside the rail');
+  await plain.screenshot({path: `${out}/rail-browse.png`});
+  await plain.keyboard.press('Escape');
+  await plainDock.getByRole('button', {name: /^Move Hexmix/}).focus();
+  await plain.keyboard.press('ArrowLeft');
+  await plain.waitForFunction(() => document.querySelector('hexmix-dock')!.shadowRoot!.querySelector('.dock')!.getBoundingClientRect().left < 64);
+  await plain.keyboard.press('ArrowRight');
+  await plain.waitForFunction(() => document.querySelector('hexmix-dock')!.shadowRoot!.querySelector('.dock')!.getBoundingClientRect().right > 1440 - 64);
+  // Escape tucks the rail away; a short window gets the bar instead.
+  await plainDock.getByRole('button', {name: 'Shuffle colors'}).focus();
+  await plain.keyboard.press('Escape');
+  const pip = (await plainDock.getByRole('button', {name: 'Show Hexmix'}).boundingBox())!;
+  assert(pip.width <= 28 && pip.height > pip.width, 'The hidden rail is a small tab');
+  await plainDock.getByRole('button', {name: 'Show Hexmix'}).click();
+  await plain.setViewportSize({width: 900, height: 500});
+  await plain.waitForFunction(() => { const r = document.querySelector('hexmix-dock')!.shadowRoot!.querySelector('.dock')!.getBoundingClientRect(); return r.width > r.height * 4; });
+  await plain.setViewportSize({width: 1440, height: 900});
+
+  // Hexmix's own window: the controls leave the page and the colors stay.
+  const windows = async () => (await serviceWorker(context)).evaluate(async () => (await chrome.windows.getAll()).map((w: any) => w.type));
+  const opening = context.waitForEvent('page');
+  await plainDock.getByRole('button', {name: 'Layout'}).click();
+  await plainDock.getByRole('menuitemradio', {name: 'Pop-out window'}).click();
+  const panel = await opening;
+  panel.on('pageerror', e => errors.push(e.message));
+  await panel.setViewportSize({width: 336, height: 872});
+  await panel.getByRole('toolbar', {name: 'Hexmix'}).waitFor();
+  await plain.waitForFunction(() => !document.querySelector('hexmix-dock'));
+  assert.equal(await layoutOf(), 'window');
+  assert.deepEqual((await windows()).sort(), ['normal', 'popup']);
+  await bodyIs(plain, gardenParty.background);
+  assert.equal(await panel.locator('.win-name span').first().textContent(), 'Garden party');
+  await panel.getByRole('button', {name: 'Apply Blue hour'}).click();
+  await bodyIs(plain, blueHour.background);
+  await panel.getByRole('button', {name: 'Undo'}).click();
+  await bodyIs(plain, gardenParty.background);
+  await panel.getByRole('button', {name: 'Next palette'}).click();
+  await bodyIs(plain, blueHour.background);
+  assert.equal(await panel.getByRole('button', {name: 'Background color'}).locator('.hex').textContent(), blueHour.background);
+  const panelFits = async (state: string) => {
+    const overflow = await panel.evaluate(() => [...document.querySelectorAll('button, input, .panel')].filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth); }).map(el => el.getAttribute('aria-label') ?? el.className));
+    assert.deepEqual(overflow, [], `Hexmix's window fits its controls (${state})`);
+    assert.deepEqual(await panel.evaluate(() => [...document.querySelectorAll('button.icon')].filter(b => !b.textContent?.trim() && !b.closest('[title]') && b.getBoundingClientRect().width).map(b => b.getAttribute('aria-label'))), [], `Icon buttons in Hexmix's window have tooltips (${state})`);
+    await panel.screenshot({path: `${out}/window-${state}.png`});
+  };
+  await panelFits('browse');
+  await panel.getByRole('button', {name: 'Primary color'}).click();
+  await panel.getByRole('textbox', {name: 'Primary hex value'}).fill('#ff0000');
+  await panel.keyboard.press('Enter');
+  await plain.waitForFunction(() => getComputedStyle(document.querySelector('button, a') ?? document.body).backgroundColor !== '', null);
+  await panelFits('edit');
+  await panel.getByRole('button', {name: 'Fonts'}).click();
+  await panelFits('fonts');
+  await panel.getByRole('button', {name: 'Save and export'}).click();
+  await panel.getByRole('tab', {name: 'This page'}).click();
+  await panel.waitForFunction(() => /#ff0000/i.test(document.querySelector('pre')?.textContent ?? ''));
+  await panelFits('save');
+  await panel.getByRole('button', {name: 'Layout'}).click();
+  assert.equal(await panel.getByRole('menuitemradio', {name: 'Pop-out window'}).getAttribute('aria-checked'), 'true');
+  await panelFits('layout');
+  await panel.keyboard.press('Escape');
+  // A page that loads in the tab is recolored, and the window follows it.
+  await plain.goto(`${site.url}/blank?again`);
+  await bodyIs(plain, blueHour.background);
+  await panel.getByRole('toolbar', {name: 'Hexmix'}).waitFor();
+  // The toolbar icon brings the window forward instead of opening a second one.
+  await clickIcon(context, await tabOf(context, plain.url()));
+  assert.deepEqual((await windows()).sort(), ['normal', 'popup']);
+  // Closing the window gives the page its own colors back.
+  await panel.close();
+  await bodyIs(plain, '#ffffff');
+  assert.deepEqual(await windows(), ['normal']);
+  // The toolbar icon opens the window when that is the layout, and it can move back to the page.
+  const reopening = context.waitForEvent('page');
+  await clickIcon(context, await tabOf(context, plain.url()));
+  const panel2 = await reopening;
+  panel2.on('pageerror', e => errors.push(e.message));
+  await panel2.setViewportSize({width: 336, height: 872});
+  await bodyIs(plain, blueHour.background);
+  assert.equal(await dockOf(plain).count(), 0, 'The page has no controls on it while Hexmix has its window');
+  await panel2.getByRole('button', {name: 'Layout'}).click();
+  const closing = panel2.waitForEvent('close');
+  await panel2.getByRole('menuitemradio', {name: 'Filmstrip'}).click().catch(() => {});
+  await closing;
+  await dockOf(plain).getByRole('toolbar', {name: 'Hexmix'}).waitFor();
+  await bodyIs(plain, blueHour.background);
+  assert.deepEqual(await windows(), ['normal']);
+  await dockOf(plain).getByRole('button', {name: 'Restore original colors and close'}).click();
+  await bodyIs(plain, '#ffffff');
+  }
 
   assert.deepEqual(errors, []);
   await context.close();

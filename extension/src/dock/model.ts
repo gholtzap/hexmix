@@ -21,7 +21,7 @@
 import type { Role } from "../../../src/lib/palette.ts";
 import { sameLook, type SiteLook } from "../look.ts";
 
-export type Panel = { kind: "none" } | { kind: "browse" } | { kind: "edit"; role: Role } | { kind: "fonts" } | { kind: "save" };
+export type Panel = { kind: "none" } | { kind: "browse" } | { kind: "edit"; role: Role } | { kind: "fonts" } | { kind: "save" } | { kind: "settings" };
 export type Mode = "idle" | "comparing" | "picking";
 
 export type State = {

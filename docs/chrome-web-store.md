@@ -23,7 +23,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 
 > See any website in a new color palette before you commit to one.
 >
-> Click the Hexmix icon and a dock opens at the bottom of the page. The site takes on the palette right away, and you keep browsing it as usual.
+> Click the Hexmix icon and its controls open in a narrow window beside the browser, so nothing covers the page. The site takes on the palette right away, and you keep browsing it as usual. If you'd rather have the controls on the page, choose a thin rail at its edge or a bar along the bottom.
 >
 > • Browse 353 palettes, with search and filters for light or dark, color and style. Hover a palette to preview it on the page.
 > • The dock shows only the colors the page has. Point at one to see what it changes.
@@ -36,7 +36,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 > • Save palettes, and copy or download them as CSS, Tailwind, JSON or an AI prompt.
 > • Keep a palette on a site, so it opens recolored every time.
 >
-> Closing the dock restores the page's own colors. Hexmix runs in your browser and doesn't collect any data.
+> Closing Hexmix restores the page's own colors. Hexmix runs in your browser and doesn't collect any data.
 
 **Homepage:** https://hexmix.dev
 
@@ -56,7 +56,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 **Permission justifications:**
 
 - `activeTab`: Recolors the page the user is viewing, only after they click the Hexmix icon or press its shortcut.
-- `scripting`: Adds the recoloring code and the dock to that page.
+- `scripting`: Adds the recoloring code and the controls to that page.
 - `declarativeNetRequestWithHostAccess`: When Hexmix downloads a picture from another domain to recolor it, names the page's site as the request's referrer, as the page's own request for that picture did. Many image servers refuse requests without it. Works only on sites the user allowed, and changes no other requests.
 - `storage`: Keeps the user's saved palettes, last palette, fonts and photo setting, element picks and kept sites on their device.
 - Optional host access (`<all_urls>`): Requested only when the user turns on Keep for a site, or allows recoloring stylesheets and pictures served from another domain. Chrome asks the user for each site.

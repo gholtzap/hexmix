@@ -24,7 +24,7 @@ async function openSite(site: string) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(800);
   const tabId = await worker.evaluate(async (url: string) => (await (globalThis as any).chrome.tabs.query({})).find((t: any) => t.url === url)?.id, page.url());
-  await worker.evaluate((id: number) => (globalThis as any).hexmixToggleDock(id), tabId);
+  await worker.evaluate((id: number) => (globalThis as any).chrome.storage.local.set({layout: 'strip'}).then(() => (globalThis as any).hexmixToggleDock(id)), tabId);
   const dock = page.locator('hexmix-dock');
   await dock.getByRole('toolbar', {name: 'Hexmix'}).waitFor();
   return {page, dock};

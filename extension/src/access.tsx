@@ -2,13 +2,16 @@
 // access from extension pages, so the controls that need it live here.
 //   ?kind=keep            Keep the palette on the site that contains the frame.
 //   ?kind=allow&origins=  Allow reading styles from other sites the page uses.
+//   &site=                The site, when the frame is inside Hexmix's own window.
 import { KeyRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 const params = new URLSearchParams(location.search);
-// The page containing the frame, as Chrome reports it: the page can't choose it.
-const site = location.ancestorOrigins?.[0] ?? "";
+// The page containing the frame, as Chrome reports it: the page can't choose it. Inside Hexmix's
+// own window the frame's parent is the extension itself, which names the site it is recoloring.
+const parent = location.ancestorOrigins?.[0] ?? "";
+const site = parent === location.origin ? params.get("site") ?? "" : parent;
 const pattern = (origin: string) => `${origin}/*`;
 const keepId = `keep:${site}`;
 const notify = () => chrome.runtime.sendMessage({ type: "site-changed" }).catch(() => {});
