@@ -1,4 +1,4 @@
-import { BookmarkPlus, Check, Copy, Crosshair, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
+import { BookmarkPlus, Check, Copy, Crosshair, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Plus, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { contrast, foregroundForSurface, isDarkPalette, matchesPalette, paletteExport, paletteExportFormats, paletteQuery, randomPalette, restorePalettes, roles, samePalette, type Palette, type Role, type SavedPalette } from "../../../src/lib/palette.ts";
 import { presets, presetForTheme } from "../../../src/lib/palette-presets.ts";
@@ -20,6 +20,7 @@ type Engine = {
   rescan(palette?: Palette): Promise<PageStatus>;
   status(): PageStatus;
   pick(role: Role, label: string): Promise<boolean>;
+  mark(role: Role | null): number;
   clearPicks(): Promise<PageStatus>;
   exportCSS(): string;
   setFonts(fonts: PageFonts | null): Promise<void>;
@@ -27,6 +28,9 @@ type Engine = {
   watch(fn: (status: PageStatus) => void): () => void;
 };
 const engine = () => (window as unknown as { __hexmix: Engine }).__hexmix;
+
+/** Brand roles in the order the engine hands them to a page's color families. */
+const brandRoles: Role[] = ["primary", "accent", "secondary"];
 
 type Library = "presets" | "saved";
 type Filters = { query: string; color: string; mode: string; style: string };
@@ -47,7 +51,12 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const look = current(state);
   const dark = isDarkPalette(look.palette);
   const origin = location.origin;
-  const triggers = useRef<Partial<Record<Panel["kind"] | Role, HTMLButtonElement | null>>>({});
+  const triggers = useRef<Partial<Record<Panel["kind"] | Role | "slot", HTMLButtonElement | null>>>({});
+  // The dock offers a swatch for each color the page has: text, background, and the brand roles its
+  // color families use. The first brand role nothing uses is free for an element the user picks.
+  const used = status?.roles ?? [];
+  const shownRoles = roles.filter((role) => role === "text" || role === "background" || used.includes(role));
+  const freeRole = status ? brandRoles.find((role) => !used.includes(role)) : undefined;
 
   const applier = useMemo(() => createApplier(engine(), (next) => { setStatus(next); setFailed(false); }, () => setFailed(true)), []);
   const target = shown(state);
@@ -131,7 +140,17 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
     dispatch({ type: "commit", look: { ...now, palette: list[next].colors } });
   }
 
+  // Pointing at a brand swatch outlines what it colors on the page, after a pause so sweeping across stays quiet.
+  const markTimer = useRef(0);
+  const mark = (role: Role | null) => {
+    clearTimeout(markTimer.current);
+    if (role && !brandRoles.includes(role)) role = null;
+    markTimer.current = window.setTimeout(() => engine().mark(role), role ? 150 : 0);
+  };
+  useEffect(() => () => { clearTimeout(markTimer.current); engine().mark(null); }, []);
+
   async function close() {
+    engine().mark(null);
     await engine().setFonts(null);
     await engine().reset();
     chrome.runtime.sendMessage({ type: "frames", commands: [["setFonts", [null]], ["reset", []]] }).catch(() => {});
@@ -139,13 +158,20 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   }
 
   async function pick(role: Role) {
+    mark(null);
     dispatch({ type: "pickStart" });
     try { await engine().pick(role, labels[role]); } finally {
       dispatch({ type: "pickEnd" });
       setStatus(engine().status());
-      triggers.current[role]?.focus();
+      // A role picked for the first time gets its swatch once the dock has drawn again.
+      setTimeout(() => (triggers.current[role] ?? triggers.current.slot)?.focus());
     }
   }
+
+  // The editor closes when its color leaves the page, as when its picked elements are cleared.
+  const editing = state.panel.kind === "edit" ? state.panel.role : null;
+  const gone = !!status && !!editing && !shownRoles.includes(editing);
+  useEffect(() => { if (gone) dispatch({ type: "close" }); }, [gone]);
 
   async function clearPicks() { setStatus(await engine().clearPicks()); }
 
@@ -185,7 +211,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const name = useMemo(() => nameOf(onPage.palette, saved), [onPage.palette, saved]);
   const panel = state.panel;
   const hidden = !visible || state.mode === "picking";
-  const ref = (key: Panel["kind"] | Role) => (el: HTMLButtonElement | null) => { triggers.current[key] = el; };
+  const ref = (key: Panel["kind"] | Role | "slot") => (el: HTMLButtonElement | null) => { triggers.current[key] = el; };
 
   return (
     <div className="root" hidden={hidden} onKeyDown={onKeyDown} onKeyUp={(e) => e.stopPropagation()}>
@@ -226,7 +252,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
             </Tip>
             <span className="sep" />
             <div className="swatches">
-              {roles.map((role) => (
+              {shownRoles.map((role) => (
                 <Tip key={role} label={`${labels[role]} ${onPage.palette[role]}${state.locked.includes(role) ? ", locked" : ""}`}>
                   <button
                     ref={ref(role)}
@@ -236,10 +262,19 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
                     aria-expanded={panel.kind === "edit" && panel.role === role}
                     aria-haspopup="dialog"
                     data-locked={state.locked.includes(role) || undefined}
-                    onClick={() => dispatch({ type: "open", panel: { kind: "edit", role } })}
+                    onPointerEnter={() => mark(role)}
+                    onPointerLeave={() => mark(null)}
+                    onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) mark(role); }}
+                    onBlur={() => mark(null)}
+                    onClick={() => { mark(null); dispatch({ type: "open", panel: { kind: "edit", role } }); }}
                   />
                 </Tip>
               ))}
+              {freeRole && (
+                <Tip label="Give an element its own color">
+                  <button ref={ref("slot")} className="swatch slot" aria-label="Give an element its own color" onClick={() => pick(freeRole)}><Plus /></button>
+                </Tip>
+              )}
             </div>
             <span className="sep" />
             <IconButton label={state.locked.length ? "Shuffle unlocked colors" : "Shuffle colors"} shortcut={shortcut("S")} onClick={shuffle}><Shuffle /></IconButton>

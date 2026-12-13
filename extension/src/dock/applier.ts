@@ -2,10 +2,12 @@
 // to a few hundred milliseconds, and hovering across palettes asks for many in a row, so requests
 // coalesce: while one runs, only the latest waiting request is kept, and it runs next.
 
+import type { Role } from "../../../src/lib/palette.ts";
 import { sameLook, type SiteLook } from "../look.ts";
 
 type Target = SiteLook | null;
-export type PageStatus = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean };
+/** `roles` lists the palette's brand roles that color something on the page. */
+export type PageStatus = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean; roles: Role[] };
 type Engine = {
   apply(palette: SiteLook["palette"]): Promise<PageStatus>;
   reset(): Promise<PageStatus>;

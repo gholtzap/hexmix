@@ -26,6 +26,7 @@ Raise `version` in `extension/manifest.json` before uploading an update; the sto
 > Click the Hexmix icon and a dock opens at the bottom of the page. The site takes on the palette right away, and you keep browsing it as usual.
 >
 > • Browse 353 palettes, with search and filters for light or dark, color and style. Hover a palette to preview it on the page.
+> • The dock shows only the colors the page has. Point at one to see what it changes.
 > • Click a color to change it with a picker, a hex value, the eyedropper or nearby shades, and check its contrast.
 > • Lock colors you like and shuffle the rest.
 > • Pick an element on the page to set which color it uses.
