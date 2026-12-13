@@ -159,14 +159,109 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
 .code { margin: 10px 0; max-height: 176px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: rgb(0 0 0 / 0.35); font: 12px/18px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #c7c7cc; white-space: pre; scrollbar-width: thin; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Layout menu */
+.menu { width: 208px; padding: 6px; }
+.menu-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border-radius: 8px; text-align: left; }
+.menu-row:hover, .menu-row:focus-visible { background: var(--hover); }
+.menu-row svg { flex: none; width: 16px; height: 16px; stroke-width: 1.25; }
+.menu-row .check { display: grid; margin-left: auto; }
+.strip .menu { justify-self: end; }
+
+/* Tucked away: five dots that bring the controls back */
+.pip { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 4px; border-radius: 20px; }
+.pip-dots { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border-radius: 16px; }
+.pip-dots:hover { background: var(--hover); }
+.pip-dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2); }
+
+/* Filmstrip: nearby palettes in the bottom bar, on wide pages */
+.film { display: none; align-items: center; gap: 2px; }
+.tiles { display: flex; gap: 6px; padding: 0 4px; }
+.tile { display: flex; align-items: center; justify-content: space-between; width: 44px; height: 32px; padding: 0 6px; border-radius: 8px; font-size: 12px; line-height: 16px; font-weight: 600; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.35); }
+.tile .bars { display: grid; gap: 2px; }
+.tile .bars i { display: block; width: 10px; height: 5px; border-radius: 1.5px; }
+.tile:hover { box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.35), 0 0 0 2px var(--muted); }
+.tile[aria-current="true"] { box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.35), 0 0 0 2px rgb(30 30 32), 0 0 0 3.5px var(--fg); }
+@media (min-width: 1280px) { .strip .film { display: flex; } }
+
+/* Palettes as a narrow list, beside the rail and in Hexmix's own window */
+.stripe { display: flex; flex: none; width: 72px; height: 16px; border-radius: 5px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.3); }
+.stripe i { flex: 1; }
+.browse.list { width: 272px; padding: 10px; }
+.browse.list .browse-bar { flex-direction: column-reverse; align-items: stretch; }
+.browse.list .search { flex: none; width: 100%; margin: 0; }
+.browse.list .filters { gap: 8px; margin: 8px 0; }
+.browse.list .grid { grid-template-columns: minmax(0, 1fr); gap: 1px; max-height: min(330px, calc(100vh - 300px)); margin: 0 -2px; padding: 2px; }
+.browse.list .card { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; }
+.browse.list .card .nm { padding: 0; }
+.browse.list .card:hover .stripe, .browse.list .card:focus-visible .stripe { box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.3); }
+.browse.list .card[aria-current="true"] { background: rgb(255 255 255 / 0.1); }
+.browse.list .remove { top: 1px; right: 2px; width: 28px; height: 28px; }
+.browse.list .empty { padding: 24px 0; }
+
+/* Edge rail */
+.rail .stack {
+  position: fixed; left: auto; right: 12px; bottom: auto; top: calc(12px + var(--rail-y, 0.5) * (100vh - 24px)); transform: translateY(calc(var(--rail-y, 0.5) * -100%));
+  display: flex; flex-direction: row; align-items: flex-start; gap: 8px;
+}
+.rail[data-side="left"] .stack { right: auto; left: 12px; flex-direction: row-reverse; }
+.rail .dock { flex-direction: column; width: 48px; height: auto; padding: 6px 0 8px; gap: 2px; }
+.rail .dock .sep { width: 20px; height: 1px; margin: 5px 0; }
+.rail .swatches { flex-direction: column; gap: 6px; padding: 4px 0; }
+.rail .swatch { width: 24px; height: 24px; border-radius: 7px; }
+.rail .swatch[data-locked]::after { left: auto; right: -7px; top: 7px; bottom: 7px; width: 2px; height: auto; }
+.rail .dock .icon { width: 32px; height: 32px; border-radius: 9px; }
+.rail .name { justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: 9px; }
+.name svg, .grip svg { width: 16px; height: 16px; stroke-width: 1.25; }
+.grip { display: grid; place-items: center; width: 32px; height: 16px; border-radius: 6px; color: var(--faint); cursor: grab; touch-action: none; }
+.grip:hover { color: var(--muted); }
+.grip:active { cursor: grabbing; }
+.rail .dock .tip, .rail .pip .tip { bottom: auto; top: 50%; left: auto; right: calc(100% + 12px); transform: translateY(-50%); }
+.rail[data-side="left"] .dock .tip, .rail[data-side="left"] .pip .tip { right: auto; left: calc(100% + 12px); }
+.rail .edit { bottom: auto; top: 0; right: calc(100% + 8px); }
+.rail[data-side="left"] .edit { right: auto; left: calc(100% + 8px); }
+.rail .notice { max-width: 240px; }
+.rail .panel { max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin; }
+.rail .pip { flex-direction: column; width: 28px; height: auto; padding: 4px 0; border-radius: 14px; }
+.rail .pip-dots { flex-direction: column; width: 24px; height: auto; padding: 8px 0; border-radius: 12px; }
+.rail .pip-dots i { width: 10px; height: 10px; }
+
+/* Hexmix's own window */
+.in-window { position: static; display: flex; flex-direction: column; height: 100vh; pointer-events: auto; background: rgb(30 30 32); outline: none; }
+.in-window .glass { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+.win-tools { position: relative; z-index: 4; flex: none; display: flex; align-items: center; height: 44px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.win-tools .icon { width: 34px; height: 34px; }
+.in-window .history { display: grid; }
+.grow { flex: 1; }
+.in-window .menu { position: absolute; top: calc(100% + 4px); right: 6px; width: 208px; border-radius: 12px; background: #2c2c2e; box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 12px 32px rgb(0 0 0 / 0.5); }
+.win-head { flex: none; display: flex; align-items: center; gap: 2px; padding: 10px 6px 4px 14px; }
+.win-name { flex: 1; min-width: 0; display: grid; }
+.win-name span:first-child { font-size: 16px; line-height: 20px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-name .count { color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.win-roles { flex: none; display: grid; padding: 4px 6px 8px; }
+.role-row { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: 8px; text-align: left; }
+.role-row:hover, .role-row[aria-expanded="true"] { background: var(--hover); }
+.role-row .swatch { flex: none; width: 22px; height: 22px; border-radius: 6px; }
+.role-row .swatch[data-locked]::after { display: none; }
+.role-name { flex: 1; display: flex; align-items: center; gap: 6px; }
+.role-name svg { width: 12px; height: 12px; stroke-width: 1.5; color: var(--muted); }
+.role-row .hex { font: 12px/16px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--muted); text-transform: uppercase; }
+.win-view { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); overflow-y: auto; scrollbar-width: thin; }
+.in-window .win-view .panel { width: 100%; max-width: none; border-radius: 0; }
+.in-window .edit { position: static; }
+.in-window .browse { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.in-window .browse .grid { flex: 1; max-height: none; }
+.in-window .browse > :not(.grid) { flex: none; }
+.in-window .notice { flex: none; margin: 8px 8px 0; background: var(--well); }
+
 /* Narrow windows */
 @media (max-width: 640px) {
-  .history { display: none; }
+  .history, .tuck { display: none; }
   .name .count { display: none; }
   .name { max-width: 120px; }
 }
 @media (max-width: 460px) {
   .stack { bottom: 8px; width: calc(100vw - 16px); }
+  .strip .roomy { display: none; }
   .dock-wrap { width: 100%; }
   .dock { width: 100%; }
   .dock > .tip-anchor:first-child { flex: 0 1 auto; min-width: 0; }

@@ -1,12 +1,13 @@
-import { BookmarkPlus, Check, Copy, Crosshair, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Plus, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
+import { AppWindow, BookmarkPlus, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, GripHorizontal, List, PanelBottom, PanelRight, Plus, SlidersHorizontal, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { contrast, foregroundForSurface, isDarkPalette, matchesPalette, paletteExport, paletteExportFormats, paletteQuery, randomPalette, restorePalettes, roles, samePalette, type Palette, type Role, type SavedPalette } from "../../../src/lib/palette.ts";
 import { presets, presetForTheme } from "../../../src/lib/palette-presets.ts";
 import { fontPairs, fonts, type FontName } from "../../../src/lib/fonts.ts";
 import { themePrompt } from "../../../src/lib/theme-transfer.ts";
 import { loadFont, type PageFonts } from "../page-fonts.ts";
 import { sameFonts, siteKey, type SiteLook } from "../look.ts";
-import { createApplier, type PageStatus } from "./applier.ts";
+import { layoutLabels, layouts, readLayout, readRail, type Layout, type RailPlace, type Start } from "../layout.ts";
+import { createApplier, type FrameCommands, type PageStatus } from "./applier.ts";
 import { hexToHsv, hsvToHex, mixHex, nearbyShades, readHex, type HSV } from "./color-math.ts";
 import { current, initialState, shown, transition, type Panel, type State } from "./model.ts";
 
@@ -14,20 +15,37 @@ const labels: Record<Role, string> = { text: "Text", background: "Background", p
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcut = (key: string) => (mac ? `⌥⇧${key}` : `Alt+Shift+${key}`);
 
-type Engine = {
+/** The recoloring engine. It runs in the page; Hexmix's own window reaches it through messages. */
+export type Engine = {
   apply(palette: Palette): Promise<PageStatus>;
   reset(): Promise<PageStatus>;
   rescan(palette?: Palette): Promise<PageStatus>;
-  status(): PageStatus;
+  status(): PageStatus | Promise<PageStatus>;
   pick(role: Role, label: string): Promise<boolean>;
-  mark(role: Role | null): number;
+  mark(role: Role | null): number | Promise<number>;
   clearPicks(): Promise<PageStatus>;
-  exportCSS(): string;
+  exportCSS(): string | Promise<string>;
   setFonts(fonts: PageFonts | null): Promise<void>;
   setPhotos(on: boolean): Promise<PageStatus>;
   watch(fn: (status: PageStatus) => void): () => void;
 };
-const engine = () => (window as unknown as { __hexmix: Engine }).__hexmix;
+
+/** Where the controls run: on the page itself, or in Hexmix's own window for a tab. */
+export type Env = {
+  engine: Engine;
+  /** The site being recolored. */
+  origin: string;
+  /** The element holding the controls on the page; null in Hexmix's own window. */
+  surface: HTMLElement | null;
+  /** The recolored tab, in Hexmix's own window. */
+  tabId?: number;
+  /** Runs engine commands in the page's other frames. */
+  frames(commands: FrameCommands): void;
+};
+
+/** The layout being drawn, for controls that adapt to it. */
+const View = createContext<Layout>("strip");
+const railMinHeight = 660, railMinWidth = 640;
 
 /** Brand roles in the order the engine hands them to a page's color families. */
 const brandRoles: Role[] = ["primary", "accent", "secondary"];
@@ -41,24 +59,30 @@ function presetList(mode: string, dark: boolean): SavedPalette[] {
   return presets.map((item) => presetForTheme(item, mode ? mode === "dark" : dark));
 }
 
-export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HTMLElement; initial: SiteLook; saved: SavedPalette[]; onClose: () => void }) {
-  const [state, dispatch] = useReducer(transition, initial, initialState);
+export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose: () => void }) {
+  const [state, dispatch] = useReducer(transition, start.look, initialState);
   const [status, setStatus] = useState<PageStatus | null>(null);
   const [failed, setFailed] = useState(false);
   const [denied, setDenied] = useState<string[]>([]);
-  const [saved, setSaved] = useState(initialSaved);
+  const [saved, setSaved] = useState(start.saved);
+  const [layout, setLayout] = useState(start.layout);
+  const [rail, setRail] = useState(start.rail);
+  const [collapsed, setCollapsed] = useState(false);
+  const [roomy, setRoomy] = useState(() => innerHeight >= railMinHeight && innerWidth >= railMinWidth);
+  const host = env.surface;
+  const root = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(true);
   const look = current(state);
   const dark = isDarkPalette(look.palette);
-  const origin = location.origin;
+  const origin = env.origin;
   const triggers = useRef<Partial<Record<Panel["kind"] | Role | "slot", HTMLButtonElement | null>>>({});
-  // The dock offers a swatch for each color the page has: text, background, and the brand roles its
+  // Hexmix offers a swatch for each color the page has: text, background, and the brand roles its
   // color families use. The first brand role nothing uses is free for an element the user picks.
   const used = status?.roles ?? [];
   const shownRoles = roles.filter((role) => role === "text" || role === "background" || used.includes(role));
   const freeRole = status ? brandRoles.find((role) => !used.includes(role)) : undefined;
 
-  const applier = useMemo(() => createApplier(engine(), (next) => { setStatus(next); setFailed(false); }, () => setFailed(true)), []);
+  const applier = useMemo(() => createApplier(env.engine, (next) => { setStatus(next); setFailed(false); }, () => setFailed(true), env.frames), [env]);
   const target = shown(state);
   useEffect(() => { applier.request(target); }, [applier, target]);
 
@@ -68,7 +92,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   }, [look, origin]);
 
   // Pictures finish recoloring after the palette is applied; ones the extension can't read show up then.
-  useEffect(() => engine().watch((next) => setStatus(next)), []);
+  useEffect(() => env.engine.watch((next) => setStatus(next)), [env]);
 
   // Other sites the page's colors come from, and whether the extension may read them.
   const otherSites = status?.otherSites.join(",") ?? "";
@@ -82,11 +106,12 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const stateRef = useRef(state);
   stateRef.current = state;
   useEffect(() => {
-    const listener = (message: { type?: string; name?: string }) => {
+    const listener = (message: { type?: string; name?: string; forTab?: number }) => {
+      if (message?.forTab !== undefined && message.forTab !== env.tabId) return;
       if (message?.type === "site-changed") {
-        void engine().rescan(current(stateRef.current).palette).then(setStatus).finally(refreshAccess);
+        void env.engine.rescan(current(stateRef.current).palette).then(setStatus).finally(refreshAccess);
       } else if (message?.type === "command") {
-        if (message.name === "toggle") setVisible((v) => !v);
+        if (message.name === "toggle" && host) setVisible((v) => !v);
         if (message.name === "shuffle") shuffle();
         if (message.name === "next") step(1);
         if (message.name === "previous") step(-1);
@@ -96,10 +121,13 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
     return () => chrome.runtime.onMessage.removeListener(listener);
   });
 
-  // Saved palettes are shared with every other tab.
+  // Saved palettes and the layout are shared with every other tab.
   useEffect(() => {
     const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
-      if (area !== "local" || !("saved" in changes)) return;
+      if (area !== "local") return;
+      if ("layout" in changes) setLayout(readLayout(changes.layout.newValue));
+      if ("rail" in changes) setRail(readRail(changes.rail.newValue));
+      if (!("saved" in changes)) return;
       try { setSaved(restorePalettes(changes.saved.newValue ?? [])); } catch { setSaved([]); }
     };
     chrome.storage.onChanged.addListener(listener);
@@ -108,6 +136,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
 
   // A click on the page closes the open panel; full-screen video hides the dock.
   useEffect(() => {
+    if (!host) return;
     const down = (event: PointerEvent) => { if (!event.composedPath().includes(host)) dispatch({ type: "close" }); };
     const fullscreen = () => host.toggleAttribute("data-fullscreen", !!document.fullscreenElement);
     document.addEventListener("pointerdown", down, true);
@@ -117,8 +146,22 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
 
   // The toolbar icon shows and hides the dock without changing the page.
   useEffect(() => {
-    (window as unknown as { __hexmixDock: unknown }).__hexmixDock = { toggle: () => setVisible((v) => !v), close };
+    if (host) (window as unknown as { __hexmixDock: unknown }).__hexmixDock = { toggle: () => setVisible((v) => !v), close, detach: onClose };
   });
+  // The edge rail needs a tall window; a short or narrow one gets the filmstrip.
+  useEffect(() => {
+    const measure = () => setRoomy(innerHeight >= railMinHeight && innerWidth >= railMinWidth);
+    addEventListener("resize", measure);
+    return () => removeEventListener("resize", measure);
+  }, []);
+  // Coming back from the dots, focus lands in the controls, so Escape can tuck them away again.
+  const wasCollapsed = useRef(false);
+  useEffect(() => {
+    if (wasCollapsed.current && !collapsed) triggers.current.browse?.focus();
+    wasCollapsed.current = collapsed;
+  }, [collapsed]);
+  // In its own window, keys work without clicking a control first.
+  useEffect(() => { if (!host) root.current?.focus(); }, [host]);
   useEffect(() => { if (!visible) dispatch({ type: "close" }); }, [visible]);
 
   const commit = (next: SiteLook) => dispatch({ type: "commit", look: next });
@@ -145,25 +188,37 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const mark = (role: Role | null) => {
     clearTimeout(markTimer.current);
     if (role && !brandRoles.includes(role)) role = null;
-    markTimer.current = window.setTimeout(() => engine().mark(role), role ? 150 : 0);
+    markTimer.current = window.setTimeout(() => void env.engine.mark(role), role ? 150 : 0);
   };
-  useEffect(() => () => { clearTimeout(markTimer.current); engine().mark(null); }, []);
+  useEffect(() => () => { clearTimeout(markTimer.current); void env.engine.mark(null); }, []);
 
   async function close() {
-    engine().mark(null);
-    await engine().setFonts(null);
-    await engine().reset();
-    chrome.runtime.sendMessage({ type: "frames", commands: [["setFonts", [null]], ["reset", []]] }).catch(() => {});
+    void env.engine.mark(null);
+    await env.engine.setFonts(null);
+    await env.engine.reset();
+    env.frames([["setFonts", [null]], ["reset", []]]);
     onClose();
+  }
+
+  /** Stores the layout. Moving between the page and Hexmix's own window is the service worker's job. */
+  function chooseLayout(next: Layout) {
+    dispatch({ type: "close" });
+    void chrome.storage.local.set({ layout: next });
+    if ((next === "window") !== !host) chrome.runtime.sendMessage({ type: "move", layout: next, tabId: env.tabId }).catch(() => {});
+  }
+
+  function placeRail(next: RailPlace, done: boolean) {
+    setRail(next);
+    if (done) void chrome.storage.local.set({ rail: next });
   }
 
   async function pick(role: Role) {
     mark(null);
     dispatch({ type: "pickStart" });
-    try { await engine().pick(role, labels[role]); } finally {
+    try { await env.engine.pick(role, labels[role]); } finally {
       dispatch({ type: "pickEnd" });
-      setStatus(engine().status());
-      // A role picked for the first time gets its swatch once the dock has drawn again.
+      setStatus(await env.engine.status());
+      // A role picked for the first time gets its swatch once the controls have drawn again.
       setTimeout(() => (triggers.current[role] ?? triggers.current.slot)?.focus());
     }
   }
@@ -173,7 +228,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const gone = !!status && !!editing && !shownRoles.includes(editing);
   useEffect(() => { if (gone) dispatch({ type: "close" }); }, [gone]);
 
-  async function clearPicks() { setStatus(await engine().clearPicks()); }
+  async function clearPicks() { setStatus(await env.engine.clearPicks()); }
 
   function closePanel() {
     const kind = state.panel.kind === "edit" ? state.panel.role : state.panel.kind;
@@ -186,8 +241,11 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
     const typing = el.matches("input, textarea, select, [contenteditable]");
     if (event.key === "Escape") {
       event.preventDefault();
+      // Escape closes the open panel, then tucks the controls away on the page.
       if (state.panel.kind !== "none") closePanel();
+      else if (host && !typing) setCollapsed((c) => !c);
       else (el as HTMLElement).blur();
+      event.stopPropagation();
       return;
     }
     if (typing) return;
@@ -198,7 +256,7 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
     } else if (event.key === " " && !el.matches("button, [role=switch], [role=slider]")) {
       event.preventDefault();
       shuffle();
-    } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && !el.matches("[role=slider], [role=tab], .seg button") && !el.closest(".grid")) {
+    } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && !el.matches("[role=slider], [role=tab], .seg button, .grip") && !el.closest(".grid")) {
       event.preventDefault();
       step(event.key === "ArrowRight" ? 1 : -1);
     }
@@ -210,86 +268,181 @@ export function Dock({ host, initial, saved: initialSaved, onClose }: { host: HT
   const onPage = state.preview ?? look;
   const name = useMemo(() => nameOf(onPage.palette, saved), [onPage.palette, saved]);
   const panel = state.panel;
-  const hidden = !visible || state.mode === "picking";
   const ref = (key: Panel["kind"] | Role | "slot") => (el: HTMLButtonElement | null) => { triggers.current[key] = el; };
+  // On the page the last in-page layout stays until the service worker moves Hexmix to its window.
+  const pageLayout = useRef<Layout>(start.layout === "window" ? "strip" : start.layout);
+  if (layout !== "window") pageLayout.current = layout;
+  const view: Layout = !host ? "window" : pageLayout.current === "rail" && roomy ? "rail" : "strip";
+  const hidden = !!host && (!visible || state.mode === "picking");
+  const open = (next: Panel) => dispatch({ type: "open", panel: next });
 
-  return (
-    <div className="root" hidden={hidden} onKeyDown={onKeyDown} onKeyUp={(e) => e.stopPropagation()}>
-      <div className="stack">
-        {failed && <div className="notice glass" role="status"><p>Hexmix couldn’t recolor this page.</p></div>}
-        {!failed && denied.length > 0 && panel.kind === "none" && (
-          <div className="notice glass" role="status">
-            <p>Some colors come from {denied.length === 1 ? "another site" : `${denied.length} other sites`} and may not change.</p>
-            <Tip label={denied.length === 1 ? `Allow changing colors from ${new URL(denied[0]).host}` : "Allow changing colors from these sites"}>
-              <AccessFrame kind="allow" origins={denied} title="Allow other sites" />
-            </Tip>
+  const notices = (
+    <>
+      {failed && <div className="notice glass" role="status"><p>Hexmix couldn’t recolor this page.</p></div>}
+      {!failed && denied.length > 0 && (panel.kind === "none" || view === "window") && (
+        <div className="notice glass" role="status">
+          <p>Some colors come from {denied.length === 1 ? "another site" : `${denied.length} other sites`} and may not change.</p>
+          <Tip label={denied.length === 1 ? `Allow changing colors from ${new URL(denied[0]).host}` : "Allow changing colors from these sites"}>
+            <AccessFrame kind="allow" origins={denied} title="Allow other sites" />
+          </Tip>
+        </div>
+      )}
+    </>
+  );
+  const browsePanel = <BrowsePanel look={look} saved={saved} dark={dark} variant={view === "strip" ? "grid" : "list"} focusSearch={view !== "window"} onPreview={preview} onCommit={commit} />;
+  const fontsPanel = <FontsPanel look={look} onPreview={preview} onCommit={commit} />;
+  const savePanel = <SavePanel env={env} look={look} name={name.custom ? "" : name.label} saved={saved} />;
+  const settingsPanel = <SettingsMenu layout={layout} onChoose={chooseLayout} />;
+  const editPanel = panel.kind === "edit" && (
+    <EditPanel
+      key={panel.role}
+      role={panel.role}
+      look={look}
+      locked={state.locked.includes(panel.role)}
+      picks={status?.picks ?? 0}
+      anchor={view === "strip" ? triggers.current[panel.role] ?? null : null}
+      floating={view === "strip"}
+      onLock={() => dispatch({ type: "lock", role: panel.role })}
+      onPreview={(value) => preview({ ...look, palette: { ...look.palette, [panel.role]: value } })}
+      onCommit={(value) => setPalette({ ...look.palette, [panel.role]: value })}
+      onPick={() => pick(panel.role)}
+      onClearPicks={clearPicks}
+    />
+  );
+  /** Pointing at a color outlines what it colors on the page. */
+  const marks = (role: Role) => ({
+    onPointerEnter: () => mark(role),
+    onPointerLeave: () => mark(null),
+    onFocus: (e: React.FocusEvent<HTMLButtonElement>) => { if (e.currentTarget.matches(":focus-visible")) mark(role); },
+    onBlur: () => mark(null),
+    onClick: () => { mark(null); open({ kind: "edit", role }); },
+  });
+  const tools = (
+    <>
+      <IconButton label={state.locked.length ? "Shuffle unlocked colors" : "Shuffle colors"} shortcut={shortcut("S")} onClick={shuffle}><Shuffle /></IconButton>
+      <IconButton className="icon history" label="Undo" shortcut={mac ? "⌘Z" : "Ctrl+Z"} disabled={state.index === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 /></IconButton>
+      <IconButton className="icon history" label="Redo" shortcut={mac ? "⇧⌘Z" : "Ctrl+Shift+Z"} disabled={state.index === state.history.length - 1} onClick={() => dispatch({ type: "redo" })}><Redo2 /></IconButton>
+      <IconButton buttonRef={ref("fonts")} label="Fonts" expanded={panel.kind === "fonts"} onClick={() => open({ kind: "fonts" })}><Type /></IconButton>
+      <IconButton label="Recolor photos and video" pressed={look.photos} onClick={() => commit({ ...look, photos: !look.photos })}><ImageIcon /></IconButton>
+      <CompareButton comparing={state.mode === "comparing"} onStart={() => dispatch({ type: "compareStart" })} onEnd={() => dispatch({ type: "compareEnd" })} />
+      <IconButton buttonRef={ref("save")} label="Save and export" expanded={panel.kind === "save"} onClick={() => open({ kind: "save" })}><Share /></IconButton>
+    </>
+  );
+  const settingsButton = <IconButton className="icon roomy" buttonRef={ref("settings")} label="Layout" expanded={panel.kind === "settings"} onClick={() => open({ kind: "settings" })}><SlidersHorizontal /></IconButton>;
+
+  if (view === "window") {
+    return (
+      <View.Provider value="window">
+        <div ref={root} tabIndex={-1} className="root in-window" onKeyDown={onKeyDown}>
+          <div className="win-tools" role="toolbar" aria-label="Hexmix">
+            {tools}
+            <span className="grow" />
+            {settingsButton}
+            {panel.kind === "settings" && settingsPanel}
           </div>
-        )}
-        {panel.kind === "browse" && <BrowsePanel look={look} saved={saved} dark={dark} onPreview={preview} onCommit={commit} />}
-        {panel.kind === "fonts" && <FontsPanel look={look} onPreview={preview} onCommit={commit} />}
-        {panel.kind === "save" && <SavePanel look={look} name={name.custom ? "" : name.label} saved={saved} />}
-        <div className="dock-wrap" style={{ position: "relative" }}>
-          {panel.kind === "edit" && (
-            <EditPanel
-              key={panel.role}
-              role={panel.role}
-              look={look}
-              locked={state.locked.includes(panel.role)}
-              picks={status?.picks ?? 0}
-              anchor={triggers.current[panel.role] ?? null}
-              onLock={() => dispatch({ type: "lock", role: panel.role })}
-              onPreview={(value) => preview({ ...look, palette: { ...look.palette, [panel.role]: value } })}
-              onCommit={(value) => setPalette({ ...look.palette, [panel.role]: value })}
-              onPick={() => pick(panel.role)}
-              onClearPicks={clearPicks}
-            />
-          )}
-          <div className="dock glass" role="toolbar" aria-label="Hexmix">
-            <Tip label="Browse palettes" shortcut={`← →`}>
-              <button ref={ref("browse")} className="name" aria-label={`Browse palettes, current: ${name.label}`} aria-expanded={panel.kind === "browse"} aria-haspopup="dialog" onClick={() => dispatch({ type: "open", panel: { kind: "browse" } })}>
-                <span>{name.label}</span>{name.count && <span className="count">{name.count}</span>}
+          {notices}
+          <div className="win-head">
+            <div className="win-name"><span>{name.label}</span>{name.count && <span className="count">{name.count}</span>}</div>
+            <IconButton label="Previous palette" shortcut="←" onClick={() => step(-1)}><ChevronLeft /></IconButton>
+            <IconButton label="Next palette" shortcut="→" onClick={() => step(1)}><ChevronRight /></IconButton>
+          </div>
+          <div className="win-roles">
+            {shownRoles.map((role) => (
+              <button
+                key={role}
+                ref={ref(role)}
+                className="role-row"
+                aria-label={`${labels[role]} color, ${onPage.palette[role]}${state.locked.includes(role) ? ", locked" : ""}`}
+                aria-expanded={panel.kind === "edit" && panel.role === role}
+                {...marks(role)}
+              >
+                <span className="swatch" style={{ background: onPage.palette[role] }} data-locked={state.locked.includes(role) || undefined} />
+                <span className="role-name">{labels[role]}{state.locked.includes(role) && <LockKeyhole aria-hidden="true" />}</span>
+                <span className="hex" aria-hidden="true">{onPage.palette[role]}</span>
               </button>
-            </Tip>
-            <span className="sep" />
-            <div className="swatches">
-              {shownRoles.map((role) => (
-                <Tip key={role} label={`${labels[role]} ${onPage.palette[role]}${state.locked.includes(role) ? ", locked" : ""}`}>
-                  <button
-                    ref={ref(role)}
-                    className="swatch"
-                    style={{ background: onPage.palette[role] }}
-                    aria-label={`${labels[role]} color`}
-                    aria-expanded={panel.kind === "edit" && panel.role === role}
-                    aria-haspopup="dialog"
-                    data-locked={state.locked.includes(role) || undefined}
-                    onPointerEnter={() => mark(role)}
-                    onPointerLeave={() => mark(null)}
-                    onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) mark(role); }}
-                    onBlur={() => mark(null)}
-                    onClick={() => { mark(null); dispatch({ type: "open", panel: { kind: "edit", role } }); }}
-                  />
-                </Tip>
-              ))}
-              {freeRole && (
-                <Tip label="Give an element its own color">
-                  <button ref={ref("slot")} className="swatch slot" aria-label="Give an element its own color" onClick={() => pick(freeRole)}><Plus /></button>
-                </Tip>
-              )}
-            </div>
-            <span className="sep" />
-            <IconButton label={state.locked.length ? "Shuffle unlocked colors" : "Shuffle colors"} shortcut={shortcut("S")} onClick={shuffle}><Shuffle /></IconButton>
-            <IconButton className="icon history" label="Undo" shortcut={mac ? "⌘Z" : "Ctrl+Z"} disabled={state.index === 0} onClick={() => dispatch({ type: "undo" })}><Undo2 /></IconButton>
-            <IconButton className="icon history" label="Redo" shortcut={mac ? "⇧⌘Z" : "Ctrl+Shift+Z"} disabled={state.index === state.history.length - 1} onClick={() => dispatch({ type: "redo" })}><Redo2 /></IconButton>
-            <IconButton buttonRef={ref("fonts")} label="Fonts" expanded={panel.kind === "fonts"} onClick={() => dispatch({ type: "open", panel: { kind: "fonts" } })}><Type /></IconButton>
-            <IconButton label="Recolor photos and video" pressed={look.photos} onClick={() => commit({ ...look, photos: !look.photos })}><ImageIcon /></IconButton>
-            <CompareButton comparing={state.mode === "comparing"} onStart={() => dispatch({ type: "compareStart" })} onEnd={() => dispatch({ type: "compareEnd" })} />
-            <IconButton buttonRef={ref("save")} label="Save and export" expanded={panel.kind === "save"} onClick={() => dispatch({ type: "open", panel: { kind: "save" } })}><Share /></IconButton>
-            <span className="sep" />
-            <IconButton label="Restore original colors and close" onClick={close}><X /></IconButton>
+            ))}
+            {freeRole && (
+              <button ref={ref("slot")} className="role-row" onClick={() => pick(freeRole)}>
+                <span className="swatch slot"><Plus /></span>
+                <span className="role-name">Give an element its own color</span>
+              </button>
+            )}
+          </div>
+          <div className="win-view">
+            {panel.kind === "edit" ? editPanel : panel.kind === "fonts" ? fontsPanel : panel.kind === "save" ? savePanel : browsePanel}
           </div>
         </div>
+      </View.Provider>
+    );
+  }
+
+  const stackStyle = view === "rail" ? ({ "--rail-y": rail.y } as React.CSSProperties) : undefined;
+  return (
+    <View.Provider value={view}>
+      <div ref={root} className={`root ${view}`} data-side={view === "rail" ? rail.side : undefined} hidden={hidden} onKeyDown={onKeyDown} onKeyUp={(e) => e.stopPropagation()}>
+        <div className="stack" style={stackStyle}>
+          {collapsed ? (
+            <div className="pip glass" role="toolbar" aria-label="Hexmix">
+              {view === "strip" && <IconButton className="icon small" label="Previous palette" onClick={() => step(-1)}><ChevronLeft /></IconButton>}
+              <Tip label="Show Hexmix" shortcut="Esc">
+                <button className="pip-dots" aria-label="Show Hexmix" autoFocus onClick={() => setCollapsed(false)}>
+                  {shownRoles.map((role) => <i key={role} style={{ background: onPage.palette[role] }} />)}
+                </button>
+              </Tip>
+              {view === "strip" && <IconButton className="icon small" label="Next palette" onClick={() => step(1)}><ChevronRight /></IconButton>}
+            </div>
+          ) : (
+            <>
+              {notices}
+              {panel.kind === "browse" && browsePanel}
+              {panel.kind === "fonts" && fontsPanel}
+              {panel.kind === "save" && savePanel}
+              {panel.kind === "settings" && settingsPanel}
+              <div className="dock-wrap" style={{ position: "relative" }}>
+                {editPanel}
+                <div className="dock glass" role="toolbar" aria-label="Hexmix">
+                  {view === "rail" && <Grip place={rail} onPlace={placeRail} />}
+                  <Tip label="Browse palettes" shortcut={`← →`}>
+                    <button ref={ref("browse")} className="name" aria-label={`Browse palettes, current: ${name.label}`} aria-expanded={panel.kind === "browse"} aria-haspopup="dialog" onClick={() => open({ kind: "browse" })}>
+                      {view === "rail" ? <List /> : <><span>{name.label}</span>{name.count && <span className="count">{name.count}</span>}</>}
+                    </button>
+                  </Tip>
+                  <span className="sep" />
+                  <div className="swatches">
+                    {shownRoles.map((role) => (
+                      <Tip key={role} label={`${labels[role]} ${onPage.palette[role]}${state.locked.includes(role) ? ", locked" : ""}`}>
+                        <button
+                          ref={ref(role)}
+                          className="swatch"
+                          style={{ background: onPage.palette[role] }}
+                          aria-label={`${labels[role]} color`}
+                          aria-expanded={panel.kind === "edit" && panel.role === role}
+                          aria-haspopup="dialog"
+                          data-locked={state.locked.includes(role) || undefined}
+                          {...marks(role)}
+                        />
+                      </Tip>
+                    ))}
+                    {freeRole && (
+                      <Tip label="Give an element its own color">
+                        <button ref={ref("slot")} className="swatch slot" aria-label="Give an element its own color" onClick={() => pick(freeRole)}><Plus /></button>
+                      </Tip>
+                    )}
+                  </div>
+                  <span className="sep" />
+                  {view === "strip" && <Filmstrip look={look} dark={dark} onPreview={preview} onCommit={commit} onStep={step} />}
+                  {tools}
+                  <span className="sep roomy" />
+                  {settingsButton}
+                  <IconButton className="icon tuck" label="Hide" shortcut="Esc" onClick={() => { dispatch({ type: "close" }); setCollapsed(true); }}>{view === "rail" ? <ChevronRight /> : <ChevronDown />}</IconButton>
+                  <IconButton label="Restore original colors and close" onClick={close}><X /></IconButton>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </View.Provider>
   );
 }
 
@@ -307,6 +460,8 @@ function nameOf(palette: Palette, saved: SavedPalette[]) {
 // ---------- Controls ----------
 
 function Tip({ label, shortcut, side, children }: { label: string; shortcut?: string; side?: "below"; children: ReactNode }) {
+  // Hexmix's own window is too narrow for drawn tooltips: they'd be cut off at its edges.
+  if (useContext(View) === "window") return <span className="tip-anchor" title={shortcut ? `${label} (${shortcut})` : label}>{children}</span>;
   return (
     <span className="tip-anchor">
       {children}
@@ -320,6 +475,9 @@ type IconButtonProps = {
   buttonRef?: (el: HTMLButtonElement | null) => void; onClick: () => void; children: ReactNode;
 };
 function IconButton({ label, shortcut, className = "icon", disabled, expanded, pressed, buttonRef, onClick, children }: IconButtonProps) {
+  // Hexmix's own window is too narrow for drawn tooltips, so its buttons carry the browser's.
+  const title = useContext(View) === "window" ? (shortcut ? `${label} (${shortcut})` : label) : undefined;
+  if (title) return <button ref={buttonRef} className={className} title={title} aria-label={label} disabled={disabled} aria-expanded={expanded} aria-haspopup={expanded === undefined ? undefined : "dialog"} aria-pressed={pressed} onClick={onClick}>{children}</button>;
   return (
     <Tip label={label} shortcut={shortcut}>
       <button ref={buttonRef} className={className} aria-label={label} disabled={disabled} aria-expanded={expanded} aria-haspopup={expanded === undefined ? undefined : "dialog"} aria-pressed={pressed} onClick={onClick}>
@@ -351,9 +509,102 @@ function CompareButton({ comparing, onStart, onEnd }: { comparing: boolean; onSt
   );
 }
 
+/** Moves the edge rail: drag it to either side and up or down, or use the arrow keys. */
+function Grip({ place, onPlace }: { place: RailPlace; onPlace: (place: RailPlace, done: boolean) => void }) {
+  const grab = useRef<{ offset: number; height: number } | null>(null);
+  const last = useRef(place);
+  const at = (e: React.PointerEvent): RailPlace => {
+    const room = innerHeight - 24 - grab.current!.height;
+    const y = room > 0 ? Math.min(1, Math.max(0, (e.clientY - grab.current!.offset - 12) / room)) : 0.5;
+    return { side: e.clientX < innerWidth / 2 ? "left" : "right", y };
+  };
+  const key = (e: React.KeyboardEvent) => {
+    const next: RailPlace | undefined = {
+      ArrowLeft: { ...place, side: "left" as const }, ArrowRight: { ...place, side: "right" as const },
+      ArrowUp: { ...place, y: Math.max(0, place.y - 0.1) }, ArrowDown: { ...place, y: Math.min(1, place.y + 0.1) },
+    }[e.key];
+    if (!next) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onPlace(next, true);
+  };
+  return (
+    <Tip label="Drag to move">
+      <button
+        className="grip"
+        aria-label="Move Hexmix, arrow keys move it"
+        onKeyDown={key}
+        onPointerDown={(e) => {
+          const stack = e.currentTarget.closest(".stack")!.getBoundingClientRect();
+          grab.current = { offset: e.clientY - stack.top, height: stack.height };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => { if (grab.current) { last.current = at(e); onPlace(last.current, false); } }}
+        onPointerUp={(e) => { if (grab.current) { onPlace(at(e), true); grab.current = null; } }}
+        onPointerCancel={() => { if (grab.current) { onPlace(last.current, true); grab.current = null; } }}
+      >
+        <GripHorizontal />
+      </button>
+    </Tip>
+  );
+}
+
+const layoutIcons: Record<Layout, ReactNode> = { window: <AppWindow />, rail: <PanelRight />, strip: <PanelBottom /> };
+
+function SettingsMenu({ layout, onChoose }: { layout: Layout; onChoose: (layout: Layout) => void }) {
+  return (
+    <div className="panel glass menu" role="menu" aria-label="Layout">
+      {layouts.map((item) => (
+        <button key={item} className="menu-row" role="menuitemradio" aria-checked={item === layout} autoFocus={item === layout} onClick={() => onChoose(item)}>
+          {layoutIcons[item]}<span>{layoutLabels[item]}</span>{item === layout && <span className="check"><Check /></span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const filmSize = 6;
+
+/** The palettes next to the current one, a click away on a wide page. */
+function Filmstrip({ look, dark, onPreview, onCommit, onStep }: { look: SiteLook; dark: boolean; onPreview: (look: SiteLook | null) => void; onCommit: (look: SiteLook) => void; onStep: (direction: 1 | -1) => void }) {
+  const list = useMemo(() => presetList("", dark), [dark]);
+  const index = Math.max(0, list.findIndex((item) => samePalette(item.colors, look.palette)));
+  const first = Math.floor(index / filmSize) * filmSize;
+  const timer = useRef(0);
+  const hover = (palette: Palette | null) => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => onPreview(palette && { ...look, palette }), palette ? 90 : 0);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <div className="film" role="group" aria-label="Nearby palettes">
+      <IconButton className="icon small" label="Previous palette" onClick={() => onStep(-1)}><ChevronLeft /></IconButton>
+      <div className="tiles" onPointerLeave={() => hover(null)}>
+        {list.slice(first, first + filmSize).map((item) => (
+          <Tip key={item.id} label={item.name}>
+            <button
+              className="tile"
+              style={{ background: item.colors.background, color: item.colors.text }}
+              aria-label={`Use ${item.name}`}
+              aria-current={samePalette(item.colors, look.palette) || undefined}
+              onPointerEnter={() => hover(item.colors)}
+              onClick={() => { clearTimeout(timer.current); onCommit({ ...look, palette: item.colors }); }}
+            >
+              <span aria-hidden="true">Aa</span>
+              <span className="bars" aria-hidden="true"><i style={{ background: item.colors.primary }} /><i style={{ background: item.colors.secondary }} /><i style={{ background: item.colors.accent }} /></span>
+            </button>
+          </Tip>
+        ))}
+      </div>
+      <IconButton className="icon small" label="Next palette" onClick={() => onStep(1)}><ChevronRight /></IconButton>
+      <span className="sep" />
+    </div>
+  );
+}
+
 /** Controls that need an extension page: Chrome only asks for site access from one. */
-function AccessFrame({ kind, origins, title }: { kind: "keep" | "allow"; origins?: string[]; title: string }) {
-  const query = new URLSearchParams({ kind, ...(origins ? { origins: origins.join(",") } : {}) });
+function AccessFrame({ kind, origins, site, title }: { kind: "keep" | "allow"; origins?: string[]; site?: string; title: string }) {
+  const query = new URLSearchParams({ kind, ...(origins ? { origins: origins.join(",") } : {}), ...(site ? { site } : {}) });
   return <iframe className="access" title={title} src={chrome.runtime.getURL(`access.html?${query}`)} allow="clipboard-write" />;
 }
 
@@ -362,7 +613,7 @@ function AccessFrame({ kind, origins, title }: { kind: "keep" | "allow"; origins
 const colorFilters: [string, string][] = [["red", "#ff453a"], ["orange", "#ff9f0a"], ["yellow", "#ffd60a"], ["green", "#30d158"], ["blue", "#0a84ff"], ["purple", "#bf5af2"], ["pink", "#ff6fae"], ["neutral", "#8e8e93"]];
 const pageSize = 24;
 
-function BrowsePanel({ look, saved, dark, onPreview, onCommit }: { look: SiteLook; saved: SavedPalette[]; dark: boolean; onPreview: (look: SiteLook | null) => void; onCommit: (look: SiteLook) => void }) {
+function BrowsePanel({ look, saved, dark, variant, focusSearch, onPreview, onCommit }: { look: SiteLook; saved: SavedPalette[]; dark: boolean; variant: "grid" | "list"; focusSearch: boolean; onPreview: (look: SiteLook | null) => void; onCommit: (look: SiteLook) => void }) {
   const [library, setLibrary] = useState<Library>("presets");
   const [filters, setFilters] = useState<Filters>(noFilters);
   const [limit, setLimit] = useState(pageSize);
@@ -392,13 +643,13 @@ function BrowsePanel({ look, saved, dark, onPreview, onCommit }: { look: SiteLoo
   const remove = (id: string) => chrome.storage.local.set({ saved: saved.filter((item) => item.id !== id) });
 
   return (
-    <div className="panel glass browse" role="dialog" aria-label="Palettes">
+    <div className={`panel glass browse${variant === "list" ? " list" : ""}`} role="dialog" aria-label="Palettes">
       <div className="browse-bar">
         <div className="tabs" role="tablist" aria-label="Palette collections">
           <button className="tab" role="tab" aria-selected={library === "presets"} onClick={() => { setLibrary("presets"); setLimit(pageSize); }}>All<span className="n">{presets.length}</span></button>
           <button className="tab" role="tab" aria-selected={library === "saved"} onClick={() => { setLibrary("saved"); setLimit(pageSize); }}>Saved<span className="n">{saved.length}</span></button>
         </div>
-        <input className="field search" type="search" aria-label="Search palettes" placeholder={`Search ${items.length} palettes`} value={filters.query} autoFocus onChange={(e) => change("query", e.target.value)} />
+        <input className="field search" type="search" aria-label="Search palettes" placeholder={`Search ${items.length} palettes`} value={filters.query} autoFocus={focusSearch} onChange={(e) => change("query", e.target.value)} />
       </div>
       <div className="filters">
         <div className="seg" role="group" aria-label="Theme">
@@ -429,7 +680,7 @@ function BrowsePanel({ look, saved, dark, onPreview, onCommit }: { look: SiteLoo
                   onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) hover(item.colors); }}
                   onClick={() => { clearTimeout(timer.current); onCommit({ ...look, palette: item.colors }); }}
                 >
-                  <Thumb palette={item.colors} />
+                  {variant === "grid" ? <Thumb palette={item.colors} /> : <Stripe palette={item.colors} />}
                   <span className="nm"><span>{item.name}</span></span>
                 </button>
                 {library === "saved" && <span className="remove-wrap"><IconButton className="icon small remove" label={`Remove ${item.name}`} onClick={() => remove(item.id)}><Trash2 /></IconButton></span>}
@@ -445,6 +696,15 @@ function BrowsePanel({ look, saved, dark, onPreview, onCommit }: { look: SiteLoo
         </div>
       )}
     </div>
+  );
+}
+
+/** A palette's five colors in a row, for the narrow list. */
+function Stripe({ palette: p }: { palette: Palette }) {
+  return (
+    <span className="stripe" aria-hidden="true">
+      <i style={{ flex: 2, background: p.background }} /><i style={{ background: p.text }} /><i style={{ background: p.primary }} /><i style={{ background: p.secondary }} /><i style={{ background: p.accent }} />
+    </span>
   );
 }
 
@@ -467,11 +727,11 @@ function Thumb({ palette: p }: { palette: Palette }) {
 // ---------- Color editor ----------
 
 type EditProps = {
-  role: Role; look: SiteLook; locked: boolean; picks: number; anchor: HTMLElement | null;
+  role: Role; look: SiteLook; locked: boolean; picks: number; anchor: HTMLElement | null; floating: boolean;
   onLock: () => void; onPreview: (value: string) => void; onCommit: (value: string) => void; onPick: () => void; onClearPicks: () => void;
 };
 
-function EditPanel({ role, look, locked, picks, anchor, onLock, onPreview, onCommit, onPick, onClearPicks }: EditProps) {
+function EditPanel({ role, look, locked, picks, anchor, floating, onLock, onPreview, onCommit, onPick, onClearPicks }: EditProps) {
   const value = look.palette[role];
   const [hsv, setHsv] = useState<HSV>(() => hexToHsv(value));
   const [draft, setDraft] = useState(value);
@@ -501,7 +761,7 @@ function EditPanel({ role, look, locked, picks, anchor, onLock, onPreview, onCom
   const eyeDropper = (window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
 
   return (
-    <div ref={panel} className="panel glass edit" role="dialog" aria-label={`${labels[role]} color`} style={{ left: left ?? 0, visibility: left === null ? "hidden" : undefined }}>
+    <div ref={panel} className="panel glass edit" role="dialog" aria-label={`${labels[role]} color`} style={floating ? { left: left ?? 0, visibility: left === null ? "hidden" : undefined } : undefined}>
       <div className="panel-head">
         <span className="panel-title">{labels[role]}</span>
         <button className="toggle" role="switch" aria-checked={locked} onClick={onLock}>
@@ -673,9 +933,9 @@ const formats: { id: Format; label: string; file: string; mime: string }[] = [
   { id: "page", label: "This page", file: "hexmix-page.css", mime: "text/css" },
 ];
 
-function exportText(format: Format, look: SiteLook) {
+function exportText(format: Format, look: SiteLook, pageCSS: string) {
   const heading: FontName = look.fonts?.heading ?? "System", body: FontName = look.fonts?.body ?? "System";
-  if (format === "page") return engine().exportCSS();
+  if (format === "page") return pageCSS;
   if (format === "prompt") return themePrompt({ colors: look.palette, fonts: { heading, body }, elements: [] });
   return paletteExport(format, look.palette, fonts[heading], fonts[body]);
 }
@@ -691,11 +951,19 @@ async function copyText(text: string) {
   area.remove();
 }
 
-function SavePanel({ look, name, saved }: { look: SiteLook; name: string; saved: SavedPalette[] }) {
+function SavePanel({ env, look, name, saved }: { env: Env; look: SiteLook; name: string; saved: SavedPalette[] }) {
   const [draft, setDraft] = useState(() => name || `My palette ${saved.length + 1}`);
   const [done, setDone] = useState<"" | "saved" | "copied">("");
   const [format, setFormat] = useState<Format>("css");
-  const text = exportText(format, look);
+  const [pageCSS, setPageCSS] = useState("");
+  useEffect(() => {
+    if (format !== "page") return;
+    let live = true;
+    void Promise.resolve(env.engine.exportCSS()).then((css) => { if (live) setPageCSS(css); }, () => {});
+    return () => { live = false; };
+  }, [env, format, look]);
+  const text = exportText(format, look, pageCSS);
+  const site = URL.canParse(env.origin) ? new URL(env.origin) : null;
   const alreadySaved = saved.some((item) => samePalette(item.colors, look.palette));
   const flash = (what: "saved" | "copied") => { setDone(what); setTimeout(() => setDone(""), 1500); };
 
@@ -725,7 +993,7 @@ function SavePanel({ look, name, saved }: { look: SiteLook; name: string; saved:
           <button className="icon small" type="submit" aria-label={done === "saved" ? "Saved" : "Save palette"}>{done === "saved" ? <Check /> : <BookmarkPlus />}</button>
         </Tip>
       </form>
-      {/^https?:$/.test(location.protocol) && <div className="sec"><AccessFrame kind="keep" title={`Keep on ${location.host}`} /></div>}
+      {site && /^https?:$/.test(site.protocol) && <div className="sec"><AccessFrame kind="keep" site={env.surface ? undefined : env.origin} title={`Keep on ${site.host}`} /></div>}
       <div className="sec">
         <div className="seg" role="tablist" aria-label="Format">
           {formats.map((f) => <button key={f.id} role="tab" aria-selected={format === f.id} onClick={() => setFormat(f.id)}>{f.label}</button>)}

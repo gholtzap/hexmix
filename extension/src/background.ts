@@ -5,16 +5,113 @@ const blockedPopup = "blocked.html";
 const keepId = (origin: string) => `keep:${origin}`;
 const sitePattern = (origin: string) => `${origin}/*`;
 
-/** Adds the engine and the dock to the tab's top frame, or shows or hides the dock if it is already there. */
+type Layout = "window" | "rail" | "strip";
+const readLayout = async (): Promise<Layout> => {
+  const { layout } = await chrome.storage.local.get("layout");
+  return layout === "rail" || layout === "strip" ? layout : "window";
+};
+
+type Bounds = { left: number; top: number; width: number; height: number };
+/**
+ * Hexmix's own window for a tab. `browser` is the browser window it sits beside; `restore` is that
+ * window's place before it was narrowed to make room, and `narrowed` its place after. `keep` means
+ * the window is closing because the controls are moving onto the page, so the colors stay.
+ */
+type PanelWindow = { windowId: number; browser: number; restore: (Bounds & { maximized: boolean }) | null; narrowed: Bounds | null; keep?: boolean };
+const panelWidth = 336, panelGap = 8, minBrowserWidth = 560;
+const panelURL = (tabId: number, origin: string) => chrome.runtime.getURL(`panel.html?${new URLSearchParams({ tab: String(tabId), origin })}`);
+
+// The windows are remembered for the browser session: the service worker stops between events.
+async function panelWindows(): Promise<Record<string, PanelWindow>> {
+  return (await chrome.storage.session.get("panels")).panels ?? {};
+}
+async function setPanelWindow(tabId: number, value: PanelWindow | null) {
+  const all = await panelWindows();
+  if (value) all[tabId] = value; else delete all[tabId];
+  await chrome.storage.session.set({ panels: all });
+}
+async function panelByWindow(windowId: number): Promise<[tabId: number, panel: PanelWindow] | null> {
+  const entry = Object.entries(await panelWindows()).find(([, panel]) => panel.windowId === windowId);
+  return entry ? [Number(entry[0]), entry[1]] : null;
+}
+
+const probe = async (tabId: number) => {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => ({ engine: !!(window as any).__hexmix, dock: !!(window as any).__hexmixDock, relay: !!(window as any).__hexmixRelay, origin: location.origin }),
+  });
+  return result.result as { engine: boolean; dock: boolean; relay: boolean; origin: string };
+};
+
+/** Opens Hexmix's own window beside the tab's browser window, narrowing that window to make room. */
+async function openPanel(tabId: number, origin: string) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/relay.js"] });
+  const tab = await chrome.tabs.get(tabId);
+  const browser = await chrome.windows.get(tab.windowId);
+  const url = panelURL(tabId, origin);
+  let restore: PanelWindow["restore"] = null, narrowed: Bounds | null = null;
+  let created: { id: number } | null = null;
+  if ((browser.state === "normal" || browser.state === "maximized") && browser.width - panelWidth - panelGap >= minBrowserWidth) {
+    const before = { left: browser.left, top: browser.top, width: browser.width, height: browser.height, maximized: browser.state === "maximized" };
+    const beside = { left: before.left, top: before.top, width: before.width - panelWidth - panelGap, height: before.height };
+    try {
+      // A maximized window can't be resized until it is a normal one.
+      if (before.maximized) await chrome.windows.update(browser.id, { state: "normal" });
+      await chrome.windows.update(browser.id, beside);
+      created = await chrome.windows.create({ url, type: "popup", focused: true, left: beside.left + beside.width + panelGap, top: beside.top, width: panelWidth, height: beside.height });
+      restore = before;
+      narrowed = beside;
+    } catch {
+      // Chrome refuses a place that is mostly off the screen: the browser window goes back, and the window opens where Chrome puts it.
+      const { maximized, ...bounds } = before;
+      await chrome.windows.update(browser.id, maximized ? { state: "maximized" } : bounds).catch(() => {});
+    }
+  }
+  const opened: { id: number } = created ?? await chrome.windows.create({ url, type: "popup", focused: true, width: panelWidth, height: Math.max(480, Math.min(900, browser.height ?? 720)) });
+  await setPanelWindow(tabId, { windowId: opened.id, browser: browser.id, restore, narrowed });
+}
+
+/** Closes Hexmix's own window for a tab. With `keep`, the page stays recolored for the dock that replaces it. */
+async function closePanel(tabId: number, keep: boolean) {
+  const panel = (await panelWindows())[tabId];
+  if (!panel) return;
+  if (keep) await setPanelWindow(tabId, { ...panel, keep: true });
+  await chrome.windows.remove(panel.windowId).catch(() => {});
+}
+
+// When the window closes, the page gets its own colors back and the browser window its width.
+chrome.windows.onRemoved.addListener(async (windowId: number) => {
+  const found = await panelByWindow(windowId);
+  if (!found) return;
+  const [tabId, panel] = found;
+  await setPanelWindow(tabId, null);
+  if (!panel.keep) await run(tabId, undefined, [["setFonts", [null]], ["reset", []]]).catch(() => {});
+  if (!panel.restore || !panel.narrowed) return;
+  const browser = await chrome.windows.get(panel.browser).catch(() => null);
+  // A window the user has since moved or resized is left as they put it.
+  if (!browser || browser.state !== "normal" || browser.left !== panel.narrowed.left || browser.width !== panel.narrowed.width) return;
+  const { maximized, ...bounds } = panel.restore;
+  await chrome.windows.update(panel.browser, maximized ? { state: "maximized" } : bounds).catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId: number) => { void closePanel(tabId, false); });
+
+/**
+ * Opens Hexmix on the tab in the chosen layout: its own window, or the dock on the page. If Hexmix
+ * is already open there, shows or hides the dock, or brings the window forward.
+ */
 async function toggleDock(tabId: number) {
   try {
-    const [probe] = await chrome.scripting.executeScript({ target: { tabId }, func: () => ({ engine: !!(window as any).__hexmix, dock: !!(window as any).__hexmixDock }) });
-    if (probe?.result?.dock) {
+    if (await panelByTab(tabId)) return;
+    const page = await probe(tabId);
+    if (page.dock) {
       await chrome.scripting.executeScript({ target: { tabId }, func: () => (window as any).__hexmixDock.toggle() });
       return;
     }
-    if (!probe?.result?.engine) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/recolor.js"] });
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/dock.js"] });
+    const open = (await panelWindows())[tabId];
+    if (open && (await chrome.windows.update(open.windowId, { focused: true }).then(() => true, () => false))) return;
+    if (!page.engine) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/recolor.js"] });
+    await show(tabId, page.origin, await readLayout());
   } catch {
     // Chrome doesn't let extensions run on its own pages, the Web Store or some file URLs.
     await chrome.action.setPopup({ tabId, popup: blockedPopup });
@@ -22,12 +119,60 @@ async function toggleDock(tabId: number) {
   }
 }
 
+/** Shows the controls for a tab that has the engine. A full-screen browser has no room beside it, so the dock goes on the page. */
+async function show(tabId: number, origin: string, layout: Layout) {
+  const tab = await chrome.tabs.get(tabId);
+  const browser = await chrome.windows.get(tab.windowId);
+  if (layout === "window" && browser.state !== "fullscreen" && browser.type === "normal") await openPanel(tabId, origin);
+  else await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/dock.js"] });
+}
+
+/** The tab a Hexmix window recolors, when the given tab is that window's own. */
+async function panelByTab(tabId: number) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return tab ? panelByWindow(tab.windowId) : null;
+}
+
+/** Moves the controls between the page and Hexmix's own window after the layout changes, keeping the page's colors. */
+async function move(tabId: number, layout: Layout) {
+  const page = await probe(tabId);
+  if (layout === "window") {
+    if (page.dock) await chrome.scripting.executeScript({ target: { tabId }, func: () => (window as any).__hexmixDock.detach() });
+    if (!(await panelWindows())[tabId]) await show(tabId, page.origin, layout);
+  } else {
+    await closePanel(tabId, true);
+    if (!page.dock) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/dock.js"] });
+  }
+}
+
+// A page that loads in a tab with a Hexmix window gets the engine again, and the window starts over
+// for the new page. Without permission for the new page, the window closes.
+chrome.tabs.onUpdated.addListener(async (tabId: number, change: { status?: string }) => {
+  if (change.status !== "complete") return;
+  const panel = (await panelWindows())[tabId];
+  if (!panel) return;
+  try {
+    const page = await probe(tabId);
+    if (page.relay) return;
+    if (!page.engine) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/recolor.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/relay.js"] });
+    const [own] = await chrome.tabs.query({ windowId: panel.windowId });
+    await chrome.tabs.update(own.id, { url: panelURL(tabId, page.origin) });
+  } catch {
+    await closePanel(tabId, false);
+  }
+});
+
 chrome.action.onClicked.addListener((tab: { id: number }) => { void toggleDock(tab.id); });
 
 // Shortcuts for an open dock; Chrome lets the user change them.
 chrome.commands.onCommand.addListener(async (name: string) => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id !== undefined) chrome.tabs.sendMessage(tab.id, { type: "command", name }, { frameId: 0 }).catch(() => {});
+  if (tab?.id === undefined) return;
+  // A tab with a Hexmix window, or that window itself: the window handles the shortcut.
+  const forTab = (await panelByWindow(tab.windowId))?.[0] ?? ((await panelWindows())[tab.id] ? tab.id : undefined);
+  if (forTab !== undefined) chrome.runtime.sendMessage({ type: "command", name, forTab }).catch(() => {});
+  else chrome.tabs.sendMessage(tab.id, { type: "command", name }, { frameId: 0 }).catch(() => {});
 });
 
 // A blocked page keeps its popup only until the tab loads another page.
@@ -51,10 +196,11 @@ async function inOtherFrames(tabId: number, senderFrame: number, commands: Comma
 
 type Command = [name: string, args: unknown[]];
 
-function run(tabId: number, frameIds: number[], commands: Command[]) {
+/** Runs engine commands in the given frames, or in every frame that has the engine. */
+function run(tabId: number, frameIds: number[] | undefined, commands: Command[]) {
   return chrome.scripting.executeScript({
-    target: { tabId, frameIds },
-    func: async (commands: Command[]) => { for (const [name, args] of commands) await (window as any).__hexmix[name](...args); },
+    target: frameIds ? { tabId, frameIds } : { tabId, allFrames: true },
+    func: async (commands: Command[]) => { for (const [name, args] of commands) await (window as any).__hexmix?.[name](...args); },
     args: [commands],
   });
 }
@@ -74,12 +220,16 @@ type Message =
   | { type: "fetch-css"; url: string }
   | { type: "fetch-image"; url: string }
   | { type: "recolor-frames" }
-  | { type: "frames"; commands: Command[] }
+  | { type: "frames"; commands: Command[]; tabId?: number }
+  | { type: "move"; layout: Layout; tabId?: number }
   | { type: "site"; origin: string; otherSites: string[] }
   | { type: "site-changed" };
 
 chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: number; url?: string }; frameId?: number; url?: string }, respond: (value: unknown) => void) => {
-  const tabId = sender.tab?.id;
+  // Hexmix's own window names the tab it recolors; anything on a page speaks for its own tab.
+  const fromPanel = !!sender.url?.startsWith(chrome.runtime.getURL("panel.html"));
+  const named = (message as { tabId?: number })?.tabId;
+  const tabId = fromPanel && typeof named === "number" ? named : sender.tab?.id;
   switch (message?.type) {
     case "fetch-css":
       // Stylesheets the page itself can't read because their server doesn't allow cross-origin reads.
@@ -97,8 +247,11 @@ chrome.runtime.onMessage.addListener((message: Message, sender: { tab?: { id: nu
       return false;
     case "frames":
       if (tabId === undefined) return false;
-      inOtherFrames(tabId, sender.frameId ?? 0, message.commands).then(() => respond(true), () => respond(false));
+      inOtherFrames(tabId, fromPanel ? 0 : sender.frameId ?? 0, message.commands).then(() => respond(true), () => respond(false));
       return true;
+    case "move":
+      if (tabId !== undefined && !(fromPanel && named === undefined)) move(tabId, message.layout === "window" ? "window" : "strip").catch(() => {});
+      return false;
     case "site":
       siteAccess(message.origin, message.otherSites).then(respond, () => respond(null));
       return true;

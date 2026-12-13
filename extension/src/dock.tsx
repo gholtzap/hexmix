@@ -1,9 +1,9 @@
 // Content script: adds the Hexmix dock to the page. It lives in the browser's top layer inside a
 // shadow root, so page styles and stacking can't reach it, and the engine skips it.
 import { createRoot } from "react-dom/client";
-import { initialPalette, restorePalettes, type SavedPalette } from "../../src/lib/palette.ts";
-import { readLook, siteKey } from "./look.ts";
-import { Dock } from "./dock/Dock.tsx";
+import { readStart } from "./layout.ts";
+import { Dock, type Engine, type Env } from "./dock/Dock.tsx";
+import { pageFrames } from "./dock/applier.ts";
 import { styles } from "./dock/styles.ts";
 
 const hostStyle = [
@@ -21,11 +21,8 @@ async function mount() {
   const container = document.createElement("div");
   shadow.append(container);
 
-  const key = siteKey(location.origin);
-  const stored = await chrome.storage.local.get([key, "palette", "fonts", "photos", "saved"]);
-  const look = readLook(stored[key]) ?? readLook({ palette: stored.palette, fonts: stored.fonts, photos: stored.photos }) ?? { palette: initialPalette, fonts: null, photos: false };
-  let saved: SavedPalette[] = [];
-  try { saved = restorePalettes(stored.saved ?? []); } catch { /* Ignore an unreadable collection. */ }
+  const start = await readStart(location.origin);
+  const env: Env = { engine: (window as unknown as { __hexmix: Engine }).__hexmix, origin: location.origin, surface: host, frames: pageFrames };
 
   document.documentElement.append(host);
   host.showPopover?.();
@@ -35,7 +32,7 @@ async function mount() {
     host.remove();
     delete (window as unknown as { __hexmixDock?: unknown }).__hexmixDock;
   };
-  root.render(<Dock host={host} initial={look} saved={saved} onClose={close} />);
+  root.render(<Dock env={env} start={start} onClose={close} />);
 }
 
 if (!(window as unknown as { __hexmixDock?: unknown }).__hexmixDock) {

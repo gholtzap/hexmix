@@ -38,7 +38,15 @@ Build it, then load it in Chrome from `chrome://extensions` with **Load unpacked
 npm run build:extension
 ```
 
-Click the toolbar icon (or press Alt+Shift+H) to open the Hexmix dock at the bottom of the page. The page takes on the palette right away, and the dock stays out of the way while you browse the site.
+Click the toolbar icon (or press Alt+Shift+H) to open Hexmix. The page takes on the palette right away. Hexmix opens in its own narrow window beside the browser, so nothing covers the page.
+
+The Layout button moves the controls, and Hexmix remembers the choice:
+
+- **Pop-out window** (the default): a window beside the browser. Chrome narrows the browser window to make room and widens it again when Hexmix closes.
+- **Edge rail**: a thin column at the side of the page. Drag its grip to move it to either side, or up and down.
+- **Filmstrip**: a bar at the bottom of the page. On a wide page it shows the palettes next to the current one.
+
+On the page, Escape or the Hide button tucks the controls away into five dots. A full-screen browser, and a page too small for the rail, get the bar.
 
 - **Browse**: all 353 palettes, with search and filters by theme, color and style. Hovering a palette previews it on the page; clicking applies it. Arrow keys step through them.
 - **Colors**: the dock shows a swatch for each color the page has: text, background, and up to three brand colors. A page with one brand color gets three swatches. Point at a brand swatch to outline what it colors. The dashed slot lets you click any element to give it a color of its own.
@@ -50,7 +58,7 @@ Click the toolbar icon (or press Alt+Shift+H) to open the Hexmix dock at the bot
 - **Keep on a site**: applies the palette and fonts whenever you open that site, without the dock. Chrome asks for access to the site first.
 - **Allow changing colors from another site**: when a page's styles or pictures come from a domain that blocks reading them, the dock offers to let the extension fetch them so they can be recolored too, including frames from that domain.
 
-Close the dock to restore the page's original colors. While Hexmix is on a page, Alt+Shift+S shuffles and Alt+Shift+← and → step through palettes, even with the dock hidden.
+Close Hexmix to restore the page's original colors. While Hexmix is on a page, Alt+Shift+S shuffles and Alt+Shift+← and → step through palettes, even with the dock hidden.
 
 It recolors stylesheets, CSS variables, inline styles, gradients, shadows, `light-dark()` colors, registered properties, open and closed shadow roots, same-site frames, the browser bar color and browser defaults such as form controls, scrollbars and text selection. Content added later, inline colors set by scripts and frames that load later are recolored too, and the page starts over when the site switches its own theme. Text over a photo keeps a color that is readable on the photo.
 

@@ -17,7 +17,9 @@ type Engine = {
 
 const same = (a: Target | undefined, b: Target) => a !== undefined && (a === null || b === null ? a === b : sameLook(a, b));
 
-export function createApplier(engine: Engine, onStatus: (status: PageStatus) => void, onError: (error: unknown) => void) {
+export type FrameCommands = [string, unknown[]][];
+
+export function createApplier(engine: Engine, onStatus: (status: PageStatus) => void, onError: (error: unknown) => void, frames: (commands: FrameCommands) => void = pageFrames) {
   let shown: Target | undefined;
   let waiting: { target: Target } | null = null;
   let running = false;
@@ -64,7 +66,7 @@ export function createApplier(engine: Engine, onStatus: (status: PageStatus) => 
 }
 
 /** Same-site frames have their own copy of the engine; the service worker reaches them. */
-function frames(commands: [string, unknown[]][]) {
+export function pageFrames(commands: FrameCommands) {
   if (window.top !== window || !document.querySelector("iframe")) return;
   chrome.runtime.sendMessage({ type: "frames", commands }).catch(() => {});
 }
