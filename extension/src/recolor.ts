@@ -16,7 +16,7 @@ type Original = { colors: Record<string, string>; textContrast?: number; layers?
 type Layer = "::before" | "::after";
 type Shade = { color: string; image: string };
 /** A hue family: its leading color, and in a family led by a pale tint, its strongest stronger color. */
-type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH };
+type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH; lead?: boolean };
 type Root = Document | ShadowRoot;
 
 // Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
@@ -32,6 +32,9 @@ const urlToken = `url\\((?:"[^"]*"|'[^']*'|[^)]*)\\)`;
 const tokens = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}`, "g");
 const tokensWithNames = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}|${named}`, "gi");
 const brandRoles: Role[] = ["primary", "accent", "secondary"];
+// A hue family leads a palette role of its own when it carries at least this share of the color the
+// page's strongest family does. Fainter families, like one muted link, follow the lead nearest in hue.
+const leadShare = 0.1;
 // Chroma relative to the most a color can carry at its lightness: keeps pale brand tints
 // (alert backgrounds) in their hue family while blue-grays like Tailwind slate stay neutral.
 const isNeutral = ({ l, c }: OKLCH) => c < 0.01 || (c < 0.06 && c / Math.max(0.02, Math.min(l, 1 - l)) < 0.25);
@@ -98,7 +101,7 @@ let wantedRules = new WeakMap<CSSRule, boolean>();
 const skippedURLs: { style: CSSStyleDeclaration; prop: string; value: string; priority: string; base: string; rule: CSSStyleRule; sheet: CSSStyleSheet }[] = [];
 /** Sites whose pictures the extension may not read. */
 const imageBlocked = new Set<string>();
-type Status = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean };
+type Status = { applied: boolean; picks: number; otherSites: string[]; origin: string; photos: boolean; roles: Role[] };
 const watchers = new Set<(status: Status) => void>();
 
 // ---------- Reading the page ----------
@@ -675,18 +678,32 @@ function buildModel() {
     }
     else clusters.push({ rep: lch, members: 1, weight: vividness(stat), role: "primary" });
   }
-  clusters.sort((a, b) => b.weight - a.weight).forEach((cluster, i) => (cluster.role = brandRoles[i % brandRoles.length]));
+  // The page's few strongest families each lead a role, so a page with one brand color uses one role
+  // and the dock offers one swatch for it. The rest follow a lead instead of taking a role that would
+  // change almost nothing on the page.
+  clusters.sort((a, b) => b.weight - a.weight);
+  const leads = clusters.filter((c, i) => i < brandRoles.length && c.weight >= clusters[0].weight * leadShare);
+  leads.forEach((cluster, i) => { cluster.role = brandRoles[i]; cluster.lead = true; });
+  for (const cluster of clusters) if (!cluster.lead) cluster.role = nearestCluster(leads, cluster.rep)!.role;
 
-  // A picked brand color moves its whole hue family to the picked role.
+  // A picked brand color moves its hue family to the picked role. A lead takes its followers along and
+  // trades places with the families that had the role; a follower leaves its lead for the role.
   for (const [key, role] of Object.entries(overrides)) {
     if (!brandRoles.includes(role)) continue;
     const lch = toOklch(parseColor(key)!);
     if (isNeutral(lch)) continue;
     const cluster = nearestCluster(clusters, lch);
     if (!cluster || cluster.role === role) continue;
-    const holder = clusters.find((c) => c.role === role);
-    if (holder) holder.role = cluster.role;
-    cluster.role = role;
+    const from = cluster.role;
+    const holders = clusters.filter((c) => c.role === role);
+    if (cluster.lead) {
+      const group = clusters.filter((c) => c.role === from);
+      for (const c of holders) c.role = from;
+      for (const c of group) c.role = role;
+    } else {
+      cluster.role = role;
+      cluster.lead = !holders.length;
+    }
   }
 
   const target = Object.fromEntries(Object.entries(palette!).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
@@ -789,10 +806,30 @@ function mapColors(colors: RGBA[], weights: number[]) {
       if (found) found.members++;
       else local.push({ rep: lch, members: 1, role: brandRoles[local.length % brandRoles.length] });
     });
+  const before = pictureRoles.size;
+  for (const cluster of local) pictureRoles.add(cluster.role);
+  if (pictureRoles.size > before) queueMicrotask(notify);
   return colors.map((color) => {
     const lch = toOklch(color);
     return isNeutral(lch) || !local.length || overrides[hex(color)] ? mapColor(color) : { ...toCluster(lch, nearestCluster(local, lch)!, false, true), a: color.a };
   });
+}
+
+/** Brand roles that pictures took on a page with no brand colors of its own. */
+const pictureRoles = new Set<Role>();
+
+/**
+ * The palette's brand roles that color something on this page. A role no family, pick or picture
+ * uses changes nothing here, so the dock leaves its swatch out.
+ */
+function rolesInUse(): Role[] {
+  if (!model) return [];
+  const used = new Set<Role>(model.clusters.map((c) => c.role));
+  for (const role of Object.values(overrides)) used.add(role);
+  if (!model.clusters.length) for (const role of pictureRoles) used.add(role);
+  // Toned photos take the palette's main brand color.
+  if (images.photos()) used.add("primary");
+  return brandRoles.filter((role) => used.has(role));
 }
 
 /** Identifies the current color mapping, so pictures recolored for it can be reused. */
@@ -992,14 +1029,16 @@ function accentFor(color: RGBA): RGBA {
 function writeDefaults(sheets: CSSStyleSheet[]) {
   const { target } = model!;
   const dark = toOklch(target.background).l < toOklch(target.text).l;
-  const primary = hex(target.primary);
+  // A page with no brand color of its own gets none from the browser's defaults either: they take the text color.
+  const brand = rolesInUse().includes("primary") ? target.primary : mix(target.background, target.text, 0.6);
+  const primary = hex(brand);
   const css = [
     `:root { color-scheme: ${dark ? "dark" : "light"} !important; }`,
     // Layered rules lose to the site's own, so they only fill gaps.
     `@layer hexmix-defaults {`,
-    `  :root { accent-color: ${hex(accentFor(target.primary))}; }`,
+    `  :root { accent-color: ${hex(accentFor(brand))}; }`,
     // The browser's own focus ring is blue whatever the page's colors are.
-    `  :focus-visible { outline-color: ${hex(accentFor(target.primary))}; }`,
+    `  :focus-visible { outline-color: ${hex(accentFor(brand))}; }`,
     `  ::selection { background-color: ${primary}; color: ${foregroundForSurface(palette!.text, primary)}; }`,
     canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
     `}`,
@@ -1767,6 +1806,7 @@ function reset() {
 }
 
 function resetNow() {
+  mark(null);
   generation++;
   observer?.disconnect();
   observer = null;
@@ -1988,6 +2028,82 @@ function pick(role: Role, label: string): Promise<boolean> {
   return result;
 }
 
+// ---------- Showing what a role colors ----------
+
+let marks: { el: Element; box: HTMLElement }[] = [];
+const markLimit = 40;
+
+/** The brand role a color of the page is drawn in, or null for the page's grays and its background. */
+function roleOf(value: string | undefined): Role | null {
+  const color = value ? parseColor(value) : null;
+  if (!model || !color || color.a < 0.1) return null;
+  const key = hex(color);
+  if (overrides[key]) return brandRoles.includes(overrides[key]) ? overrides[key] : null;
+  const lch = toOklch(color);
+  if (key === model.bgKey || shadeOfPage(lch) || isNeutral(lch) || !model.clusters.length) return null;
+  return nearestCluster(model.clusters, lch)!.role;
+}
+
+function placeMarks() {
+  for (const { el, box } of marks) {
+    const rect = el.getBoundingClientRect();
+    Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  }
+}
+
+/**
+ * Outlines what a brand role colors in the part of the page on screen, while the dock points at
+ * its swatch. Null removes the outlines. Returns how many were drawn.
+ */
+function mark(role: Role | null) {
+  for (const { box } of marks) box.remove();
+  marks = [];
+  removeEventListener("scroll", placeMarks, true);
+  removeEventListener("resize", placeMarks);
+  if (!role || !applied || !model || !palette) return 0;
+  let found = new Set<Element>();
+  for (const el of pageElements().slice(0, elementLimit)) {
+    const colors = originals.get(el)?.colors;
+    if (!colors) continue;
+    const svg = el instanceof SVGElement;
+    const drawn = roleOf(colors["background-color"]) === role || (svg && (roleOf(colors.fill) === role || roleOf(colors.stroke) === role)) ||
+      (roleOf(colors.color) === role && hasText(el)) || (roleOf(colors["border-top-color"]) === role && parseFloat(getComputedStyle(el).borderTopWidth) > 0);
+    if (!drawn || shaping(el)) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
+    if (getComputedStyle(el).visibility === "hidden") continue;
+    found.add(el);
+  }
+  // Many small pieces side by side, like the squares of a chart, are outlined once, around the box that holds them.
+  for (let pass = 0; pass < 4; pass++) {
+    const siblings = new Map<Element, Element[]>();
+    for (const el of found) if (el.parentElement) siblings.set(el.parentElement, [...(siblings.get(el.parentElement) ?? []), el]);
+    let grouped = false;
+    for (const [parent, children] of siblings) {
+      const rect = parent.getBoundingClientRect();
+      if (children.length < 4 || rect.width * rect.height > innerWidth * innerHeight * 0.6) continue;
+      for (const child of children) found.delete(child);
+      found.add(parent);
+      grouped = true;
+    }
+    if (!grouped) break;
+  }
+  const outer = [...found].filter((el) => { for (let n = el.parentElement; n; n = n.parentElement) if (found.has(n)) return false; return true; });
+  for (const el of outer.slice(0, markLimit)) {
+    const box = document.createElement("div");
+    box.dataset.hexmixUi = "";
+    box.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border-radius:6px;outline:1.5px solid ${palette[role]};outline-offset:3px`;
+    document.documentElement.append(box);
+    marks.push({ el, box });
+  }
+  placeMarks();
+  if (marks.length) {
+    addEventListener("scroll", placeMarks, { capture: true, passive: true });
+    addEventListener("resize", placeMarks);
+  }
+  return marks.length;
+}
+
 // ---------- Export ----------
 
 function exportCSS() {
@@ -2011,7 +2127,7 @@ function describe() {
   if (!model) return null;
   const { bg, text, clusters } = model;
   const swatch = (c: OKLCH) => hex(fromOklch(c));
-  return { background: swatch(bg), text: swatch(text), clusters: clusters.map((c) => ({ role: c.role, color: swatch(c.rep), members: c.members, weight: Math.round((c as Cluster & { weight: number }).weight) })) };
+  return { background: swatch(bg), text: swatch(text), clusters: clusters.map((c) => ({ role: c.role, lead: !!c.lead, color: swatch(c.rep), members: c.members, weight: Math.round((c as Cluster & { weight: number }).weight) })) };
 }
 
 const overridesKey = () => `overrides:${location.origin}`;
@@ -2029,10 +2145,10 @@ function otherSites() {
   return [...origins];
 }
 
-const status = (): Status => ({ applied, picks: Object.keys(overrides).length, otherSites: otherSites(), origin: location.origin, photos: images.photos() });
+const status = (): Status => ({ applied, picks: Object.keys(overrides).length, otherSites: otherSites(), origin: location.origin, photos: images.photos(), roles: rolesInUse() });
 
 declare global {
   interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
 }
 
-window.__hexmix ??= { apply, reset, rescan, pick, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };
+window.__hexmix ??= { apply, reset, rescan, pick, mark, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };

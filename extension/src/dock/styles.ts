@@ -33,6 +33,10 @@ button:disabled { cursor: default; color: var(--faint); }
 .name:hover, .name[aria-expanded="true"] { background: var(--hover); }
 .swatches { display: flex; gap: 6px; padding: 0 4px; }
 .swatch { position: relative; width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); }
+.swatch:hover, .swatch:focus-visible { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 0 0 2px rgb(30 30 32), 0 0 0 3px rgb(255 255 255 / 0.55); }
+.swatch.slot, .swatch.slot:hover, .swatch.slot:focus-visible { display: grid; place-items: center; color: var(--muted); box-shadow: none; border: 1px dashed rgb(255 255 255 / 0.28); }
+.swatch.slot:hover, .swatch.slot:focus-visible { border-color: rgb(255 255 255 / 0.55); color: var(--fg); }
+.swatch.slot svg { width: 14px; height: 14px; stroke-width: 1.25; }
 .swatch[aria-expanded="true"] { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 0 0 2px rgb(30 30 32), 0 0 0 3.5px var(--fg); }
 .swatch[data-locked]::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: -7px; height: 2px; border-radius: 1px; background: var(--fg); }
 .icon { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; }

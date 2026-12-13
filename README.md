@@ -41,6 +41,7 @@ npm run build:extension
 Click the toolbar icon (or press Alt+Shift+H) to open the Hexmix dock at the bottom of the page. The page takes on the palette right away, and the dock stays out of the way while you browse the site.
 
 - **Browse**: all 353 palettes, with search and filters by theme, color and style. Hovering a palette previews it on the page; clicking applies it. Arrow keys step through them.
+- **Colors**: the dock shows a swatch for each color the page has: text, background, and up to three brand colors. A page with one brand color gets three swatches. Point at a brand swatch to outline what it colors. The dashed slot lets you click any element to give it a color of its own.
 - **Edit**: click a color to change it with a picker, a hex value, the eyedropper or nearby shades, and see its contrast. Lock a color to keep it when you shuffle. **Pick an element** chooses an element on the page for that role; picks are saved for each site.
 - **Fonts**: try a heading and body font pair on the page.
 - **Recolor photos and video**: tones photos, video, canvas drawings and animated images with the palette. Off by default; logos, icons and illustrations are recolored either way.

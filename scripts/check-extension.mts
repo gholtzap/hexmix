@@ -386,6 +386,10 @@ const coveredNavPage = `<!doctype html><html lang="en"><head><title>Covered</tit
 const shadowNavPage = `<!doctype html><html lang="en"><head><title>Shadow</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><top-nav></top-nav><h1>Library</h1><p>Plain text on a white page.</p><script>customElements.define('top-nav', class extends HTMLElement { constructor() { super(); this.attachShadow({mode: 'open'}).innerHTML = '<nav style="background:#222222;padding:12px"><a href="#" style="color:#ffffff"><span id="shadowlabel">Texts</span></a></nav>'; } });</script></body></html>`;
 const ghostImagePage = `<!doctype html><html lang="en"><head><title>Ghost</title></head><body style="margin:0;background:#ffffff;color:#000000;font:16px system-ui"><h1 id="ghosttext">New on the store</h1><p>Plain text on a white page.</p><div style="position:relative;height:200px;overflow:hidden"><img alt="" loading="lazy" style="position:fixed;inset:0;width:100%;height:100%"></div></body></html>`;
 const thirdButtonPage = `<!doctype html><html lang="en"><head><title>Third</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><section style="background:#dc2626;color:#ffffff;height:300px;padding:24px">Sale</section><section style="background:#16a34a;color:#ffffff;height:200px;padding:24px">Fresh</section><p>Plain text on a white page. <a id="thirdbutton" href="#" style="display:inline-block;background:#166aea;color:#ffffff;padding:8px 24px;border-radius:24px">Start for free</a></p></body></html>`;
+// A page with one brand color: a blue button and blue links carry it, one muted link in another hue is
+// too faint to count, and a gray card has no color at all.
+const fewColorsPage = `<!doctype html><html lang="en"><head><title>Few colors</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui;padding:24px"><h1>Field notes</h1><p>Plain text on a white page, with <a id="bluelink" href="#" style="color:#2563eb">a blue link</a> and <a id="faintlink" href="#" style="color:#6f4d6b">a muted one</a>.</p><a id="bluebutton" href="#" style="display:inline-block;background:#2563eb;color:#ffffff;padding:12px 32px">Read the notes</a><div id="graycard" style="margin-top:24px;background:#e4e4e7;width:320px;height:120px;padding:16px">A gray card.</div><div id="chart" style="display:flex;gap:4px;margin-top:24px;width:max-content">${'<i style="display:block;width:12px;height:12px;background:#2563eb"></i>'.repeat(12)}</div></body></html>`;
+const grayOnlyPage = `<!doctype html><html lang="en"><head><title>Gray only</title></head><body style="margin:0;background:#f4f4f5;color:#27272a;font:16px system-ui;padding:24px"><h1>Minutes</h1><p>Plain gray text on a gray page.</p><div style="background:#e4e4e7;padding:16px;width:320px">A gray card.</div></body></html>`;
 const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title><style>.mark { content: url("/img/logo.svg?day"); } .night .mark, .badge { content: url("/img/flat.png?night"); }</style></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p><img class="mark" id="mark" src="/img/white.png?mark" width="64" height="64" alt=""><img class="badge" src="/img/white.png?badge" width="16" height="16" alt=""></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
@@ -466,6 +470,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/thirdbutton') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(thirdButtonPage); }
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
+    if (req.url === '/fewcolors') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fewColorsPage); }
+    if (req.url === '/grayonly') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(grayOnlyPage); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
     res.writeHead(200, {'content-type': 'text/html'}); res.end(page.replace('CDN', cdnURL).replaceAll('BLOCKED', blockedURL));
@@ -500,6 +506,14 @@ const tabOf = async (ctx: BrowserContext, url: string): Promise<number> => (awai
 /** Does what clicking the toolbar icon does. */
 const clickIcon = async (ctx: BrowserContext, tabId: number) => (await serviceWorker(ctx)).evaluate(id => (globalThis as any).hexmixToggleDock(id), tabId);
 const dockOf = (target: Page) => target.locator('hexmix-dock');
+/** The dock's color swatches, by name, without the free slot. */
+const swatchesOf = (dock: ReturnType<typeof dockOf>) => dock.locator('button.swatch:not(.slot)').evaluateAll(els => els.map(el => el.getAttribute('aria-label')!.replace(' color', '')));
+/** The brand role the dock's free slot gives a picked element: the first one the page doesn't use. */
+async function freeRole(dock: ReturnType<typeof dockOf>) {
+  const shown = await swatchesOf(dock);
+  const label = (['Primary', 'Accent', 'Secondary'] as const).find(name => !shown.includes(name))!;
+  return {label, role: label.toLowerCase() as 'primary' | 'accent' | 'secondary'};
+}
 async function openDock(ctx: BrowserContext, target: Page) {
   if (!(await dockOf(target).count())) await clickIcon(ctx, await tabOf(ctx, target.url()));
   await dockOf(target).getByRole('toolbar', {name: 'Hexmix'}).waitFor();
@@ -1328,9 +1342,9 @@ try {
   await photosButton.click();
   await pics.waitForFunction(() => !getComputedStyle(document.getElementById('photo')!).filter.includes('hexmix'), null, {timeout: 5000});
   assert.equal(await pics.locator('#photocopy').evaluate(el => getComputedStyle(el).filter), 'none', 'The copied photo loses its tone');
-  // Picking a color from a picture gives that color's family a role.
-  await picsDock.getByRole('button', {name: 'Accent color'}).click();
-  await picsDock.getByRole('button', {name: 'Click an element to use Accent'}).click();
+  // Picking a color from a picture, through the dock's free slot, gives that color's family a role of its own.
+  const picked = await freeRole(picsDock);
+  await picsDock.getByRole('button', {name: 'Give an element its own color'}).click();
   await pics.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
   const logoBox = (await pics.locator('#logo').boundingBox())!;
   await pics.mouse.click(logoBox.x + 10, logoBox.y + 20);
@@ -1342,12 +1356,15 @@ try {
     const [r, g, b] = c.getImageData(10, 20, 1, 1).data;
     const [x, y, z] = [1, 3, 5].map(i => parseInt(expected.slice(i, i + 2), 16));
     return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 6;
-  }, [blueHour.accent], {timeout: 8000});
+  }, [blueHour[picked.role]], {timeout: 8000});
   await picsDock.getByRole('toolbar').waitFor();
-  // The color panel stays open after picking.
+  // The picked color has a swatch now. Clearing the pick takes the swatch away and closes its editor.
+  await picsDock.getByRole('button', {name: `${picked.label} color`}).click();
   await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
+  await picsDock.getByRole('button', {name: `${picked.label} color`}).waitFor({state: 'detached'});
+  await picsDock.getByRole('dialog').waitFor({state: 'detached'});
   // Picking from a CSS picture follows its size, position and repeat: 110px in is 4px into the third blue tile.
-  await picsDock.getByRole('button', {name: 'Click an element to use Accent'}).click();
+  await picsDock.getByRole('button', {name: 'Give an element its own color'}).click();
   await pics.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
   const tileBox = (await pics.locator('#tiled').boundingBox())!;
   await pics.mouse.click(tileBox.x + 110, tileBox.y + 10);
@@ -1360,8 +1377,11 @@ try {
     const [r, g, b] = c.getImageData(10, 20, 1, 1).data;
     const [x, y, z] = [1, 3, 5].map(i => parseInt(expected.slice(i, i + 2), 16));
     return Math.max(Math.abs(r - x), Math.abs(g - y), Math.abs(b - z)) <= 6;
-  }, [blueHour.accent], {timeout: 8000});
+  }, [blueHour[picked.role]], {timeout: 8000});
+  await picsDock.getByRole('toolbar').waitFor();
+  await picsDock.getByRole('button', {name: `${picked.label} color`}).click();
   await picsDock.getByRole('button', {name: 'Clear picked elements'}).click();
+  await picsDock.getByRole('button', {name: `${picked.label} color`}).waitFor({state: 'detached'});
   await pics.keyboard.press('Escape');
   await pics.screenshot({path: `${out}/images.png`});
   // A page copying a changed element, as carousels do, gets a copy that is recolored and restored like its own.
@@ -1751,6 +1771,75 @@ try {
     await dockOf(strict).waitFor({state: 'detached'});
     assert.equal(await strict.locator('#obj').getAttribute('data'), '/img/logo.svg?cspobj', `${path} restores its document`);
     await strict.close();
+  }
+
+  // The dock offers a swatch for each color the page has, and no more.
+  {
+    const few = await context.newPage();
+    few.on('pageerror', e => errors.push(e.message));
+    await few.goto(`${site.url}/fewcolors`);
+    await openDock(context, few);
+    const fewDock = dockOf(few);
+    await bodyIs(few, blueHour.background);
+    await fewDock.getByRole('button', {name: 'Primary color'}).waitFor();
+    assert.deepEqual(await swatchesOf(fewDock), ['Text', 'Background', 'Primary'], 'A page with one brand color gets three swatches');
+    near(await color(few, '#bluebutton'), blueHour.primary, 'The page\'s brand color takes the primary color');
+    // A faint color in another hue follows the brand color instead of taking a role that would change only it.
+    const faint = await color(few, '#faintlink', 'color');
+    assert(distance(faint, blueHour.accent) > 24 && distance(faint, blueHour.secondary) > 24, `A faint link takes neither unused color: ${faint}`);
+    await few.screenshot({path: `${out}/few-colors.png`});
+    // Pointing at a swatch outlines what it colors: the links, the button, and the chart's squares as one box.
+    const outlines = () => few.locator('div[data-hexmix-ui]').evaluateAll(els => els.filter(el => (el as HTMLElement).style.outlineStyle === 'solid').map(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }));
+    await fewDock.getByRole('button', {name: 'Primary color'}).hover();
+    await few.waitForFunction(() => document.querySelectorAll('div[data-hexmix-ui]').length >= 4, null, {timeout: 3000});
+    const boxes = await outlines();
+    const rectOf = async (selector: string) => { const r = (await few.locator(selector).boundingBox())!; return [r.x, r.y, r.width, r.height].map(Math.round); };
+    assert.equal(boxes.length, 4, `The two links, the button and the chart are outlined: ${JSON.stringify(boxes)}`);
+    for (const selector of ['#bluelink', '#faintlink', '#bluebutton', '#chart']) {
+      const rect = await rectOf(selector);
+      assert(boxes.some(box => box.every((value, i) => Math.abs(value - rect[i]) <= 1)), `${selector} is outlined, its row of small squares once: ${JSON.stringify(boxes)}`);
+    }
+    await few.screenshot({path: `${out}/few-colors-outlined.png`});
+    await fewDock.getByRole('button', {name: 'Text color'}).hover();
+    await few.waitForFunction(() => !document.querySelector('div[data-hexmix-ui]'), null, {timeout: 3000});
+    // The swatches stay while the original colors are shown.
+    const eye = (await fewDock.getByRole('button', {name: 'Hold to see original colors'}).boundingBox())!;
+    await few.mouse.move(eye.x + eye.width / 2, eye.y + eye.height / 2);
+    await few.mouse.down();
+    await bodyIs(few, '#ffffff');
+    assert.deepEqual(await swatchesOf(fewDock), ['Text', 'Background', 'Primary'], 'Comparing keeps the swatches');
+    await few.mouse.up();
+    await bodyIs(few, blueHour.background);
+    // The free slot gives a picked element the first color the page doesn't use.
+    await fewDock.getByRole('button', {name: 'Give an element its own color'}).click();
+    await few.locator('div[data-hexmix-ui]').first().waitFor({state: 'attached'});
+    await few.click('#graycard');
+    await fewDock.getByRole('button', {name: 'Accent color'}).waitFor();
+    assert.deepEqual(await swatchesOf(fewDock), ['Text', 'Background', 'Primary', 'Accent'], 'A picked element gets a swatch');
+    near(await color(few, '#graycard'), blueHour.accent, 'The picked card takes the accent color');
+    assert(await fewDock.getByRole('button', {name: 'Give an element its own color'}).isVisible(), 'The slot stays while a color is unused');
+    await few.screenshot({path: `${out}/few-colors-picked.png`});
+    await fewDock.getByRole('button', {name: 'Accent color'}).click();
+    await fewDock.getByRole('button', {name: 'Clear picked elements'}).click();
+    await fewDock.getByRole('button', {name: 'Accent color'}).waitFor({state: 'detached'});
+    assert(distance(await color(few, '#graycard'), blueHour.accent) > 24, 'Clearing the pick returns the card to a gray');
+    await fewDock.getByRole('button', {name: 'Restore original colors and close'}).click();
+    await fewDock.waitFor({state: 'detached'});
+    assert.equal(await few.locator('div[data-hexmix-ui]').count(), 0, 'Closing leaves no outlines');
+    await few.close();
+
+    // A page with no color of its own gets only text and background, and the browser's defaults stay gray too.
+    const gray = await context.newPage();
+    await gray.goto(`${site.url}/grayonly`);
+    await openDock(context, gray);
+    await bodyIs(gray, blueHour.background);
+    await dockOf(gray).getByRole('button', {name: 'Give an element its own color'}).waitFor();
+    assert.deepEqual(await swatchesOf(dockOf(gray)), ['Text', 'Background'], 'A gray page gets two swatches');
+    const selection = toHex(await gray.locator('p').evaluate(el => getComputedStyle(el, '::selection').backgroundColor));
+    assert(distance(selection, blueHour.primary) > 24, `Selected text on a gray page isn't given a brand color: ${selection}`);
+    await gray.screenshot({path: `${out}/gray-only.png`});
+    await dockOf(gray).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await gray.close();
   }
 
   // The dock's interface, on a plain page, at mobile and desktop sizes.
