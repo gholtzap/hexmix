@@ -19,8 +19,9 @@ const config: NextConfig = {
   ] }; },
   async headers() { return [
     ...["preview-contrast.js", "palette-contrast.js", "font-catalog.js", "fonts/:path*"].map(file => ({ source: `/${file}`, headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] })),
-    // These editor pages are static and read their query in the browser, so a page prefetched from the site menu still matches after the query changes.
-    ...["/:site(avenlo|tervix|orvian|nuvexa)", "/dashboards/:path*"].map(source => ({ source, headers: [{ key: "No-Vary-Search", value: "params" }] })),
+    // A page prefetched from the site menu still matches the click after the shared view state changes.
+    // Ignore only `state`, and only on prefetches: ignoring every parameter let Chrome answer later in-app requests with a cached copy and its old query.
+    ...["/:site(avenlo|tervix|orvian|nuvexa)", "/dashboards/:path*"].map(source => ({ source, has: [{ type: "header" as const, key: "sec-purpose", value: ".*prefetch.*" }], headers: [{ key: "No-Vary-Search", value: 'params=("state")' }] })),
   ]; },
   transpilePackages: ["@aicss/react"],
   turbopack: { root: process.cwd() },
