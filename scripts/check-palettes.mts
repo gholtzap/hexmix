@@ -202,8 +202,8 @@ try {
     await tab('Saved').click();
     const quick = page.getByRole('button', { name: 'Search all palettes', pressed: true, exact: true });
     if (await quick.isVisible()) await quick.click();
-    await page.waitForFunction(() => document.querySelectorAll('.palette-card').length === 6);
-    assert.equal(await page.locator('.palette-card:visible').count(), 6);
+    await page.waitForFunction(() => document.querySelectorAll('.palette-card').length === 24);
+    assert.equal(await page.getByRole('button', { name: 'Load more', exact: true }).isVisible(), true, 'Older saved palettes must be reachable without searching');
     await page.getByRole('button', { name: 'Search all palettes', exact: true }).click();
     assert.equal(await page.locator('.palette-card:visible').count(), 24);
     assert.equal((await saved()).length, 3000);
