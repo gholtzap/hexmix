@@ -583,7 +583,8 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     const selected = previewCatalog.find(item => window.location.pathname === item.path || window.location.pathname.startsWith(item.path + '/'));
     const first = saved.find(item => samePalette(item.colors, palette));
     const second = saved.find(item => !samePalette(item.colors, palette));
-    router.push(comparisonHref({ a: palette, b: second?.colors ?? (samePalette(palette, initialPalette) ? defaultDarkPalette : initialPalette), preview: selected?.id ?? 'avenlo', heading, body, nameA: first?.name ?? 'Palette A', nameB: second?.name ?? 'Palette B', elements: elementRoles, mode: isDarkPalette(palette) ? 'dark' : 'light' }));
+    const mode = isDarkPalette(palette) ? 'dark' : 'light';
+    router.push(comparisonHref({ a: palette, ...(samePalette(palette, paletteForMode(palette, mode)) ? {} : { customA: true as const }), b: second?.colors ?? (samePalette(palette, initialPalette) ? defaultDarkPalette : initialPalette), preview: selected?.id ?? 'avenlo', heading, body, nameA: first?.name ?? 'Palette A', nameB: second?.name ?? 'Palette B', elements: elementRoles, mode }));
   }
   async function share() {
     const host = stateWindow();

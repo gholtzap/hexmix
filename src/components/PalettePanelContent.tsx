@@ -63,7 +63,7 @@ export default function PalettePanelContent({
   const collections = useMemo(() => [
     { value: "presets", items: presets.map(item => presetForTheme(item, dark)) },
     { value: "saved", items: saved },
-  ].map((collection) => ({ ...collection, results: browse ? collection.items.filter((item) => matchesPalette(item, filters)) : collection.items })), [saved, browse, filters, dark]);
+  ].map((collection) => ({ ...collection, results: browse ? collection.items.filter((item) => matchesPalette(item, filters)) : collection.items, shown: browse || collection.value === "saved" ? limit : 6 })), [saved, browse, filters, dark, limit]);
   function changeFilter(key: keyof typeof filters, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
     setLimit(24);
@@ -152,14 +152,14 @@ export default function PalettePanelContent({
             <TabsTrigger value="presets">Presets</TabsTrigger>
             <TabsTrigger value="saved" ref={savedTab}>Saved</TabsTrigger>
           </TabsList>
-          {collections.map(({ value, items, results }) => (
+          {collections.map(({ value, items, results, shown }) => (
             <TabsContent value={value} key={value}
               data-collection={value} ref={restoreListScroll}
               onScroll={(event) => { scroll.current[value] = event.currentTarget.scrollTop; }}>
               {browse && <p className="palette-result-count" role="status">{results.length} {results.length === 1 ? "palette" : "palettes"}</p>}
               {results.length ? (
                 <div className="palette-grid">
-                  {results.slice(0, browse ? limit : 6).map((item) => {
+                  {results.slice(0, shown).map((item) => {
                     const selected = samePalette(palette, item.colors);
                     return (
                       <Card
@@ -227,7 +227,7 @@ export default function PalettePanelContent({
                   }}><FilterX size={17}/></IconButton>}
                 </div>
               )}
-              {browse && results.length > limit && <IconButton className="icon-button palette-load" aria-label="Load more" onClick={() => setLimit((current) => current + 24)}><ChevronDown size={17}/></IconButton>}
+              {(browse || value === "saved") && results.length > limit && <IconButton className="icon-button palette-load" aria-label="Load more" onClick={() => setLimit((current) => current + 24)}><ChevronDown size={17}/></IconButton>}
             </TabsContent>
           ))}
         </Tabs>
