@@ -3,6 +3,11 @@ export { fonts };
 
 export type FontName = keyof typeof fonts;
 
+/** On the previews, "System" leaves each page its own fonts, so there is no font to export. */
+export function chosenFont(name: FontName): FontName | undefined {
+  return name === "System" ? undefined : name;
+}
+
 export const fontPairs = [
   { heading: "System", body: "System" },
   { heading: "Arial", body: "Verdana" },

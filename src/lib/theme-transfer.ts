@@ -76,6 +76,7 @@ export async function readTheme(input:string,origin:string):Promise<ThemeImport>
 }
 export function copyPalette(colors:Palette):string {return JSON.stringify(colors,null,2);}
 export function copyTheme(theme:Theme):string {return JSON.stringify({version:1,...theme},null,2);}
-export function themePrompt(theme:Theme):string {
- return `Apply this theme to the existing UI. Keep the existing layout, content, and behavior.\nUse the semantic color roles below. Use the on-surface colors for readable labels. Keep normal text contrast at least 4.5:1. Do not change the palette values.\nHeading font: ${theme.fonts.heading}\nBody font: ${theme.fonts.body}\nLoad the selected fonts if they are not already available.\n\n${paletteCSS(theme.colors,fonts[theme.fonts.heading],fonts[theme.fonts.body])}${theme.elements.length?`\nElement color assignments (page path, CSS selector, property, palette role):\n${JSON.stringify(theme.elements,null,2)}\n`:''}\nCheck mobile and desktop layouts, keyboard access, and contrast before completion.`;
+export function themePrompt(theme:Omit<Theme,'fonts'>&{fonts:Partial<Theme['fonts']>}):string {
+ const {heading,body}=theme.fonts;
+ return `Apply this theme to the existing UI. Keep the existing layout, content, and behavior.\nUse the semantic color roles below. Use the on-surface colors for readable labels. Keep normal text contrast at least 4.5:1. Do not change the palette values.\nHeading font: ${heading??'keep the current font'}\nBody font: ${body??'keep the current font'}\nLoad the selected fonts if they are not already available.\n\n${paletteCSS(theme.colors,heading&&fonts[heading],body&&fonts[body])}${theme.elements.length?`\nElement color assignments (page path, CSS selector, property, palette role):\n${JSON.stringify(theme.elements,null,2)}\n`:''}\nCheck mobile and desktop layouts, keyboard access, and contrast before completion.`;
 }

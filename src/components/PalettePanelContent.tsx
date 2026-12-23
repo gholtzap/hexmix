@@ -6,7 +6,7 @@ import { oneOf, nullable, stringRecord } from "@/lib/link-state";
 import { Check, Plus, Share2, X, Copy, MoreHorizontal, FilterX, ChevronDown, Search, Undo2 } from "lucide-react";
 import { isDarkPalette, matchesPalette, roles, type Palette, type SavedPalette } from "@/lib/palette";
 import { samePalette } from "@/lib/palette";
-import { presets, presetForTheme } from "@/lib/palette-presets";
+import { presetsForTheme } from "@/lib/palette-presets";
 import PreviewThumbnail from "./PreviewThumbnail";
 import IconButton from "./IconButton";
 import FloatingIconButton from "./FloatingIconButton";
@@ -61,7 +61,7 @@ export default function PalettePanelContent({
   }, []);
   const dark = isDarkPalette(palette);
   const collections = useMemo(() => [
-    { value: "presets", items: presets.map(item => presetForTheme(item, dark)) },
+    { value: "presets", items: presetsForTheme(browse ? filters.mode : "", dark) },
     { value: "saved", items: saved },
   ].map((collection) => ({ ...collection, results: browse ? collection.items.filter((item) => matchesPalette(item, filters)) : collection.items, shown: browse || collection.value === "saved" ? limit : 6 })), [saved, browse, filters, dark, limit]);
   function changeFilter(key: keyof typeof filters, value: string) {

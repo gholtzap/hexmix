@@ -101,8 +101,8 @@ export function surfaceForegrounds(palette: Palette) {
     dark: foregroundForSurface(palette.text, "#1c1917"),
   };
 }
-export function paletteCSS(palette: Palette, heading: string, body: string) {
-  return `:root {\n${roles.map((role) => `  --color-${role}: ${palette[role]};`).join("\n")}\n${Object.entries(surfaceForegrounds(palette)).map(([surface, color]) => `  --color-on-${surface}: ${color};`).join("\n")}\n  --font-heading: ${heading};\n  --font-body: ${body};\n}\n`;
+export function paletteCSS(palette: Palette, heading?: string, body?: string) {
+  return `:root {\n${roles.map((role) => `  --color-${role}: ${palette[role]};`).join("\n")}\n${Object.entries(surfaceForegrounds(palette)).map(([surface, color]) => `  --color-on-${surface}: ${color};`).join("\n")}\n${heading ? `  --font-heading: ${heading};\n` : ""}${body ? `  --font-body: ${body};\n` : ""}}\n`;
 }
 export const paletteExportFormats = {
   css: { label: "CSS", filename: "hue-palette.css", mime: "text/css" },
@@ -110,13 +110,13 @@ export const paletteExportFormats = {
   json: { label: "JSON", filename: "hue-palette.json", mime: "application/json" },
 } as const;
 export type PaletteExportFormat = keyof typeof paletteExportFormats;
-export function paletteExport(format: PaletteExportFormat, palette: Palette, heading: string, body: string) {
+export function paletteExport(format: PaletteExportFormat, palette: Palette, heading?: string, body?: string) {
   if (format === "json") return JSON.stringify({
     colors: {
       ...Object.fromEntries(roles.map(role => [role, palette[role]])),
       ...Object.fromEntries(Object.entries(surfaceForegrounds(palette)).map(([surface, color]) => [`on-${surface}`, color])),
     },
-    fonts: { heading, body },
+    ...(heading || body ? { fonts: { heading, body } } : {}),
   }, null, 2) + "\n";
   const css = paletteCSS(palette, heading, body);
   return format === "tailwind" ? css.replace(":root {", "@theme {") : css;
