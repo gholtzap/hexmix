@@ -22,6 +22,7 @@ export type Engine = {
   rescan(palette?: Palette): Promise<PageStatus>;
   status(): PageStatus | Promise<PageStatus>;
   pick(role: Role, label: string): Promise<boolean>;
+  cancelPick(): void | Promise<void>;
   mark(role: Role | null): number | Promise<number>;
   clearPicks(): Promise<PageStatus>;
   exportCSS(): string | Promise<string>;
@@ -215,9 +216,13 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
   async function pick(role: Role) {
     mark(null);
     dispatch({ type: "pickStart" });
-    try { await env.engine.pick(role, labels[role]); } finally {
-      dispatch({ type: "pickEnd" });
+    try {
+      await env.engine.pick(role, labels[role]);
       setStatus(await env.engine.status());
+    } catch {
+      // The page went away while the user was picking, as when it reloads: nothing was picked.
+    } finally {
+      dispatch({ type: "pickEnd" });
       // A role picked for the first time gets its swatch once the controls have drawn again.
       setTimeout(() => (triggers.current[role] ?? triggers.current.slot)?.focus());
     }
@@ -227,6 +232,8 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
   const editing = state.panel.kind === "edit" ? state.panel.role : null;
   const gone = !!status && !!editing && !shownRoles.includes(editing);
   useEffect(() => { if (gone) dispatch({ type: "close" }); }, [gone]);
+
+  const cancelPick = () => void Promise.resolve(env.engine.cancelPick()).catch(() => {});
 
   async function clearPicks() { setStatus(await env.engine.clearPicks()); }
 
@@ -241,8 +248,9 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
     const typing = el.matches("input, textarea, select, [contenteditable]");
     if (event.key === "Escape") {
       event.preventDefault();
-      // Escape closes the open panel, then tucks the controls away on the page.
-      if (state.panel.kind !== "none") closePanel();
+      // Escape ends a pick, closes the open panel, then tucks the controls away on the page.
+      if (state.mode === "picking") cancelPick();
+      else if (state.panel.kind !== "none") closePanel();
       else if (host && !typing) setCollapsed((c) => !c);
       else (el as HTMLElement).blur();
       event.stopPropagation();
@@ -273,7 +281,8 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
   const pageLayout = useRef<Layout>(start.layout === "window" ? "strip" : start.layout);
   if (layout !== "window") pageLayout.current = layout;
   const view: Layout = !host ? "window" : pageLayout.current === "rail" && roomy ? "rail" : "strip";
-  const hidden = !!host && (!visible || state.mode === "picking");
+  const picking = state.mode === "picking";
+  const hidden = !!host && (!visible || picking);
   const open = (next: Panel) => dispatch({ type: "open", panel: next });
 
   const notices = (
@@ -334,19 +343,24 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
     return (
       <View.Provider value="window">
         <div ref={root} tabIndex={-1} className="root in-window" onKeyDown={onKeyDown}>
-          <div className="win-tools" role="toolbar" aria-label="Hexmix">
+          <div className="win-tools" role="toolbar" aria-label="Hexmix" inert={picking}>
             {tools}
             <span className="grow" />
             {settingsButton}
             {panel.kind === "settings" && settingsPanel}
           </div>
-          {notices}
-          <div className="win-head">
+          {picking ? (
+            <div className="notice picking" role="status">
+              <p>Click an element on the page.</p>
+              <button className="toggle" autoFocus onClick={cancelPick}>Cancel</button>
+            </div>
+          ) : notices}
+          <div className="win-head" inert={picking}>
             <div className="win-name"><span>{name.label}</span>{name.count && <span className="count">{name.count}</span>}</div>
             <IconButton label="Previous palette" shortcut="←" onClick={() => step(-1)}><ChevronLeft /></IconButton>
             <IconButton label="Next palette" shortcut="→" onClick={() => step(1)}><ChevronRight /></IconButton>
           </div>
-          <div className="win-roles">
+          <div className="win-roles" inert={picking}>
             {shownRoles.map((role) => (
               <button
                 key={role}
@@ -368,7 +382,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
               </button>
             )}
           </div>
-          <div className="win-view">
+          <div className="win-view" inert={picking}>
             {panel.kind === "edit" ? editPanel : panel.kind === "fonts" ? fontsPanel : panel.kind === "save" ? savePanel : browsePanel}
           </div>
         </div>

@@ -12,7 +12,7 @@
 // | idle      | lock(role)      |                      | role toggles in locked                          |
 // | idle      | compareStart    |                      | mode = comparing (page shows original colors)   |
 // | comparing | compareEnd      |                      | mode = idle                                     |
-// | idle      | pickStart(role) |                      | mode = picking; dock hidden; panel kept         |
+// | idle      | pickStart(role) |                      | mode = picking; panel kept; dock hidden, window inert |
 // | picking   | pickEnd         |                      | mode = idle                                     |
 //
 // What the page shows is derived, never stored: original colors while comparing, otherwise the

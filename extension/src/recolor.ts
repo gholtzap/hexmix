@@ -1974,6 +1974,9 @@ async function pictureColorAt(el: Element, x: number, y: number) {
   }
 }
 
+/** Ends a pick from outside the page, as Hexmix's own window does. */
+const cancelPick = () => picking?.();
+
 /** Lets the user click an element to give its color family a role. Resolves true once picked, false if cancelled. */
 function pick(role: Role, label: string): Promise<boolean> {
   picking?.();
@@ -2151,4 +2154,4 @@ declare global {
   interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
 }
 
-window.__hexmix ??= { apply, reset, rescan, pick, mark, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };
+window.__hexmix ??= { apply, reset, rescan, pick, cancelPick, mark, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };

@@ -28,7 +28,16 @@ const engine: Engine = {
   reset: () => call("reset"),
   rescan: (palette) => call("rescan", palette),
   status: () => call("status"),
-  pick: (role, label) => call("pick", role, label),
+  // The click happens in the page, so its window comes forward for it and this one comes back after.
+  async pick(role, label) {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    try { return await call<boolean>("pick", role, label); } finally {
+      const own = await chrome.windows.getCurrent();
+      await chrome.windows.update(own.id, { focused: true });
+    }
+  },
+  cancelPick: () => call("cancelPick"),
   mark: (role) => call<number>("mark", role).catch(() => 0),
   clearPicks: () => call("clearPicks"),
   exportCSS: () => call("exportCSS"),

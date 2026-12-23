@@ -1,10 +1,22 @@
 // Content script: adds the Hexmix dock to the page. It lives in the browser's top layer inside a
 // shadow root, so page styles and stacking can't reach it, and the engine skips it.
+import { Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { readStart } from "./layout.ts";
 import { Dock, type Engine, type Env } from "./dock/Dock.tsx";
 import { pageFrames } from "./dock/applier.ts";
 import { styles } from "./dock/styles.ts";
+
+/**
+ * If the controls fail, the page gets its own colors back and they go away. This happens when Chrome
+ * updates the extension while the dock is open: the dock on the page can no longer reach it.
+ */
+class Recover extends Component<{ children: ReactNode; onError: () => void }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.onError(); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
 
 const hostStyle = [
   "all:initial", "position:fixed", "inset:auto 0 0 0", "width:100%", "height:0", "margin:0", "padding:0", "border:0",
@@ -32,7 +44,12 @@ async function mount() {
     host.remove();
     delete (window as unknown as { __hexmixDock?: unknown }).__hexmixDock;
   };
-  root.render(<Dock env={env} start={start} onClose={close} />);
+  const recover = () => {
+    // React is still handling the failure, so the dock goes once it has finished.
+    setTimeout(close);
+    void Promise.resolve(env.engine.setFonts(null)).then(() => env.engine.reset()).catch(() => {});
+  };
+  root.render(<Recover onError={recover}><Dock env={env} start={start} onClose={close} /></Recover>);
 }
 
 if (!(window as unknown as { __hexmixDock?: unknown }).__hexmixDock) {

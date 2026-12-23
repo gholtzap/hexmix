@@ -1088,7 +1088,7 @@ try {
   assert.match(await (await serviceWorker(context)).evaluate(id => chrome.action.getPopup({tabId: id}), blockedId), /blocked\.html$/);
   const message = await context.newPage();
   await message.goto(`chrome-extension://${id}/blocked.html`);
-  assert.equal(await message.locator('p').innerText(), 'Chrome doesn’t allow extensions on this page.');
+  assert.equal(await message.locator('p').innerText(), 'Hexmix can’t recolor this page.');
   await message.close();
 
   // Pictures: SVG files, flat graphics, responsive sources, CSS pictures, sprites, embedded
