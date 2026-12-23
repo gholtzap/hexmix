@@ -934,10 +934,10 @@ const formats: { id: Format; label: string; file: string; mime: string }[] = [
 ];
 
 function exportText(format: Format, look: SiteLook, pageCSS: string) {
-  const heading: FontName = look.fonts?.heading ?? "System", body: FontName = look.fonts?.body ?? "System";
+  const { heading, body } = look.fonts ?? {};
   if (format === "page") return pageCSS;
   if (format === "prompt") return themePrompt({ colors: look.palette, fonts: { heading, body }, elements: [] });
-  return paletteExport(format, look.palette, fonts[heading], fonts[body]);
+  return paletteExport(format, look.palette, heading && fonts[heading], body && fonts[body]);
 }
 
 async function copyText(text: string) {

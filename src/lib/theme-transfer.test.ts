@@ -50,3 +50,9 @@ test('CSS comments cannot replace active palette tokens or font settings',()=>{
  assert.deepEqual(parsed.colors,initialPalette);
  assert.deepEqual(parsed.fonts,{heading:'Inter',body:'Lora'});
 });
+test('AI prompt keeps the current fonts when no font was chosen',()=>{
+ const prompt=themePrompt({...theme,fonts:{body:'Lora'},elements:[]});
+ assert(prompt.includes('Heading font: keep the current font'));assert(prompt.includes('Body font: Lora'));
+ assert(!prompt.includes('--font-heading'));assert(prompt.includes('--font-body'));
+ assert(themePrompt({...theme,fonts:{heading:'System',body:'System'},elements:[]}).includes('--font-heading: '+fonts.System));
+});

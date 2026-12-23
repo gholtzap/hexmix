@@ -15,3 +15,7 @@ export function presetForTheme(preset: SavedPalette, dark: boolean): SavedPalett
   if (!preset.id.startsWith("sanzo-wada-")) return preset;
   return { ...preset, colors: paletteForMode(preset.colors, dark ? "dark" : "light") };
 }
+/** A theme filter shows presets in that theme. Without one, they follow the current page. */
+export function presetsForTheme(mode: string, dark: boolean): SavedPalette[] {
+  return presets.map(item => presetForTheme(item, mode ? mode === "dark" : dark));
+}

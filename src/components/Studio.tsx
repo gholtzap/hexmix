@@ -68,7 +68,7 @@ import {
   type PaletteExportFormat,
   type Role,
 } from "@/lib/palette";
-import { fonts, type FontName } from "@/lib/fonts";
+import { chosenFont, fonts, type FontName } from "@/lib/fonts";
 import { isElementSelection, isElementRole, maxElementRoles, maxElementRolesLength, readElementRoles, setElementRoles, type ElementRole, type ElementSelection } from "@/lib/element-roles";
 
 const loadColorToolbar = () => import("./ColorToolbar");
@@ -632,7 +632,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   function download() {
     const format = paletteExportFormats[exportFormat];
     const url = URL.createObjectURL(
-      new Blob([paletteExport(exportFormat, palette, fonts[heading], fonts[body])], {
+      new Blob([exportText()], {
         type: format.mime,
       }),
     );
@@ -670,6 +670,10 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     apply(pasteUndo.colors, pasteUndo.fonts); setElementRolesState(pasteUndo.elements); setPasteUndo(null); setNotice("Previous theme restored.");
   }
   function openExport() { setManualCopy(null); setPanel(null); setExportOpen(true); }
+  function exportText() {
+    const headingFont = chosenFont(heading), bodyFont = chosenFont(body);
+    return paletteExport(exportFormat, palette, headingFont && fonts[headingFont], bodyFont && fonts[bodyFont]);
+  }
   function reset() { apply(defaultPalette, { heading: "System", body: "System" }); }
   function hideToolbar() {
     setPanel(null); setCollapsed(true);
@@ -770,7 +774,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                 onChange={(event) => setHeading(event.target.value as FontName)}
               >
                 {Object.keys(fonts).map((font) => (
-                  <option key={font}>{font}</option>
+                  <option key={font} value={font}>{font === "System" ? "Default" : font}</option>
                 ))}
               </select>
               <label htmlFor="body-font">Body</label>
@@ -780,7 +784,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                 onChange={(event) => setBody(event.target.value as FontName)}
               >
                 {Object.keys(fonts).map((font) => (
-                  <option key={font}>{font}</option>
+                  <option key={font} value={font}>{font === "System" ? "Default" : font}</option>
                 ))}
               </select>
             </section>
@@ -795,7 +799,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
               <IconButton className="icon-button" aria-label="Copy palette" onClick={()=>void copy(copyPalette(palette), "Palette copied.")}><Copy size={17}/></IconButton>
               <IconButton className="icon-button" aria-label="Paste palette or theme" onClick={()=>void pasteClipboard()}><ClipboardPaste size={17}/></IconButton>
               <IconButton className="icon-button" aria-label="Copy theme and settings" onClick={()=>void copy(copyTheme(currentTheme()), "Theme copied.")}><FileJson size={17}/></IconButton>
-              <IconButton className="icon-button" aria-label="Copy for AI" onClick={()=>void copy(themePrompt(currentTheme()), "AI prompt copied.")}><Sparkles size={17}/></IconButton>
+              <IconButton className="icon-button" aria-label="Copy for AI" onClick={()=>void copy(themePrompt({ ...currentTheme(), fonts: { heading: chosenFont(heading), body: chosenFont(body) } }), "AI prompt copied.")}><Sparkles size={17}/></IconButton>
               <IconButton className="icon-button" aria-label="Undo paste" disabled={!pasteUndo} onClick={undoPaste}><Undo2 size={17}/></IconButton>
             </div>
             <div className="toolbar-actions">
@@ -915,7 +919,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                     <DropdownMenuItem onSelect={()=>void copy(copyPalette(palette), "Palette copied.")}><Copy aria-hidden="true" />Copy palette</DropdownMenuItem>
                     <DropdownMenuItem aria-label="Paste palette or theme" onSelect={()=>void pasteClipboard()}><ClipboardPaste aria-hidden="true" />Paste</DropdownMenuItem>
                     <DropdownMenuItem aria-label="Copy theme and settings" onSelect={()=>void copy(copyTheme(currentTheme()), "Theme copied.")}><FileJson aria-hidden="true" />Copy theme</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={()=>void copy(themePrompt(currentTheme()), "AI prompt copied.")}><Sparkles aria-hidden="true" />Copy for AI</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={()=>void copy(themePrompt({ ...currentTheme(), fonts: { heading: chosenFont(heading), body: chosenFont(body) } }), "AI prompt copied.")}><Sparkles aria-hidden="true" />Copy for AI</DropdownMenuItem>
                   </DropdownMenuGroup>
                   {pasteUndo && <DropdownMenuItem onSelect={undoPaste}><Undo2 aria-hidden="true" />Undo paste</DropdownMenuItem>}
                   <DropdownMenuItem aria-label="Export palette" onSelect={openExport}><ArrowDownToLine aria-hidden="true" />Export</DropdownMenuItem>
@@ -978,10 +982,10 @@ export default function Studio({ children, preview = "/preview/index.html", defa
             </select>
           </label>
           {exportFormat === "tailwind" && <p className="export-help">Add this block to your Tailwind 4 stylesheet.</p>}
-          <pre role="region" tabIndex={0} aria-label={`${paletteExportFormats[exportFormat].label} export`}><code>{paletteExport(exportFormat, palette, fonts[heading], fonts[body])}</code></pre>
+          <pre role="region" tabIndex={0} aria-label={`${paletteExportFormats[exportFormat].label} export`}><code>{exportText()}</code></pre>
           </>}
           {manualCopy === null && <div className="dialog-actions">
-            <IconButton className="icon-button" aria-label={`Copy ${paletteExportFormats[exportFormat].label}`} onClick={()=>void copy(paletteExport(exportFormat,palette,fonts[heading],fonts[body]),`${paletteExportFormats[exportFormat].label} copied.`)}><Copy size={18}/></IconButton>
+            <IconButton className="icon-button" aria-label={`Copy ${paletteExportFormats[exportFormat].label}`} onClick={()=>void copy(exportText(),`${paletteExportFormats[exportFormat].label} copied.`)}><Copy size={18}/></IconButton>
             <IconButton className="icon-button" aria-label={`Download ${paletteExportFormats[exportFormat].label}`} onClick={download}><ArrowDownToLine size={18}/></IconButton>
           </div>}
         </div>

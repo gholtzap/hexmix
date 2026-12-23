@@ -1,4 +1,4 @@
-import { presets, presetForTheme } from "./palette-presets.ts";
+import { presets, presetForTheme, presetsForTheme } from "./palette-presets.ts";
 import { createHash } from "node:crypto";
 import { sanzoCombinations } from "./sanzo-wada.ts";
 import { test } from "node:test";
@@ -136,4 +136,15 @@ test("theme adaptation keeps other presets and stored palettes unchanged", () =>
   assert.equal(presetForTheme(standard, true), standard);
   const stored = {id: "saved-sanzo", name: "Saved colors", colors: { ...initialPalette, background: "#de4500" }};
   assert.deepEqual(restorePalettes([stored]), [stored]);
+});
+
+test("the theme filter offers every adaptable preset in the chosen theme", () => {
+  const count = (mode: string, dark: boolean) => presetsForTheme(mode, dark).filter(item => matchesPalette(item, { query: "", color: "", mode, style: "" })).length;
+  for (const mode of ["light", "dark"]) {
+    assert.equal(count(mode, true), count(mode, false));
+    assert.ok(count(mode, true) > 348);
+  }
+  assert.equal(presetsForTheme("", true).length, presets.length);
+  assert.ok(presetsForTheme("", true).filter(item => isDarkPalette(item.colors)).length > 348);
+  assert.ok(presetsForTheme("", false).filter(item => !isDarkPalette(item.colors)).length > 348);
 });
