@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import {workspaceViews} from "@/lib/workspace-views";
 const views=Object.keys(workspaceViews);
 const palette = { text: "#ededed", background: "#0f0f0f", primary: "#ffffff", secondary: "#212121", accent: "#afafaf" };
-export const metadata = { title: "Pebble dashboard · Color editor" };
+export const metadata = { title: "AI Chatbot — Color preview" };
 export const dynamicParams = false;
 export function generateStaticParams() {
   return [{ view: [] }, ...views.map(view => ({ view: [view] }))];

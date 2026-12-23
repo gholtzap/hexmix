@@ -22,6 +22,7 @@
     "test:contrast": "node scripts/check-surface-contrast.mts",
     "test:site-switcher": "node scripts/check-site-switcher.mts",
     "test:preview-routes": "node scripts/check-preview-routes.mts",
+    "test:preview-problems": "node scripts/check-preview-problems.mts",
     "test:orvian-colors": "node scripts/check-orvian-subpages.mts",
     "test:nuvexa-copy": "node scripts/check-nuvexa-copy.mts",
     "test:pages": "node scripts/check-pages.mts",
@@ -59,6 +60,7 @@
     "build:extension": "bun build extension/src/recolor.ts extension/src/dock.tsx extension/src/access.tsx extension/src/background.ts extension/src/keep.ts extension/src/panel.tsx extension/src/relay.ts --outdir extension/dist --format iife --minify --define process.env.NODE_ENV='\"production\"' && node scripts/copy-extension-fonts.mts",
     "typecheck:extension": "bun check --no-script -p tsconfig.extension.json",
     "test:extension": "npm run build:extension && node scripts/check-extension.mts",
+    "test:extension:window": "npm run build:extension && node scripts/check-extension-window.mts",
     "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts",
     "package:extension": "node scripts/package-extension.mts",
     "store-images:extension": "npm run build:extension && node scripts/capture-store-images.mts"

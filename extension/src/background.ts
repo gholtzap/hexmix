@@ -11,11 +11,27 @@ const readLayout = async (): Promise<Layout> => {
   return layout === "rail" || layout === "strip" ? layout : "window";
 };
 
+const turns = new Map<string, Promise<unknown>>();
+/**
+ * Runs work that shares a key one at a time, in the order it was asked for. Each tab's opening and
+ * moving has its own key, so a second click on the icon finds what the first one opened. Placing
+ * windows ("windows") and the record of them ("panels") are shared by every tab.
+ */
+function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const turn = (turns.get(key) ?? Promise.resolve()).then(work, work);
+  const settled = turn.catch(() => {}).then(() => { if (turns.get(key) === settled) turns.delete(key); });
+  turns.set(key, settled);
+  return turn;
+}
+
 type Bounds = { left: number; top: number; width: number; height: number };
 /**
  * Hexmix's own window for a tab. `browser` is the browser window it sits beside; `restore` is that
  * window's place before it was narrowed to make room, and `narrowed` its place after. `keep` means
  * the window is closing because the controls are moving onto the page, so the colors stay.
+ *
+ * Tabs of one browser window share the room made beside it: the first Hexmix window narrows the
+ * browser, later ones open in the same place, and the last one to close gives the width back.
  */
 type PanelWindow = { windowId: number; browser: number; restore: (Bounds & { maximized: boolean }) | null; narrowed: Bounds | null; keep?: boolean };
 const panelWidth = 336, panelGap = 8, minBrowserWidth = 560;
@@ -25,11 +41,11 @@ const panelURL = (tabId: number, origin: string) => chrome.runtime.getURL(`panel
 async function panelWindows(): Promise<Record<string, PanelWindow>> {
   return (await chrome.storage.session.get("panels")).panels ?? {};
 }
-async function setPanelWindow(tabId: number, value: PanelWindow | null) {
+const setPanelWindow = (tabId: number, value: PanelWindow | null) => inTurn("panels", async () => {
   const all = await panelWindows();
   if (value) all[tabId] = value; else delete all[tabId];
   await chrome.storage.session.set({ panels: all });
-}
+});
 async function panelByWindow(windowId: number): Promise<[tabId: number, panel: PanelWindow] | null> {
   const entry = Object.entries(await panelWindows()).find(([, panel]) => panel.windowId === windowId);
   return entry ? [Number(entry[0]), entry[1]] : null;
@@ -38,20 +54,33 @@ async function panelByWindow(windowId: number): Promise<[tabId: number, panel: P
 const probe = async (tabId: number) => {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
-    func: () => ({ engine: !!(window as any).__hexmix, dock: !!(window as any).__hexmixDock, relay: !!(window as any).__hexmixRelay, origin: location.origin }),
+    func: () => ({ engine: !!(window as any).__hexmix, dock: !!(window as any).__hexmixDock, relay: !!(window as any).__hexmixRelay, html: document.documentElement instanceof HTMLElement, origin: location.origin }),
   });
-  return result.result as { engine: boolean; dock: boolean; relay: boolean; origin: string };
+  return result.result as { engine: boolean; dock: boolean; relay: boolean; html: boolean; origin: string };
 };
 
 /** Opens Hexmix's own window beside the tab's browser window, narrowing that window to make room. */
 async function openPanel(tabId: number, origin: string) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/relay.js"] });
+  await inTurn("windows", () => placePanel(tabId, origin));
+}
+
+/** Whether the browser window is still where Hexmix put it. One the user has since moved or resized is left as they put it. */
+const stillNarrowed = (browser: { state: string } & Bounds, panel: PanelWindow) =>
+  !!panel.restore && !!panel.narrowed && browser.state === "normal" && browser.left === panel.narrowed.left && browser.width === panel.narrowed.width;
+
+async function placePanel(tabId: number, origin: string) {
   const tab = await chrome.tabs.get(tabId);
   const browser = await chrome.windows.get(tab.windowId);
   const url = panelURL(tabId, origin);
   let restore: PanelWindow["restore"] = null, narrowed: Bounds | null = null;
   let created: { id: number } | null = null;
-  if ((browser.state === "normal" || browser.state === "maximized") && browser.width - panelWidth - panelGap >= minBrowserWidth) {
+  const neighbor = Object.values(await panelWindows()).find((panel) => panel.browser === browser.id && stillNarrowed(browser, panel));
+  if (neighbor?.narrowed) {
+    const { left, top, width, height } = neighbor.narrowed;
+    created = await chrome.windows.create({ url, type: "popup", focused: true, left: left + width + panelGap, top, width: panelWidth, height }).catch(() => null);
+    ({ restore, narrowed } = neighbor);
+  } else if ((browser.state === "normal" || browser.state === "maximized") && browser.width - panelWidth - panelGap >= minBrowserWidth) {
     const before = { left: browser.left, top: browser.top, width: browser.width, height: browser.height, maximized: browser.state === "maximized" };
     const beside = { left: before.left, top: before.top, width: before.width - panelWidth - panelGap, height: before.height };
     try {
@@ -80,19 +109,20 @@ async function closePanel(tabId: number, keep: boolean) {
 }
 
 // When the window closes, the page gets its own colors back and the browser window its width.
-chrome.windows.onRemoved.addListener(async (windowId: number) => {
+chrome.windows.onRemoved.addListener((windowId: number) => { void inTurn("windows", () => panelClosed(windowId)); });
+
+async function panelClosed(windowId: number) {
   const found = await panelByWindow(windowId);
   if (!found) return;
   const [tabId, panel] = found;
   await setPanelWindow(tabId, null);
   if (!panel.keep) await run(tabId, undefined, [["setFonts", [null]], ["reset", []]]).catch(() => {});
-  if (!panel.restore || !panel.narrowed) return;
   const browser = await chrome.windows.get(panel.browser).catch(() => null);
-  // A window the user has since moved or resized is left as they put it.
-  if (!browser || browser.state !== "normal" || browser.left !== panel.narrowed.left || browser.width !== panel.narrowed.width) return;
+  if (!browser || !panel.restore || !stillNarrowed(browser, panel)) return;
+  if (Object.values(await panelWindows()).some((other) => other.browser === panel.browser && stillNarrowed(browser, other))) return;
   const { maximized, ...bounds } = panel.restore;
   await chrome.windows.update(panel.browser, maximized ? { state: "maximized" } : bounds).catch(() => {});
-});
+}
 
 chrome.tabs.onRemoved.addListener((tabId: number) => { void closePanel(tabId, false); });
 
@@ -100,10 +130,11 @@ chrome.tabs.onRemoved.addListener((tabId: number) => { void closePanel(tabId, fa
  * Opens Hexmix on the tab in the chosen layout: its own window, or the dock on the page. If Hexmix
  * is already open there, shows or hides the dock, or brings the window forward.
  */
-async function toggleDock(tabId: number) {
+const toggleDock = (tabId: number) => inTurn(`tab:${tabId}`, async () => {
   try {
     if (await panelByTab(tabId)) return;
     const page = await probe(tabId);
+    if (!page.html) throw new Error("Not a web page");
     if (page.dock) {
       await chrome.scripting.executeScript({ target: { tabId }, func: () => (window as any).__hexmixDock.toggle() });
       return;
@@ -113,11 +144,12 @@ async function toggleDock(tabId: number) {
     if (!page.engine) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/recolor.js"] });
     await show(tabId, page.origin, await readLayout());
   } catch {
-    // Chrome doesn't let extensions run on its own pages, the Web Store or some file URLs.
+    // Chrome doesn't let extensions run on its own pages, the Web Store or some file URLs, and a
+    // picture opened by itself has no page to recolor.
     await chrome.action.setPopup({ tabId, popup: blockedPopup });
     await chrome.action.openPopup?.().catch(() => {});
   }
-}
+});
 
 /** Shows the controls for a tab that has the engine. A full-screen browser has no room beside it, so the dock goes on the page. */
 async function show(tabId: number, origin: string, layout: Layout) {
@@ -134,7 +166,7 @@ async function panelByTab(tabId: number) {
 }
 
 /** Moves the controls between the page and Hexmix's own window after the layout changes, keeping the page's colors. */
-async function move(tabId: number, layout: Layout) {
+const move = (tabId: number, layout: Layout) => inTurn(`tab:${tabId}`, async () => {
   const page = await probe(tabId);
   if (layout === "window") {
     if (page.dock) await chrome.scripting.executeScript({ target: { tabId }, func: () => (window as any).__hexmixDock.detach() });
@@ -143,7 +175,7 @@ async function move(tabId: number, layout: Layout) {
     await closePanel(tabId, true);
     if (!page.dock) await chrome.scripting.executeScript({ target: { tabId }, files: ["dist/dock.js"] });
   }
-}
+});
 
 // A page that loads in a tab with a Hexmix window gets the engine again, and the window starts over
 // for the new page. Without permission for the new page, the window closes.

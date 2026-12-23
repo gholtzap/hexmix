@@ -122,6 +122,15 @@ function elementPanelPosition(selection: ElementSelection, frame: HTMLIFrameElem
   return { left: Math.max(edge, Math.min(x, innerWidth - width - edge)), top: Math.max(edge, Math.min(y, innerHeight - height - edge)) };
 }
 
+/** Whether the previewed site has no page at the frame's address. */
+function frameIsMissing(frame: HTMLIFrameElement | null) {
+  const page = frame?.contentDocument;
+  if (!page) return false;
+  const [load] = frame.contentWindow?.performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  // Safari doesn't report the status, so the plain-text answer and Next's own page count too.
+  return load?.responseStatus === 404 || page.contentType === "text/plain" || Boolean(page.querySelector(".route-recovery"));
+}
+
 function swatchHex(color: string) {
   const srgb = color.startsWith("color(srgb ");
   const channels = color.match(/\d*\.?\d+(?:e[+-]?\d+)?/gi)?.slice(0, 3).map(value => srgb ? Number(value) * 255 : Number(value));
@@ -203,15 +212,22 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   const [toolbarHeight, setToolbarHeight] = useState(0);
   const [showCapture, setShowCapture] = useState(false);
   const [readyPreview, setReadyPreview] = useState<string | null>(null);
+  const [missingPreview, setMissingPreview] = useState<string | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [slowPreview, setSlowPreview] = useState(false);
-  const loadingPreview = !children && !showCapture && readyPreview !== preview;
+  const previewMissing = !children && !showCapture && missingPreview === preview;
+  const loadingPreview = !children && !showCapture && !previewMissing && readyPreview !== preview;
   useEffect(() => {
     setSlowPreview(false);
     if (!loadingPreview) return;
     const timer = setTimeout(() => setSlowPreview(true), 15000);
     return () => clearTimeout(timer);
   }, [loadingPreview, preview, previewAttempt]);
+  // A frame in the page's first HTML can finish loading before React listens for it.
+  useEffect(() => {
+    const page = frame.current?.contentDocument;
+    if (page?.readyState === "complete" && page.URL !== "about:blank" && frameIsMissing(frame.current)) setMissingPreview(preview);
+  }, [preview, previewAttempt]);
   const [frameLoaded, setFrameLoaded] = useState(0);
   const [siteSwitcherPosition, setSiteSwitcherPosition] = useState<CSSProperties | null>(null);
   const previewId = capture?.id ?? (preview.startsWith("/dashboard-previews/infrastructure") ? "infrastructure" : preview.startsWith("/dashboard-previews/workspace") ? "workspace" : null);
@@ -421,6 +437,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         return;
       }
       if (event.source !== frame.current?.contentWindow || event.origin !== new URL(preview, window.location.origin).origin) return;
+      if (event.data?.type === "preview-missing") setMissingPreview(preview);
       if (event.data?.type === "color-editor-ready") updateFrame();
       if (event.data?.type === "hexmix-inspector-ready") updateInspector();
       if (event.data?.type === "hexmix-inspect-exit") { setInspecting(false); setRoleMap(false); setSelection(null); }
@@ -710,8 +727,12 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         aria-busy={loadingPreview}
         style={{ visibility: capture && readyPreview !== preview ? "hidden" : "visible" }}
         sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-downloads"
-        onLoad={() => { updateFrame(); updateSiteSwitcherPosition(); setFrameLoaded(count => count + 1); if (!capture) setReadyPreview(preview); }}
+        onLoad={() => { setMissingPreview(frameIsMissing(frame.current) ? preview : null); updateFrame(); updateSiteSwitcherPosition(); setFrameLoaded(count => count + 1); if (!capture) setReadyPreview(preview); }}
       />}
+      {previewMissing && <div className="preview-loading" role="status" style={{background:palette.background,color:surfaceForegrounds(palette).background}}>
+        <span>This page doesn’t exist.</span>
+        {capturePreview && <Link href={previewHref(capturePreview.path,palette,heading,body,elementRoles)}>Open the {capturePreview.name} homepage</Link>}
+      </div>}
       {loadingPreview && <div className="preview-loading" role="status" aria-label="Page preview loading" style={{background:palette.background,color:surfaceForegrounds(palette).background}}>
         <LoaderCircle className="preview-loading-spinner" size={24} aria-hidden="true"/>
         <span>{slowPreview ? "The preview is taking longer to load." : "Loading preview"}</span>

@@ -253,6 +253,14 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
 .in-window .browse > :not(.grid) { flex: none; }
 .in-window .notice { flex: none; margin: 8px 8px 0; background: var(--well); }
 
+.in-window [inert] { opacity: 0.4; }
+.in-window .picking { justify-content: space-between; padding: 4px 8px 4px 12px; }
+
+/* Short windows, as at a high page zoom: the editor scrolls instead of running off the top. */
+@media (max-height: 520px) {
+  .strip .edit { max-height: calc(100vh - 92px); overflow-y: auto; scrollbar-width: thin; }
+}
+
 /* Narrow windows */
 @media (max-width: 640px) {
   .history, .tuck { display: none; }
