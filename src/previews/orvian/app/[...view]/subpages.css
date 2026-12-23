@@ -1,7 +1,7 @@
 .orvian-subpage{--orvian-line:color-mix(in srgb,var(--p-text,#d6d6d6) 16%,transparent);--orvian-text:var(--p-on-background,#d6d6d6);min-height:100vh;background:var(--p-background,#161010);color:var(--orvian-text);font-family:var(--font-geist),Arial,sans-serif}
 .orvian-subpage .orvian-frame{border-bottom:1px solid var(--orvian-line);padding:0 32px}
 .orvian-subpage .orvian-frame-inner{max-width:1260px;margin:auto;border-left:1px solid var(--orvian-line);border-right:1px solid var(--orvian-line)}
-.orvian-subpage h1,.orvian-subpage h2,.orvian-subpage h3{font-family:var(--font-exposure),Georgia,serif;font-weight:400;letter-spacing:-.055em}
+.orvian-subpage h1,.orvian-subpage h2,.orvian-subpage h3{font-family:var(--font-orvian-serif),Georgia,serif;font-weight:400;letter-spacing:-.055em}
 .orvian-subpage .orvian-blog-hero{min-height:298px;padding:72px 40px;text-align:center;background:radial-gradient(circle at center,color-mix(in srgb,var(--p-text,#d6d6d6) 24%,transparent) 1px,transparent 1.5px) center/21px 21px,radial-gradient(circle at 50% 44%,color-mix(in srgb,var(--p-primary,#e95863) 11%,transparent),transparent 36%),var(--p-background,#161010)}
 .orvian-subpage .orvian-blog-hero h1{font-size:clamp(3rem,5vw,4rem);line-height:1.1;margin:22px 0 0}
 .orvian-subpage .orvian-grid-wrap{padding:64px 40px}
@@ -24,7 +24,7 @@
 .orvian-subpage .orvian-document h2{font-size:32px;line-height:1.2;margin:0 0 20px;color:inherit}
 .orvian-subpage .orvian-document h3{font-size:24px;line-height:1.2;margin:32px 0 14px;color:inherit}
 .orvian-subpage .orvian-document p{margin:0 0 25px}
-.orvian-subpage .orvian-document blockquote{margin:36px 0;padding:20px 28px;border-left:3px solid var(--p-primary,#e95863);font:400 29px/1.35 var(--font-exposure),Georgia,serif}
+.orvian-subpage .orvian-document blockquote{margin:36px 0;padding:20px 28px;border-left:3px solid var(--p-primary,#e95863);font:400 29px/1.35 var(--font-orvian-serif),Georgia,serif}
 .orvian-subpage .orvian-back{color:var(--orvian-ink,#1d1d1d);text-decoration:underline}
 html[data-editor-palette="true"] .orvian-subpage{--orvian-paper:var(--p-secondary);--orvian-ink:var(--p-on-secondary)}
 @media(max-width:900px){.orvian-subpage .orvian-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.orvian-subpage .orvian-document-hero,.orvian-subpage .orvian-article-hero{padding-left:8%;padding-right:8%}.orvian-subpage .orvian-document{padding-left:8%;padding-right:8%}}
