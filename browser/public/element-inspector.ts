@@ -20,12 +20,12 @@
   outline.setAttribute("aria-hidden", "true");
   outline.dataset.hexmixInspectorOutline = "true";
   outline.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid var(--p-accent,#3578e5);border-radius:4px;background:color-mix(in srgb,var(--p-accent,#3578e5) 12%,transparent);display:none;box-sizing:border-box";
-  document.body.append(outline);
+  document.documentElement.append(outline);
   const mapLayer = document.createElement("div");
   mapLayer.dataset.hexmixRoleMap = "true";
   mapLayer.setAttribute("aria-hidden", "true");
   mapLayer.style.cssText = "position:fixed;inset:0;z-index:2147483646;pointer-events:none;display:none";
-  document.body.append(mapLayer);
+  document.documentElement.append(mapLayer);
   let mapProperties = new WeakMap<Element, Property>();
   let mapTimer = 0;
 

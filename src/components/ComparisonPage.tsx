@@ -51,6 +51,7 @@ export default function ComparisonPage() {
   }, [active]);
   const [panels, setPanels] = useLinkState("ComparisonPage.ComparisonPage.panels", { a: false, b: false });
   const input = useRef<HTMLInputElement>(null);
+  const lastNamed = useRef<Partial<Record<'a' | 'b', { palette: Palette; name: string }>>>({});
   const { saved, storageReady } = useSavedPalettes(setNotice);
   useEffect(() => {
     if (!storageReady || initialized.current) return;
@@ -92,7 +93,7 @@ export default function ComparisonPage() {
       if (data?.type === 'hexmix-comparison-toggle-theme') setValue(({ customA, customB, ...current }) => ({ ...current, mode: current.mode === 'light' ? 'dark' : 'light' }));
       if (data?.type === 'hexmix-comparison-panel' && typeof data.open === 'boolean') setPanels(current => ({ ...current, [side]: data.open }));
       if (data?.type === 'hexmix-comparison-options') setOptionsSide(side);
-      if (data?.type === 'hexmix-comparison-name' && typeof data.name === 'string' && data.name.trim() && data.name.length <= 80) setValue(current => ({ ...current, [side === 'a' ? 'nameA' : 'nameB']: data.name.trim() }));
+      if (data?.type === 'hexmix-comparison-name' && typeof data.name === 'string' && data.name.trim() && data.name.length <= 80 && isPalette(data.palette)) setValue(current => ({ ...current, [side]: data.palette, [side === 'a' ? 'customA' : 'customB']: true, [side === 'a' ? 'nameA' : 'nameB']: data.name.trim() }));
       if (data?.type === 'hexmix-comparison-preview') {
         if (data.preview === 'gallery') window.location.assign(previewHref('/', value[side === 'a' ? 'customA' : 'customB'] ? value[side] : paletteForMode(value[side], value.mode), value.heading, value.body, value.elements));
         else if (previewCatalog.some(item => item.id === data.preview)) setValue(current => ({ ...current, preview: data.preview }));
@@ -100,7 +101,11 @@ export default function ComparisonPage() {
       if (data?.type === 'hexmix-comparison-change' && isPalette(data.palette) && typeof data.heading === 'string' && Object.hasOwn(fonts, data.heading) && typeof data.body === 'string' && Object.hasOwn(fonts, data.body)) {
         setValue(current => {
           const display = current[side === 'a' ? 'customA' : 'customB'] ? current[side] : paletteForMode(current[side], current.mode);
-          return { ...current, ...(!samePalette(display, data.palette) ? { [side]: data.palette, [side === 'a' ? 'customA' : 'customB']: true } : {}), heading: data.heading, body: data.body, ...(Array.isArray(data.elements) && data.elements.length <= maxElementRoles && data.elements.every(isElementRole) && JSON.stringify(data.elements).length <= maxElementRolesLength ? { elements: data.elements } : {}) };
+          const nameKey = side === 'a' ? 'nameA' : 'nameB', unnamed = `Palette ${side.toUpperCase()}`;
+          const changed = !samePalette(display, data.palette);
+          if (changed && current[nameKey] !== unnamed) lastNamed.current[side] = { palette: display, name: current[nameKey] };
+          const named = lastNamed.current[side];
+          return { ...current, ...(changed ? { [side]: data.palette, [side === 'a' ? 'customA' : 'customB']: true, [nameKey]: named && samePalette(named.palette, data.palette) ? named.name : unnamed } : {}), heading: data.heading, body: data.body, ...(Array.isArray(data.elements) && data.elements.length <= maxElementRoles && data.elements.every(isElementRole) && JSON.stringify(data.elements).length <= maxElementRolesLength ? { elements: data.elements } : {}) };
         });
       }
     };

@@ -73,6 +73,16 @@ import { isElementSelection, isElementRole, maxElementRoles, maxElementRolesLeng
 
 const loadColorToolbar = () => import("./ColorToolbar");
 
+type FontPair = { heading: FontName; body: FontName };
+type FontStep = { index: number; before: FontPair; after: FontPair };
+function isFontPair(value: unknown): value is FontPair {
+  const pair = value as FontPair | null;
+  return typeof pair === "object" && pair !== null && typeof pair.heading === "string" && Object.hasOwn(fonts, pair.heading) && typeof pair.body === "string" && Object.hasOwn(fonts, pair.body);
+}
+function isFontStep(value: unknown): value is FontStep {
+  const step = value as FontStep | null;
+  return typeof step === "object" && step !== null && Number.isSafeInteger(step.index) && step.index > 0 && isFontPair(step.before) && isFontPair(step.after);
+}
 type StudioProps = { children?: (state: { palette: Palette; heading: FontName; body: FontName; elements: ElementRole[] }) => ReactNode; preview?: string; defaultPalette?: Palette; waitForPreview?: boolean; capture?: { id: string; name: string } };
 const siteLogoSelectors: Record<string, string> = {
   avenlo: '.nav__logo img',
@@ -113,8 +123,9 @@ function elementPanelPosition(selection: ElementSelection, frame: HTMLIFrameElem
 }
 
 function swatchHex(color: string) {
-  const channels = color.match(/\d+(\.\d+)?/g)?.slice(0, 3).map(Number);
-  if (!color.startsWith("rgb") || !channels || channels.length < 3) return color.toUpperCase();
+  const srgb = color.startsWith("color(srgb ");
+  const channels = color.match(/\d*\.?\d+(?:e[+-]?\d+)?/gi)?.slice(0, 3).map(value => srgb ? Number(value) * 255 : Number(value));
+  if (!color.startsWith("rgb") && !srgb || !channels || channels.length < 3) return color.toUpperCase();
   return "#" + channels.map(value => Math.round(value).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
@@ -142,6 +153,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   }, []);
   const [history, setHistory] = useLinkState<Palette[]>("Studio.Studio.history", () => [readPalette(query?.toString() ?? "") ?? defaultPalette], { validate: value => Array.isArray(value) && value.length > 0 && value.every(isPalette) });
   const [index, setIndex] = useLinkState("Studio.Studio.index", 0, { validate: value => Number.isSafeInteger(value) && Number(value) >= 0 });
+  const [fontSteps, setFontSteps] = useLinkState<FontStep[]>("Studio.Studio.fontSteps", [], { validate: value => Array.isArray(value) && value.every(isFontStep) });
   const [previewPalette, setPreviewPalette] = useState<Palette | null>(null);
   const { Component: ColorToolbar, error: colorLoadError, loading: colorLoading, request: requestColorToolbar } = useDeferredComponent(loadColorToolbar);
   const [colorToolbarMounted, setColorToolbarMounted] = useState(false);
@@ -509,14 +521,23 @@ export default function Studio({ children, preview = "/preview/index.html", defa
       frameDocument?.removeEventListener("keydown", onFrameKey);
     };
   }, [panel, activeColor, toolbarElement]);
-  function apply(next: Palette) {
+  function apply(next: Palette, nextFonts: FontPair = { heading, body }) {
     setPreviewPalette(null);
-    if (JSON.stringify(next) === JSON.stringify(history[index])) return;
+    const fontsChanged = nextFonts.heading !== heading || nextFonts.body !== body;
+    if (!fontsChanged && JSON.stringify(next) === JSON.stringify(history[index])) return;
     setHistory([...history.slice(0, index + 1), next]);
     setIndex(index + 1);
+    setFontSteps([...fontSteps.filter(step => step.index <= index), ...(fontsChanged ? [{ index: index + 1, before: { heading, body }, after: nextFonts }] : [])]);
+    setHeading(nextFonts.heading); setBody(nextFonts.body);
   }
-  function undoPalette() { if (index <= 0) return false; setPreviewPalette(null); setIndex(index - 1); return true; }
-  function redoPalette() { if (index >= history.length - 1) return false; setPreviewPalette(null); setIndex(index + 1); return true; }
+  function moveFonts(step: number, from: "before" | "after", to: "before" | "after") {
+    const change = fontSteps.find(item => item.index === step);
+    if (!change) return;
+    if (heading === change[from].heading) setHeading(change[to].heading);
+    if (body === change[from].body) setBody(change[to].body);
+  }
+  function undoPalette() { if (index <= 0) return false; setPreviewPalette(null); moveFonts(index, "after", "before"); setIndex(index - 1); return true; }
+  function redoPalette() { if (index >= history.length - 1) return false; setPreviewPalette(null); moveFonts(index + 1, "before", "after"); setIndex(index + 1); return true; }
   function randomize() {
     const next = randomPalette(isDarkPalette(palette));
     locked.forEach((role) => (next[role] = palette[role]));
@@ -640,18 +661,16 @@ export default function Studio({ children, preview = "/preview/index.html", defa
       setNotice("Theme already applied."); return;
     }
     setPasteUndo({colors:palette,fonts:{heading,body},elements:elementRoles});
-    apply(value.colors);
-    if (value.fonts?.heading) setHeading(value.fonts.heading);
-    if (value.fonts?.body) setBody(value.fonts.body);
+    apply(value.colors, { heading: value.fonts?.heading ?? heading, body: value.fonts?.body ?? body });
     if (value.elements) setElementRolesState(value.elements);
     setNotice("Theme pasted.");
   }
   function undoPaste() {
     if (!pasteUndo) return;
-    apply(pasteUndo.colors); setHeading(pasteUndo.fonts.heading); setBody(pasteUndo.fonts.body); setElementRolesState(pasteUndo.elements); setPasteUndo(null); setNotice("Previous theme restored.");
+    apply(pasteUndo.colors, pasteUndo.fonts); setElementRolesState(pasteUndo.elements); setPasteUndo(null); setNotice("Previous theme restored.");
   }
   function openExport() { setManualCopy(null); setPanel(null); setExportOpen(true); }
-  function reset() { apply(defaultPalette); setHeading("System"); setBody("System"); }
+  function reset() { apply(defaultPalette, { heading: "System", body: "System" }); }
   function hideToolbar() {
     setPanel(null); setCollapsed(true);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="Open color toolbar"]')?.focus());
@@ -843,8 +862,9 @@ export default function Studio({ children, preview = "/preview/index.html", defa
                   }
                 }}
                 onApply={(next, item) => {
-                  apply(comparisonToolbar ? paletteForMode(next, dark ? 'dark' : 'light') : next);
-                  if (comparisonToolbar && item) window.parent.postMessage({ type: 'hexmix-comparison-name', name: item.name }, window.location.origin);
+                  const colors = comparisonToolbar ? paletteForMode(next, dark ? 'dark' : 'light') : next;
+                  apply(colors);
+                  if (comparisonToolbar && item) window.parent.postMessage({ type: 'hexmix-comparison-name', name: item.name, palette: colors }, window.location.origin);
                 }}
                 onSave={(name) => save(palette, name)} onRename={rename}
                 onRemove={remove}
