@@ -6,7 +6,7 @@ html {
   --p-accent: #3c8b7e;
   --avenlo-visual: radial-gradient(ellipse at 24% 28%, var(--p-primary), transparent 58%), radial-gradient(ellipse at 75% 67%, var(--p-accent), transparent 54%), linear-gradient(135deg, var(--p-secondary), var(--p-background));
 }
-@font-face { font-family: "Tiempos Headline"; src: url('/fonts/tiempos-headline-regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Avenlo Serif"; src: url('/fonts/avenlo-serif-regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
 html, body { background: var(--p-background) !important; color: var(--p-text) !important; scroll-behavior: auto !important; }
 html body *:not(code):not(pre):not(kbd):not(samp) { font-family: system-ui, sans-serif !important; }
 html * { animation: none !important; transition-duration: 0s !important; }
@@ -45,7 +45,7 @@ html .phl__cell img { display: block !important; width: min(80%, 132px) !importa
 html .phl__cell { align-items: center; justify-content: center; }
 html main h1.avenlo-plain-heading { max-width: 920px; }
 html body[data-source-product] main h1.avenlo-plain-heading,
-html body[data-source-product] main h1.avenlo-plain-heading * { font-family: "Tiempos Headline", Georgia, serif !important; }
+html body[data-source-product] main h1.avenlo-plain-heading * { font-family: "Avenlo Serif", Georgia, serif !important; }
 html[data-editor-heading="true"] body[data-source-product] main h1.avenlo-plain-heading,
 html[data-editor-heading="true"] body[data-source-product] main h1.avenlo-plain-heading * { font-family: var(--p-heading-font) !important; }
 html main h1.avenlo-plain-heading :is(strong,em,mark,span[style*="color"]) { color: var(--p-accent) !important; background-image: none !important; -webkit-text-fill-color: currentColor !important; }

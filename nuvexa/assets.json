@@ -9,13 +9,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/searchIndex-Ts0NAu8aGNXq.json",
     "file": "assets/framerusercontent.com/sites/preview-site-1/searchIndex-Ts0NAu8aGNXq.json",
     "type": "application/json",
-    "bytes": 123665
+    "bytes": 123392
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/searchIndex-dWPSuyZlYm2j.json",
     "file": "assets/framerusercontent.com/sites/preview-site-1/searchIndex-dWPSuyZlYm2j.json",
     "type": "application/json",
-    "bytes": 123665
+    "bytes": 123392
   },
   {
     "request": "/assets/framerusercontent.com/assets/media-6c84651d9eb459.png",
@@ -48,28 +48,28 @@
     "bytes": 36076
   },
   {
-    "request": "/assets/framerusercontent.com/assets/51uD0ZxgbZbuzk7xKQCk7xXUj0.woff2",
-    "file": "assets/framerusercontent.com/assets/51uD0ZxgbZbuzk7xKQCk7xXUj0.woff2",
+    "request": "/assets/framerusercontent.com/assets/nuvexa-sans-regular.woff2",
+    "file": "assets/framerusercontent.com/assets/nuvexa-sans-regular.woff2",
     "type": "font/woff2",
-    "bytes": 73256
+    "bytes": 13960
   },
   {
-    "request": "/assets/framerusercontent.com/assets/QnASFyL2Zo8OqkKKD0wvPJpf8M.woff2",
-    "file": "assets/framerusercontent.com/assets/QnASFyL2Zo8OqkKKD0wvPJpf8M.woff2",
+    "request": "/assets/framerusercontent.com/assets/nuvexa-sans-semibold.woff2",
+    "file": "assets/framerusercontent.com/assets/nuvexa-sans-semibold.woff2",
     "type": "font/woff2",
-    "bytes": 73112
+    "bytes": 14008
   },
   {
-    "request": "/assets/framerusercontent.com/assets/a0IVEzKJ0vvMQGrMT6JTUiIBMw.woff2",
-    "file": "assets/framerusercontent.com/assets/a0IVEzKJ0vvMQGrMT6JTUiIBMw.woff2",
+    "request": "/assets/framerusercontent.com/assets/nuvexa-sans-wide-regular.woff2",
+    "file": "assets/framerusercontent.com/assets/nuvexa-sans-wide-regular.woff2",
     "type": "font/woff2",
-    "bytes": 74304
+    "bytes": 13924
   },
   {
-    "request": "/assets/framerusercontent.com/assets/rLboEo14sNc307L9j2lFG3wIxw.woff2",
-    "file": "assets/framerusercontent.com/assets/rLboEo14sNc307L9j2lFG3wIxw.woff2",
+    "request": "/assets/framerusercontent.com/assets/nuvexa-sans-wide-semibold.woff2",
+    "file": "assets/framerusercontent.com/assets/nuvexa-sans-wide-semibold.woff2",
     "type": "font/woff2",
-    "bytes": 74104
+    "bytes": 14052
   },
   {
     "request": "/assets/framerusercontent.com/assets/Y9k9QrlZAqio88Klkmbd8VoMQc.woff2",
@@ -90,10 +90,10 @@
     "bytes": 8896
   },
   {
-    "request": "/assets/framerusercontent.com/assets/y3uMMhDQbZqf6C8grZCXRw61eIE.woff2",
-    "file": "assets/framerusercontent.com/assets/y3uMMhDQbZqf6C8grZCXRw61eIE.woff2",
+    "request": "/assets/framerusercontent.com/assets/nuvexa-serif-regular.woff2",
+    "file": "assets/framerusercontent.com/assets/nuvexa-serif-regular.woff2",
     "type": "font/woff2",
-    "bytes": 61088
+    "bytes": 27100
   },
   {
     "request": "/assets/framerusercontent.com/assets/b6Y37FthZeALduNqHicBT6FutY.woff2",
@@ -699,13 +699,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/bkvsAuVwf.DeMUEoVJ.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/bkvsAuVwf.DeMUEoVJ.mjs",
     "type": "text/javascript",
-    "bytes": 2683
+    "bytes": 2670
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/pSe4afnD7.DMuIdiJc.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/pSe4afnD7.DMuIdiJc.mjs",
     "type": "text/javascript",
-    "bytes": 1911
+    "bytes": 1905
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/motion.C8_nZ3cE.mjs",
@@ -723,37 +723,37 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/relGVgRmj.C8w-RH2v.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/relGVgRmj.C8w-RH2v.mjs",
     "type": "text/javascript",
-    "bytes": 1653
+    "bytes": 1640
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/qk7CRy8Qy.D9Imkp4U.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/qk7CRy8Qy.D9Imkp4U.mjs",
     "type": "text/javascript",
-    "bytes": 1625
+    "bytes": 1612
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/Q18X5zB0X.BaPM5KF0.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/Q18X5zB0X.BaPM5KF0.mjs",
     "type": "text/javascript",
-    "bytes": 1233
+    "bytes": 1227
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/shared-lib.BuAFACG7.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/shared-lib.BuAFACG7.mjs",
     "type": "text/javascript",
-    "bytes": 4981
+    "bytes": 4968
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/UXFh_FAtP.wwtq7Ps4.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/UXFh_FAtP.wwtq7Ps4.mjs",
     "type": "text/javascript",
-    "bytes": 2685
+    "bytes": 2710
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/V6MPY1FDX.BPlW6hcb.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/V6MPY1FDX.BPlW6hcb.mjs",
     "type": "text/javascript",
-    "bytes": 1652
+    "bytes": 1639
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/tN3BJN8oj.VpFMmeTD.mjs",
@@ -765,13 +765,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/HHWrfBs1y.C-1KUsAT.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/HHWrfBs1y.C-1KUsAT.mjs",
     "type": "text/javascript",
-    "bytes": 8570
+    "bytes": 8564
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/qg1UHiVuw.Di5iUKhm.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/qg1UHiVuw.Di5iUKhm.mjs",
     "type": "text/javascript",
-    "bytes": 10025
+    "bytes": 10050
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/QQrSogPZ7.BB4Ews-J.mjs",
@@ -783,13 +783,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/MatchVisual.chxyf-Rp.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/MatchVisual.chxyf-Rp.mjs",
     "type": "text/javascript",
-    "bytes": 44020
+    "bytes": 43975
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/A38eGenZR_Mv8eQer8j5dgPfxVStOB8WeyB12oqvWm0.C29SM5EP.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/A38eGenZR_Mv8eQer8j5dgPfxVStOB8WeyB12oqvWm0.C29SM5EP.mjs",
     "type": "text/javascript",
-    "bytes": 141270
+    "bytes": 141263
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/CountUp.DljsGYqJ.mjs",
@@ -807,13 +807,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/SRmCE7bCe.CJ2MaE9i.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/SRmCE7bCe.CJ2MaE9i.mjs",
     "type": "text/javascript",
-    "bytes": 10678
+    "bytes": 10629
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/Z_qFYwSFd.BP4dXWUL.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/Z_qFYwSFd.BP4dXWUL.mjs",
     "type": "text/javascript",
-    "bytes": 36943
+    "bytes": 36870
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/qvldob5hP.lvG3Kp6K.mjs",
@@ -831,31 +831,31 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/StoryVideo.CCODeWM5.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/StoryVideo.CCODeWM5.mjs",
     "type": "text/javascript",
-    "bytes": 9466
+    "bytes": 9457
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/ayCat_xJZ.DNx_5s_0.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/ayCat_xJZ.DNx_5s_0.mjs",
     "type": "text/javascript",
-    "bytes": 3891
+    "bytes": 3818
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/UApSp1h90.F_sjrYom.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/UApSp1h90.F_sjrYom.mjs",
     "type": "text/javascript",
-    "bytes": 3895
+    "bytes": 3822
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/script_main.C2PaV-lR.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/script_main.C2PaV-lR.mjs",
     "type": "text/javascript",
-    "bytes": 125487
+    "bytes": 125500
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/WIvQe-LfmpQpYBnwAAnFDPq_Nb5C2G-YpGdHP9nWrm4.CToiNtmY.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/WIvQe-LfmpQpYBnwAAnFDPq_Nb5C2G-YpGdHP9nWrm4.CToiNtmY.mjs",
     "type": "text/javascript",
-    "bytes": 1717
+    "bytes": 1640
   },
   {
     "request": "/assets/framerusercontent.com/assets/media-ca33d49be67c24.mp4",
@@ -933,7 +933,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/augiA20Il-0.C6Aoen_T.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/augiA20Il-0.C6Aoen_T.mjs",
     "type": "text/javascript",
-    "bytes": 13236
+    "bytes": 13226
   },
   {
     "request": "/assets/framerusercontent.com/modules/JE7DeKJA08VvOWelBOQf/RafyoYKDRcuPTsvc0JPt/eRFhUpNKA.js",
@@ -951,7 +951,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/BFOGdZAli-0.CkR8LWuu.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/BFOGdZAli-0.CkR8LWuu.mjs",
     "type": "text/javascript",
-    "bytes": 13054
+    "bytes": 13052
   },
   {
     "request": "/assets/framerusercontent.com/modules/oVuuZaWN3GfcmZezYWeH/VOmSAVPl7hyXUI0I9ATV/qvldob5hP.js",
@@ -969,13 +969,13 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/IbTqbeVSagVZw98f8PO_0Nk6DhjWgoH0o7RA8v5zeTo.Cz-TySeh.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/IbTqbeVSagVZw98f8PO_0Nk6DhjWgoH0o7RA8v5zeTo.Cz-TySeh.mjs",
     "type": "text/javascript",
-    "bytes": 183395
+    "bytes": 183285
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/aFu1bwPOiDhG9Nl2GSLrmR8GTDfXHwLf4qCS4Mrn328.LNPp45Lw.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/aFu1bwPOiDhG9Nl2GSLrmR8GTDfXHwLf4qCS4Mrn328.LNPp45Lw.mjs",
     "type": "text/javascript",
-    "bytes": 206847
+    "bytes": 206721
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/NjAjcipAT2ISwYomQTILCVEyFYbcOtTgnVR3p0ISH-8.wFUEeHC7.mjs",
@@ -987,19 +987,19 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/ffORWhRjCwC2TZGgDlQIfxsUUtzQfH4miihf2e_tuu8.Cr4tcH3z.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/ffORWhRjCwC2TZGgDlQIfxsUUtzQfH4miihf2e_tuu8.Cr4tcH3z.mjs",
     "type": "text/javascript",
-    "bytes": 33207
+    "bytes": 33200
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/upxieAETP0z-6BkmADG6sdr1PYAYQ2osHA8LpW8cV8g.BTVVg37u.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/upxieAETP0z-6BkmADG6sdr1PYAYQ2osHA8LpW8cV8g.BTVVg37u.mjs",
     "type": "text/javascript",
-    "bytes": 54808
+    "bytes": 54415
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/EnW-uB1bBK7jol7IFRdVou8BrPly5hH-L6CjObsc6TI.DnVEU8ZC.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/EnW-uB1bBK7jol7IFRdVou8BrPly5hH-L6CjObsc6TI.DnVEU8ZC.mjs",
     "type": "text/javascript",
-    "bytes": 90077
+    "bytes": 90070
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/yVTnnBC3uNJR96b4byxikdx7Pp7FsU5T1WBp3xnCTT4.Bnip3kr9.mjs",
@@ -1011,7 +1011,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/TDmhUL03FpWtjCmll314mxvfr5XDejlpdtcXm2e4MaA.fGMqbQib.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/TDmhUL03FpWtjCmll314mxvfr5XDejlpdtcXm2e4MaA.fGMqbQib.mjs",
     "type": "text/javascript",
-    "bytes": 22023
+    "bytes": 21972
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/ueapi1LZ3WrBKhbRGDEAM1ymJwxAHfYG5anFkTJnsrM.CffIw54r.mjs",
@@ -1029,7 +1029,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/AMFSBmQ64cknF6oy5-eOmwSKb-XXw61MdRgchSU5L94.BO54HoRE.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/AMFSBmQ64cknF6oy5-eOmwSKb-XXw61MdRgchSU5L94.BO54HoRE.mjs",
     "type": "text/javascript",
-    "bytes": 178193
+    "bytes": 178200
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/CwDUPG3appmfGSsM1XQh5GZl5Lgoh_T-HLvT8eELjQg.B0Hcqbt-.mjs",
@@ -1053,7 +1053,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/eLK_Jzr4Se4QiUiVc-lqlosaE5ZuxaYZrU9QAhSlX2s.BJZcaIYe.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/eLK_Jzr4Se4QiUiVc-lqlosaE5ZuxaYZrU9QAhSlX2s.BJZcaIYe.mjs",
     "type": "text/javascript",
-    "bytes": 181334
+    "bytes": 181341
   },
   {
     "request": "/assets/framerusercontent.com/modules/JE7DeKJA08VvOWelBOQf/RafyoYKDRcuPTsvc0JPt/eRFhUpNKA-1.js",
@@ -1107,25 +1107,25 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/OBIm8DztP.B4SFtrqz.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/OBIm8DztP.B4SFtrqz.mjs",
     "type": "text/javascript",
-    "bytes": 3903
+    "bytes": 3830
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/OptimizeVisual.B32C6skM.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/OptimizeVisual.B32C6skM.mjs",
     "type": "text/javascript",
-    "bytes": 8601
+    "bytes": 8583
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/SourceVisual.DxRYZDMS.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/SourceVisual.DxRYZDMS.mjs",
     "type": "text/javascript",
-    "bytes": 9351
+    "bytes": 9333
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/UnderstandVisual.CEkyd8nH.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/UnderstandVisual.CEkyd8nH.mjs",
     "type": "text/javascript",
-    "bytes": 20122
+    "bytes": 20095
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/3sFVO8dOWrBxBCRRkw_oTbXHwp57lBc5Zoy9VwFriPo.Y-HQ4lt8.mjs",
@@ -1137,7 +1137,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/wxyq11Vpk-0.DszqsmLa.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/wxyq11Vpk-0.DszqsmLa.mjs",
     "type": "text/javascript",
-    "bytes": 56496
+    "bytes": 56457
   },
   {
     "request": "/assets/framerusercontent.com/images/VzmOhtKy66UPv1wclXTUGKrTmY.jpg?scale-down-to=512&width=1400&height=1050",
@@ -1185,7 +1185,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/TzRiqnubS-0.DurqD1a-.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/TzRiqnubS-0.DurqD1a-.mjs",
     "type": "text/javascript",
-    "bytes": 50986
+    "bytes": 50947
   },
   {
     "request": "/assets/framerusercontent.com/images/Nrf0efHsjCOWMn2nG21e1XoYNI.jpg?scale-down-to=512&width=4257&height=2838",
@@ -1311,7 +1311,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/K2U3NbKz9-0.khsKApDW.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/K2U3NbKz9-0.khsKApDW.mjs",
     "type": "text/javascript",
-    "bytes": 14862
+    "bytes": 14497
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/AGzIAMCDAp2mL-pOOlVR91J2wPF8bTJxqGfLMuEesgo.ynCg4UBZ.mjs",
@@ -1377,7 +1377,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/n2J0Gq_x2-0.BQghQU4d.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/n2J0Gq_x2-0.BQghQU4d.mjs",
     "type": "text/javascript",
-    "bytes": 25556
+    "bytes": 25551
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/WDgHY_tEhmhlD8ev7-GnJ-zupxPX8uCzkCsKlqt56iI.q3--c4oP.mjs",
@@ -1413,7 +1413,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/ECuACGmfj-0.CMAuBBvh.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/ECuACGmfj-0.CMAuBBvh.mjs",
     "type": "text/javascript",
-    "bytes": 17208
+    "bytes": 17151
   },
   {
     "request": "/assets/framerusercontent.com/sites/preview-site-1/lU_0AmHGs.D4YFnidE.mjs",
@@ -1461,7 +1461,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/SK7toWFlE-0.vdSQw_rH.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/SK7toWFlE-0.vdSQw_rH.mjs",
     "type": "text/javascript",
-    "bytes": 46518
+    "bytes": 46525
   },
   {
     "request": "/assets/framerusercontent.com/images/Ta3KjBtlqky9H1hOEO2xqNVFU.jpg?width=2400&height=1600",
@@ -1593,7 +1593,7 @@
     "request": "/assets/framerusercontent.com/sites/preview-site-1/DVsYbC1WG-0.BetCbZd6.mjs",
     "file": "assets/framerusercontent.com/sites/preview-site-1/DVsYbC1WG-0.BetCbZd6.mjs",
     "type": "text/javascript",
-    "bytes": 46902
+    "bytes": 46909
   },
   {
     "request": "/assets/framerusercontent.com/modules/iEAYz4yUp9Fe9KoVdI3J/XCi08IbRkF2lUVgViyca/nbqEbwY24.js",
