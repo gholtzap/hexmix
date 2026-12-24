@@ -133,6 +133,9 @@
   :global(.color-picker-content).picker { width: 100%; max-width: none; padding: 16px; }
   .picker [data-slot="color-picker-area"] { height: 112px; }
   .picker.picker [data-slot="color-picker-panel"] { gap: 8px; }
+  /* The touch area is 44px tall. Its clear borders leave a round 20px bar in the middle. */
+  .picker.picker [data-slot="color-picker-slider"][data-orientation] { border: solid transparent; border-width: 12px 0; border-radius: 10px / 22px; background-size: auto !important; background-clip: padding-box !important; }
+  .picker.picker [data-slot="color-picker-slider"][data-orientation]::after { inset: 0; border-radius: 10px; }
   .picker.picker [data-slot="color-picker-fields"], .picker.picker [data-slot="color-picker-eye-dropper"] { height: 44px; }
   .picker.picker [data-slot="color-picker-eye-dropper"] { width: 44px; }
   .dock { bottom: 20px; gap: 12px; height: 56px; padding: 0 8px 0 12px; }
