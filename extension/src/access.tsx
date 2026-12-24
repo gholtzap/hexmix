@@ -5,7 +5,7 @@
 //   &site=                The site, when the frame is inside Hexmix's own window.
 import { KeyRound } from "lucide-react";
 import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot } from "./render.ts";
 
 const params = new URLSearchParams(location.search);
 // The page containing the frame, as Chrome reports it: the page can't choose it. Inside Hexmix's

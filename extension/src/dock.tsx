@@ -1,7 +1,7 @@
 // Content script: adds the Hexmix dock to the page. It lives in the browser's top layer inside a
 // shadow root, so page styles and stacking can't reach it, and the engine skips it.
 import { Component, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot } from "./render.ts";
 import { readStart } from "./layout.ts";
 import { Dock, type Engine, type Env } from "./dock/Dock.tsx";
 import { pageFrames } from "./dock/applier.ts";

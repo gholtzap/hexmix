@@ -2,7 +2,7 @@
 // The engine stays in the page; each call to it is a message to the page's relay.
 //   ?tab=     The tab being recolored.
 //   &origin=  That tab's site.
-import { createRoot } from "react-dom/client";
+import { createRoot } from "./render.ts";
 import { readStart } from "./layout.ts";
 import { Dock, type Engine, type Env } from "./dock/Dock.tsx";
 import type { PageStatus } from "./dock/applier.ts";
