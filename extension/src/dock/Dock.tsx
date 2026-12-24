@@ -430,7 +430,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
                   {view === "rail" && <Grip place={rail} onPlace={placeRail} />}
                   <Tip label="Browse palettes" shortcut={`← →`}>
                     <button ref={ref("browse")} className="name" aria-label={`Browse palettes, current: ${name.label}`} aria-expanded={panel.kind === "browse"} aria-haspopup="dialog" onClick={() => open({ kind: "browse" })}>
-                      {view === "rail" ? <List /> : <><span>{name.label}</span>{name.count && <span className="count">{name.count}</span>}</>}
+                      {view === "rail" ? <List /> : <><List /><span className="text">{name.label}</span>{name.count && <span className="count">{name.count}</span>}</>}
                     </button>
                   </Tip>
                   <span className="sep" />

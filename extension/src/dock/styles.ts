@@ -33,7 +33,9 @@ button:disabled { cursor: default; color: var(--faint); }
 .name { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; font-weight: 500; white-space: nowrap; }
 /* One width for every name, so the buttons beside it stay put as palettes change. */
 .strip .name { width: 220px; }
-.name span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.strip .name svg { display: none; }
+.name span { min-width: 0; }
+.name .text { overflow: hidden; text-overflow: ellipsis; }
 .name .count { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .name:hover, .name[aria-expanded="true"] { background: var(--hover); }
 .swatches { display: flex; gap: 6px; padding: 0 4px; }
@@ -266,29 +268,48 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
   .strip .edit { max-height: calc(100vh - 92px); overflow-y: auto; scrollbar-width: thin; }
 }
 
-/* Narrow windows */
-@media (max-width: 640px) {
-  .history, .tuck { display: none; }
+/* Narrow windows. The bar holds up to five colors; the palette's name gives way first. */
+@media (max-width: 860px) {
   .name .count { display: none; }
-  .strip .name { width: 120px; }
+  .strip .name { width: calc(100vw - 640px); min-width: 120px; }
 }
-@media (max-width: 460px) {
-  .stack { bottom: 8px; width: calc(100vw - 16px); }
+@media (max-width: 760px) {
+  .strip .history, .strip .tuck { display: none; }
+  .strip .name { width: clamp(96px, calc(100vw - 532px), 220px); min-width: 0; }
+}
+@media (max-width: 640px) {
   .strip .roomy { display: none; }
+  .strip .dock { padding: 0 4px; gap: 0; }
+  .strip .sep { margin: 0 4px; }
+  .strip .name { width: clamp(76px, calc(100vw - 440px), 160px); padding: 0 8px; }
+}
+@media (max-width: 520px) {
+  .stack { bottom: 8px; width: calc(100vw - 16px); }
+  .strip .stack { grid-template-columns: minmax(0, 1fr); }
   .dock-wrap { width: 100%; }
   .dock { width: 100%; }
-  .dock > .tip-anchor:first-child { flex: 0 1 auto; min-width: 0; }
+  .dock > .tip-anchor:first-child { flex: 1 1 76px; min-width: 0; }
   .swatches > .tip-anchor { flex: 0 1 24px; min-width: 18px; }
-  .dock { padding: 0 4px; gap: 0; }
-  .sep { margin: 0 2px; }
+  .strip .sep { margin: 0 2px; }
   .swatches { flex: 1 1 auto; min-width: 0; justify-content: space-between; gap: 2px; padding: 0 2px; }
   .swatch { width: 100%; height: 24px; border-radius: 6px; }
   .swatch[data-locked]::after { left: 6px; right: 6px; bottom: -6px; }
   .icon { width: 30px; height: 36px; }
-  .strip .name { width: 76px; min-width: 0; padding: 0 6px; }
+  .strip .name { width: 100%; min-width: 0; padding: 0 6px; }
   .search { width: auto; flex: 1; }
   .browse-bar { flex-wrap: wrap; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* As at a high page zoom: an icon stands in for the palette's name, and every button stays. */
+@media (max-width: 420px) {
+  .strip .name { justify-content: center; padding: 0; }
+  .strip .name span { display: none; }
+  .strip .name svg { display: block; }
+  .strip .dock > .tip-anchor:first-child { flex: 0 0 30px; }
+}
+@media (max-width: 360px) {
+  .strip .dock .icon { width: 26px; }
+  .strip .dock > .tip-anchor:first-child { flex-basis: 26px; }
 }
 @media (prefers-reduced-motion: reduce) { .tip, .switch::after { transition: none; } }
 `;
