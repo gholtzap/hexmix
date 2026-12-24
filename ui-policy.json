@@ -14,7 +14,9 @@
     "Plus Jakarta Sans",
     "Outfit",
     "Lora",
-    "Playfair Display"
+    "Playfair Display",
+    "Geist",
+    "Familjen Grotesk"
   ],
   "fontSizes": [12, 14, 16, 18, 20, 24, 32, 40, 48, 64],
   "typeRules": [

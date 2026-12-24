@@ -5,7 +5,8 @@ import Link from "next/link";
 import { fonts } from "@/lib/fonts";
 import { previewCatalog, previewHref } from "@/lib/preview-catalog";
 import { extensionURL } from "@/lib/extension";
-import HomeHeader from "./HomeHeader";
+import HomeHeader, { ChromeLogo } from "./HomeHeader";
+import styles from "./ExtensionPage.module.css";
 import Studio from "./Studio";
 import PreviewThumbnail from "./PreviewThumbnail";
 import { Button } from "./ui/button";
@@ -13,10 +14,10 @@ export default function Home() {
   const [category, setCategory] = useLinkState("Home.Home.category", "All", { validate: value => ["All", "Homepages", "Dashboards"].includes(String(value)) });
   return <Studio>{({ palette, heading, body, elements }) => <div className="home-page">
     <div className="home-shell">
-      <HomeHeader><a className="extension-action" href={extensionURL} target="_blank" rel="noopener noreferrer">Get the extension</a></HomeHeader>
+      <HomeHeader><a className={`${styles.main} ${styles.small}`} href={extensionURL} target="_blank" rel="noopener noreferrer"><ChromeLogo size={20} />Get the extension</a></HomeHeader>
       <section className="home-start" aria-labelledby="home-title">
         <div className="home-intro">
-          <h1 id="home-title" style={{ fontFamily: fonts[heading] }}>See your colors on real pages.</h1>
+          <h1 id="home-title" style={heading === "System" ? undefined : { fontFamily: fonts[heading] }}>See your colors on real pages.</h1>
         </div>
       </section>
       <section className="home-gallery" aria-label="Choose a preview">

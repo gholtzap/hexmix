@@ -61,13 +61,13 @@ try {
     await sharp(layers, { raw: { width: w, height: h * 2, channels: 3 } }).resize(width).webp({ quality, effort: 6, smartSubsample: true }).toFile(`${out}/avenlo-${name}.webp`);
 
   // The pictures shown when the browser can't draw the layers.
-  for (const { name, file, viewport } of [{ name: 'wide', file: 'still', viewport: { width: 1440, height: 900 } }, { name: 'narrow', file: 'still-narrow', viewport: { width: 390, height: 844 } }]) {
+  for (const { name, file, viewport, top } of [{ name: 'wide', file: 'still', viewport: { width: 1440, height: 900 }, top: 0 }, { name: 'narrow', file: 'still-narrow', viewport: { width: 390, height: 844 }, top: 310 }]) {
     const still = await browser.newPage({ viewport, deviceScaleFactor: name === 'narrow' ? 2 : 1, reducedMotion: 'reduce' });
     await still.route(`**/layers/avenlo-${name}.webp`, route => route.fulfill({ path: `${out}/avenlo-${name}.webp` }));
     await still.goto(base);
     await still.locator('canvas[data-ready]').waitFor();
     await still.addStyleTag({ content: 'section:has(canvas) :is(header, h1, p, label, [data-actions]) { visibility: hidden !important }' });
     await still.waitForTimeout(500);
-    await sharp(await still.screenshot()).webp({ quality: 82, effort: 6 }).toFile(`${out}/${file}.webp`);
+    await sharp(await still.screenshot({ clip: { x: 0, y: top, width: viewport.width, height: viewport.height - top } })).webp({ quality: 82, effort: 6 }).toFile(`${out}/${file}.webp`);
   }
 } finally { await browser.close(); }

@@ -11,8 +11,8 @@ const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 54, 64, 72, 100.8, 167.04], typeRules: [],
-  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
+const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 54, 64, 72, 100.8, 167.04], typeRules: [],
+  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
 let lowest = Infinity;

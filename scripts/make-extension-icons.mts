@@ -18,9 +18,6 @@ for (const size of sizes) {
     const canvas = Object.assign(document.createElement('canvas'), {width: size, height: size});
     const context = canvas.getContext('2d')!;
     const box = size - inset * 2;
-    context.beginPath();
-    context.roundRect(inset, inset, box, box, box * 0.22);
-    context.clip();
     context.imageSmoothingQuality = 'high';
     context.drawImage(image, inset, inset, box, box);
     return canvas.toDataURL('image/png').split(',')[1];

@@ -59,18 +59,16 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
     const tour = picks.slice(0, 3).map(pick => rgb(pick.colors));
     let colors: Colors = tour[0]!, flight: { from: Colors; to: Colors; at: number } | undefined;
     const lifts = [0, 0, 0, 0, 0], pointer: [number, number] = [0, 0], eased: [number, number] = [0, 0];
-    let frame = 0, started = 0, last = 0, slow = 0, active = true, visible = true, draw: Awaited<ReturnType<typeof createLayerScene>> | undefined;
+    let frame = 0, started = 0, frames = 0, slow = false, active = true, visible = true, scene: Awaited<ReturnType<typeof createLayerScene>> | undefined;
     const giveUp = () => { active = false; cancelAnimationFrame(frame); setStill(true); };
     // A frame is drawn only when something has changed, so a page at rest uses no power.
-    const wake = () => { if (!frame && active && visible && draw) frame = requestAnimationFrame(step); };
+    const wake = () => { if (!frame && active && visible && scene) frame = requestAnimationFrame(step); };
     const point = (event: PointerEvent) => { pointer[0] = event.clientX / innerWidth - 0.5; pointer[1] = event.clientY / innerHeight - 0.5; if (!calm.matches) wake(); };
 
     const step = (now: number) => {
       frame = 0;
       started ||= now;
-      // A device that can't keep up skips the opening and draws fewer pixels.
-      if (last && now - last > 70 && now - last < 1000 && ++slow === 3) started = now - 9000;
-      last = now;
+      const began = performance.now(), trial = frames < 2;
       const box = section.getBoundingClientRect(), view = node.clientHeight, narrow = phone.matches;
       const scroll = clamp(-box.top / (box.height - view)), age = calm.matches ? 9 : (now - started) / 1000;
       const opened = smooth(between(age, 0.35, 2)), landed = smooth(between(scroll, 0.66, 0.84)), apart = opened * (1 - landed);
@@ -102,7 +100,12 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
       // On a phone the stack sits in the space under the headline, then in the space between the caption and the row of colors.
       const under = hero.current!.offsetTop + hero.current!.offsetHeight, passed = smooth(between(scroll, 0.05, 0.14));
       const middle = mix(Math.max((under + view) / 2 - 8, under + node.clientWidth * 0.39 + 16), (250 + view - 110) / 2, passed) / view;
-      const labels = draw!({ colors: calm.matches || (chosen && !flight) ? shown : colors, swaps, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.26))), pointer: eased, lifts, narrow, middle }, slow >= 3 ? 1 : 2);
+      const labels = scene!.draw({ colors: calm.matches || (chosen && !flight) ? shown : colors, swaps, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.26))), pointer: eased, lifts, narrow, middle }, slow || trial ? 1 : 2);
+      // The second frame shows how fast this device draws. One without a graphics card skips the opening and draws fewer pixels.
+      if (trial) {
+        scene!.finish();
+        if (++frames === 2 && performance.now() - began > 20) { slow = true; started = now - 9000; }
+      }
 
       labels.forEach((spot, k) => {
         const tag = tags.current[k];
@@ -135,7 +138,7 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
     };
     live.current.wake = wake;
     // Nothing is drawn while the section is off the screen.
-    const watch = new IntersectionObserver(([entry]) => { visible = entry!.isIntersecting; last = 0; wake(); });
+    const watch = new IntersectionObserver(([entry]) => { visible = entry!.isIntersecting; wake(); });
     watch.observe(section);
     const resized = new ResizeObserver(wake);
     resized.observe(node);
@@ -146,7 +149,8 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
     // The words come first. The drawing starts once the page has loaded and has a free moment.
     const begin = () => createLayerScene(node, `/layers/avenlo-${phone.matches ? "narrow" : "wide"}.webp`).then(ready => {
       if (!active) return;
-      draw = ready;
+      scene = ready;
+      if (ready.software) { slow = true; frames = 2; started = performance.now() - 9000; }
       node.dataset.ready = "";
       wake();
     }, () => { if (active) giveUp(); });

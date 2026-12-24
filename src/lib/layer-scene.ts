@@ -163,7 +163,7 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
   gl.clearColor(0, 0, 0, 0);
 
   /** Draws one frame. Returns where each sheet's label goes, in pixels. */
-  return function draw({ colors, apart, landed, spread, pointer, swaps, lifts, narrow, middle }: SceneState, sharpness = 2) {
+  const draw = ({ colors, apart, landed, spread, pointer, swaps, lifts, narrow, middle }: SceneState, sharpness = 2) => {
     const boxWidth = canvas.clientWidth, boxHeight = canvas.clientHeight, density = Math.min(devicePixelRatio || 1, sharpness);
     const w = Math.round(boxWidth * density), h = Math.round(boxHeight * density);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -218,4 +218,9 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     }
     return labels;
   };
+  /** Waits until everything asked for so far is really on the canvas. */
+  const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  // Without a graphics card, the processor draws every pixel, which holds up the page.
+  const names = gl.getExtension("WEBGL_debug_renderer_info"), software = /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+  return { draw, finish, software };
 }
