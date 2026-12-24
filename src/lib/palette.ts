@@ -121,6 +121,15 @@ export function paletteExport(format: PaletteExportFormat, palette: Palette, hea
   const css = paletteCSS(palette, heading, body);
   return format === "tailwind" ? css.replace(":root {", "@theme {") : css;
 }
+/** One color as a name and a value, the way each format writes it. */
+export function paletteLine(format: PaletteExportFormat, role: Role, color: string): [string, string] {
+  return format === "json" ? [`"${role}":`, `"${color}"`] : [`--color-${role}:`, `${color};`];
+}
+/** The five colors alone, without the text colors that a full export adds. */
+export function paletteCode(format: PaletteExportFormat, palette: Palette) {
+  if (format === "json") return JSON.stringify({ colors: Object.fromEntries(roles.map(role => [role, palette[role]])) }, null, 2) + "\n";
+  return `${format === "tailwind" ? "@theme" : ":root"} {\n${roles.map(role => `  ${paletteLine(format, role, palette[role]).join(" ")}\n`).join("")}}\n`;
+}
 export function readPalette(search: string, key = "colors"): Palette | null {
   const colors = new URLSearchParams(search).get(key)?.split("-");
   if (!colors || colors.length !== 5) return null;

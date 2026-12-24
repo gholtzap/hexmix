@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "@/lib/clipboard";
 import { extensionURL } from "@/lib/extension";
+import { ChromeLogo } from "./HomeHeader";
 import styles from "./ExtensionPage.module.css";
 
 /** Phones and tablets can't add the extension. An iPad says it is a Mac, but a Mac has no touch screen. */
@@ -25,7 +26,7 @@ export default function InstallLink({ className }: { className: string }) {
     setDevices(found);
   };
   return <>
-    <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer" onClick={open}>Install the Chrome extension</a>
+    <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer" onClick={open}><ChromeLogo />Install the Chrome extension</a>
     {devices && createPortal(<ShareSheet devices={devices} onClose={() => setDevices(null)} />, page.current ?? document.body)}
   </>;
 }

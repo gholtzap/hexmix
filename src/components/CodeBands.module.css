@@ -1,0 +1,45 @@
+.end { position: relative; display: flex; flex-direction: column; min-height: 100dvh; }
+.end button { border: 0; cursor: pointer; }
+.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 24px; padding: 56px 40px 36px; }
+.top h2 { margin-left: -0.05em; font-size: clamp(54px, 7vw, 124px); letter-spacing: -0.05em; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.formats { display: flex; gap: 8px; padding: 4px; border-radius: 26px; background: #1b1b1f; }
+.formats button, .all { height: 44px; padding: 0 16px; border-radius: 22px; background: none; color: #c9c9c6; font: 500 16px/24px Geist, system-ui, sans-serif; letter-spacing: -0.01em; white-space: nowrap; }
+.formats button:hover { color: #fff; }
+.formats button[aria-pressed="true"], .all { background: #f6f6f4; color: #0b0b0d; }
+.tools .all { height: 52px; min-width: 112px; padding: 0 22px; border-radius: 26px; }
+.all:hover { background: #fff; }
+
+.bands { flex: 1; display: flex; flex-direction: column; min-height: 540px; }
+.bands > div { position: relative; flex: 1 1 0; overflow: hidden; font: 600 clamp(42px, 5.6vw, 116px)/1 'Familjen Grotesk', system-ui, sans-serif; letter-spacing: -0.05em; white-space: nowrap; transition: flex-grow 0.5s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.bands:not(:hover) > :nth-child(3), .bands > :hover { flex-grow: 1.45; }
+/* Bands touch, but the buttons in them keep a gap, so a tap near an edge can't reach the wrong line. */
+.bands button { position: absolute; inset: 4px 0; width: 100%; padding: 0; background: none; font: inherit; letter-spacing: inherit; }
+.bands button:focus-visible { outline: 0; }
+.bands button:focus-visible::after { content: ""; position: absolute; inset: 4px 8px; border: 3px solid var(--ink); border-radius: 8px; pointer-events: none; }
+.face { position: absolute; inset: -4px 0; pointer-events: none; display: flex; align-items: center; justify-content: space-between; padding: 0 40px 0.06em; background: var(--band); color: var(--ink); }
+.face b { font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A new color wipes over the old one, one band after another. */
+.face[data-new] { animation: wipe 0.75s cubic-bezier(0.7, 0, 0.2, 1) backwards; }
+.bands > :nth-child(4) .face { animation-delay: 0.26s; }
+.bands > :nth-child(5) .face { animation-delay: 0.52s; }
+@keyframes wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 24px 40px; }
+
+.said { composes: said from "./ExtensionPage.module.css"; }
+
+@media (max-width: 1100px) { .top h2 { font-size: 58px; } }
+@media (max-width: 760px) {
+  .top h2 { font-size: 54px; }
+  .top { padding: 56px 20px 24px; }
+  .tools { flex: 1; justify-content: space-between; }
+  .formats button { padding: 0 10px; }
+  .tools .all { min-width: 96px; padding: 0 16px; }
+  .bands > div { min-height: 92px; }
+  .face { flex-direction: column; align-items: start; justify-content: center; gap: 4px; padding: 0 20px; }
+  .face span { font: 500 16px/20px Geist, system-ui, sans-serif; letter-spacing: -0.01em; }
+  .face b { font-size: 46px; }
+  .foot { padding: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { .bands > div { transition: none; } .face[data-new] { animation: none; } }
