@@ -10,6 +10,11 @@ import styles from "./ExtensionPage.module.css";
 
 const names: Record<Role, string> = { text: "Text", background: "Background", primary: "Primary", secondary: "Secondary", accent: "Accent" };
 const rgb = (palette: Palette) => roles.map(role => toRGB(palette[role]));
+type Colors = ReturnType<typeof rgb>;
+/** The sheets that change, in the order they do. The text and the background stay, so the site keeps its place. */
+const changing: readonly Role[] = ["accent", "primary", "secondary"];
+/** Where on the page each of the two palette changes starts, and how long one sheet takes. */
+const rounds = [0.29, 0.455], stagger = 0.026, length = 0.1;
 
 /** Fades and lifts a caption into place. A caption that can't be seen can't be reached either. */
 function show(node: HTMLElement | null, amount: number, shift = 0) {
@@ -20,22 +25,22 @@ function show(node: HTMLElement | null, amount: number, shift = 0) {
 }
 
 /** A sample site that comes apart into its colors as you scroll, takes a new palette and lands back together. */
-export default function ColorLayers({ picks, header, children, end }: { picks: SavedPalette[]; header: ReactNode; children: ReactNode; end: ReactNode }) {
-  const [palette, setPalette] = useState(picks[1]!);
+export default function ColorLayers({ picks, header, children, end }: { /** The page opens with the first, changes to the second as you scroll, and ends with the third. */ picks: SavedPalette[]; header: ReactNode; children: ReactNode; end: ReactNode }) {
+  const [palette, setPalette] = useState(picks[2]!);
   const [copied, setCopied] = useState<"" | "Copied" | "Couldn’t copy">("");
   const [still, setStill] = useState(false);
   const track = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null);
-  const hero = useRef<HTMLDivElement>(null), finds = useRef<HTMLHeadingElement>(null), swap = useRef<HTMLHeadingElement>(null), same = useRef<HTMLHeadingElement>(null);
+  const hero = useRef<HTMLDivElement>(null), finds = useRef<HTMLHeadingElement>(null), swap = useRef<HTMLHeadingElement>(null), same = useRef<HTMLHeadingElement>(null), bars = useRef<HTMLDivElement>(null);
   const tags = useRef<(HTMLLabelElement | null)[]>([]), dock = useRef<HTMLDivElement>(null);
   // Read by the drawing loop, which runs outside React.
-  const live = useRef({ palette: palette.colors, chosen: false, raised: -1 });
+  const live = useRef({ palette: palette.colors, chosen: false, raised: -1, fly: false, wake: () => {} });
 
-  const choose = (next: SavedPalette) => {
-    live.current.palette = next.colors;
-    live.current.chosen = true;
+  const choose = (next: SavedPalette, fly = true) => {
+    Object.assign(live.current, { palette: next.colors, chosen: true, fly });
+    live.current.wake();
     setPalette(next);
   };
-  const edit = (role: Role, color: string) => choose({ id: "custom", name: "Your palette", colors: { ...live.current.palette, [role]: color } });
+  const edit = (role: Role, color: string) => choose({ id: "custom", name: "Your palette", colors: { ...live.current.palette, [role]: color } }, false);
   const shuffle = async () => {
     const { presetsForTheme } = await import("@/lib/palette-presets");
     const all = presetsForTheme("dark", true).filter(item => item.id.startsWith("sanzo-wada-") && item.id !== palette.id);
@@ -51,91 +56,130 @@ export default function ColorLayers({ picks, header, children, end }: { picks: S
   useEffect(() => {
     const node = canvas.current!, section = track.current!;
     const calm = matchMedia("(prefers-reduced-motion: reduce)"), phone = matchMedia("(max-width: 760px)");
-    const from = rgb(picks[0]!.colors);
-    let colors = from.map(color => [...color] as typeof color);
+    const tour = picks.slice(0, 3).map(pick => rgb(pick.colors));
+    let colors: Colors = tour[0]!, flight: { from: Colors; to: Colors; at: number } | undefined;
     const lifts = [0, 0, 0, 0, 0], pointer: [number, number] = [0, 0], eased: [number, number] = [0, 0];
-    let frame = 0, started = 0, active = true, visible = true, draw: Awaited<ReturnType<typeof createLayerScene>> | undefined;
-    const point = (event: PointerEvent) => { pointer[0] = event.clientX / innerWidth - 0.5; pointer[1] = event.clientY / innerHeight - 0.5; };
+    let frame = 0, started = 0, last = 0, slow = 0, active = true, visible = true, draw: Awaited<ReturnType<typeof createLayerScene>> | undefined;
     const giveUp = () => { active = false; cancelAnimationFrame(frame); setStill(true); };
+    // A frame is drawn only when something has changed, so a page at rest uses no power.
+    const wake = () => { if (!frame && active && visible && draw) frame = requestAnimationFrame(step); };
+    const point = (event: PointerEvent) => { pointer[0] = event.clientX / innerWidth - 0.5; pointer[1] = event.clientY / innerHeight - 0.5; if (!calm.matches) wake(); };
 
     const step = (now: number) => {
-      frame = requestAnimationFrame(step);
+      frame = 0;
       started ||= now;
+      // A device that can't keep up skips the opening and draws fewer pixels.
+      if (last && now - last > 70 && now - last < 1000 && ++slow === 3) started = now - 9000;
+      last = now;
       const box = section.getBoundingClientRect(), view = node.clientHeight, narrow = phone.matches;
       const scroll = clamp(-box.top / (box.height - view)), age = calm.matches ? 9 : (now - started) / 1000;
-      const opened = smooth(between(age, 0.35, 2)), landed = smooth(between(scroll, 0.56, 0.8)), apart = opened * (1 - landed);
-      const { palette: goal, chosen, raised } = live.current;
-      eased[0] += ((calm.matches ? 0 : pointer[0]) - eased[0]) * 0.06;
-      eased[1] += ((calm.matches ? 0 : pointer[1]) - eased[1]) * 0.06;
-      // Each color changes in turn as you scroll, unless you already chose one yourself.
-      const target = rgb(goal), slides = [0, 0, 0, 0, 0];
-      colors = colors.map((color, role) => {
-        const k = sheetRoles.indexOf(roles[role]!), turn = between(scroll, 0.3 + k * 0.045, 0.4 + k * 0.045);
-        if (!chosen) slides[k] = calm.matches ? 0 : Math.sin(turn * Math.PI) ** 2 * 0.16;
-        const change = smooth(between(turn, 0.3, 0.7));
-        return color.map((value, i) => chosen ? mix(value, target[role]![i]!, 0.14) : mix(from[role]![i]!, target[role]![i]!, change)) as typeof color;
-      });
-      lifts.forEach((lift, k) => { lifts[k] = lift + ((raised === k ? 1 : 0) - lift) * 0.14; });
+      const opened = smooth(between(age, 0.35, 2)), landed = smooth(between(scroll, 0.66, 0.84)), apart = opened * (1 - landed);
+      const { palette: goal, chosen, raised, fly } = live.current;
+      let busy = age < 2.6;
+      const ease = (value: number, to: number, speed: number) => { const next = value + (to - value) * speed; if (Math.abs(to - next) < 0.0008) return to; busy = true; return next; };
+      if (apart > 0) for (const i of [0, 1] as const) eased[i] = ease(eased[i], calm.matches ? 0 : pointer[i], 0.09);
+      lifts.forEach((lift, k) => { lifts[k] = ease(lift, raised === k ? 1 : 0, 0.16); });
+
+      // Scrolling takes the sheets through the palettes. After you choose one yourself, the sheets go straight to it.
+      let turns = changing.map(() => 0), next = colors;
+      if (chosen) {
+        const target = rgb(goal);
+        if (fly && apart > 0.3 && !calm.matches) { flight = { from: colors, to: target, at: now }; live.current.fly = false; }
+        if (flight) {
+          const passed = (now - flight.at) / 1000;
+          turns = changing.map((_, i) => between(passed, i * 0.09, i * 0.09 + 0.85));
+          if (passed < 1.1) { busy = true; colors = flight.from; next = flight.to; } else { colors = next = flight.to; turns = changing.map(() => 0); flight = undefined; }
+        } else colors = next = colors.map((color, role) => color.map((value, i) => ease(value, target[role]![i]!, 0.2)) as typeof color);
+      } else {
+        const round = scroll < rounds[1]! ? 0 : 1;
+        turns = changing.map((_, i) => between(scroll, rounds[round]! + i * stagger, rounds[round]! + i * stagger + length));
+        colors = tour[round]!; next = tour[round + 1]!;
+      }
+      const done = (role: number) => { const i = changing.indexOf(roles[role]!); return i < 0 ? 0 : turns[i]!; };
+      const shown = colors.map((color, role) => done(role) > 0.5 ? next[role]! : color);
+      const swaps = sheetRoles.map(role => { const i = roles.indexOf(role), turn = done(i); return { next: next[i]!, turn: calm.matches ? 0 : turn }; });
+
       // On a phone the stack sits in the space under the headline, then in the space between the caption and the row of colors.
-      const under = hero.current!.offsetTop + hero.current!.offsetHeight, passed = smooth(between(scroll, 0.05, 0.16));
-      const middle = mix(Math.max((under + view) / 2 - 8, under + node.clientWidth * 0.39 + 16), (170 + view - 110) / 2, passed) / view;
-      const labels = draw!({ colors, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.3))), pointer: eased, slides, lifts, time: calm.matches ? null : now, narrow, middle });
+      const under = hero.current!.offsetTop + hero.current!.offsetHeight, passed = smooth(between(scroll, 0.05, 0.14));
+      const middle = mix(Math.max((under + view) / 2 - 8, under + node.clientWidth * 0.39 + 16), (250 + view - 110) / 2, passed) / view;
+      const labels = draw!({ colors: calm.matches || (chosen && !flight) ? shown : colors, swaps, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.26))), pointer: eased, lifts, narrow, middle }, slow >= 3 ? 1 : 2);
 
       labels.forEach((spot, k) => {
         const tag = tags.current[k];
         if (!tag) return;
         // On a phone the labels wait for the headline to leave, then stand in a row under the sheets.
-        const arrived = narrow ? between(scroll, 0.14 + k * 0.008, 0.18 + k * 0.008) : between(age, 1.4 + k * 0.08, 1.9 + k * 0.08);
-        const amount = arrived * (1 - between(scroll, 0.54, 0.6)), width = tag.offsetWidth;
+        const arrived = narrow ? between(scroll, 0.12 + k * 0.006, 0.15 + k * 0.006) : between(age, 1.4 + k * 0.08, 1.9 + k * 0.08);
+        const amount = arrived * (1 - between(scroll, 0.65, 0.69)), width = tag.offsetWidth;
         const x = narrow ? 10 + (labels.length - 1 - k) * width : clamp(spot.x - width / 2, 12, node.clientWidth - width - 12);
         const y = narrow ? view - 104 : spot.y - 20;
         tag.style.opacity = String(amount);
         tag.style.visibility = amount < 0.02 ? "hidden" : "visible";
         tag.style.transform = `translate(${x}px, ${y + (1 - amount) * 14}px)`;
-        const hex = toHex(colors[roles.indexOf(sheetRoles[k]!)]!), input = tag.querySelector("input")!;
+        const hex = toHex(shown[roles.indexOf(sheetRoles[k]!)]!), input = tag.querySelector("input")!;
         tag.style.setProperty("--ink", hex);
         tag.querySelector("span")!.textContent = hex;
         if (document.activeElement !== input) input.value = hex;
       });
-      show(hero.current, 1 - between(scroll, 0.06, 0.13), -60 * between(scroll, 0.04, 0.14));
-      show(finds.current, between(scroll, 0.13, 0.18) * (1 - between(scroll, 0.29, 0.33)), 30 * (1 - settle(between(scroll, 0.13, 0.2))));
-      show(swap.current, between(scroll, 0.33, 0.38) * (1 - between(scroll, 0.55, 0.6)), 30 * (1 - settle(between(scroll, 0.33, 0.4))));
-      show(same.current, narrow ? between(scroll, 0.78, 0.86) : 0);
-      const risen = settle(between(scroll, 0.8, 0.9));
+      show(hero.current, 1 - between(scroll, 0.05, 0.11), -60 * between(scroll, 0.03, 0.12));
+      show(finds.current, between(scroll, 0.11, 0.15) * (1 - between(scroll, 0.23, 0.26)), 30 * (1 - settle(between(scroll, 0.11, 0.17))));
+      const swapping = between(scroll, 0.26, 0.3) * (1 - between(scroll, 0.65, 0.69));
+      show(swap.current, swapping, 30 * (1 - settle(between(scroll, 0.26, 0.32))));
+      show(bars.current, swapping, 60 * (1 - settle(between(scroll, 0.26, 0.34))));
+      const most = turns.filter(turn => turn > 0.5).length > 1 ? next : colors, on = picks.findIndex(pick => rgb(pick.colors).every((color, i) => toHex(color) === toHex(most[i]!)));
+      [...bars.current!.children].forEach((bar, i) => { bar.setAttribute("aria-pressed", String(i === on)); });
+      show(same.current, narrow ? between(scroll, 0.84, 0.9) : 0);
+      const risen = settle(between(scroll, 0.85, 0.93));
       dock.current!.style.transform = `translate(-50%, ${140 * (1 - risen)}px)`;
       dock.current!.style.visibility = risen > 0 ? "visible" : "hidden";
+      if (busy) wake();
     };
-    const run = () => { cancelAnimationFrame(frame); if (active && visible && draw) frame = requestAnimationFrame(step); };
+    live.current.wake = wake;
     // Nothing is drawn while the section is off the screen.
-    const watch = new IntersectionObserver(([entry]) => { visible = entry!.isIntersecting; run(); });
+    const watch = new IntersectionObserver(([entry]) => { visible = entry!.isIntersecting; last = 0; wake(); });
     watch.observe(section);
+    const resized = new ResizeObserver(wake);
+    resized.observe(node);
     addEventListener("pointermove", point, { passive: true });
+    // The page scrolls inside its own box, and scroll events don't bubble.
+    addEventListener("scroll", wake, { passive: true, capture: true });
     node.addEventListener("webglcontextlost", giveUp);
-    createLayerScene(node, `/layers/avenlo-${phone.matches ? "narrow" : "wide"}.webp`).then(ready => {
+    // The words come first. The drawing starts once the page has loaded and has a free moment.
+    const begin = () => createLayerScene(node, `/layers/avenlo-${phone.matches ? "narrow" : "wide"}.webp`).then(ready => {
       if (!active) return;
       draw = ready;
       node.dataset.ready = "";
-      run();
+      wake();
     }, () => { if (active) giveUp(); });
+    const soon = () => { if (!active) return; if ("requestIdleCallback" in window) requestIdleCallback(begin, { timeout: 1200 }); else setTimeout(begin, 200); };
+    if (document.readyState === "complete") soon(); else addEventListener("load", soon, { once: true });
     return () => {
       active = false;
       cancelAnimationFrame(frame);
+      removeEventListener("load", soon);
       watch.disconnect();
+      resized.disconnect();
+      removeEventListener("scroll", wake, { capture: true });
       removeEventListener("pointermove", point);
       node.removeEventListener("webglcontextlost", giveUp);
     };
   }, [picks]);
 
-  const raise = (k: number) => () => { live.current.raised = k; };
+  const raise = (k: number) => () => { live.current.raised = k; live.current.wake(); };
   return <>
     <section className={styles.track} ref={track} aria-labelledby="extension-title" data-still={still || undefined}>
       <div className={styles.stage}>
         {header}
         <canvas ref={canvas} role="img" aria-label="A website pulled apart into its text, accent, primary, secondary and background colors" />
-        {still && <img className={styles.still} src="/layers/still.webp" alt="A website pulled apart into its text, accent, primary, secondary and background colors" />}
+        {still && <picture>
+          <source media="(max-width: 760px)" srcSet="/layers/still-narrow.webp" />
+          <img className={styles.still} src="/layers/still.webp" alt="A website pulled apart into its text, accent, primary, secondary and background colors" />
+        </picture>}
         <div className={styles.hero} ref={hero}>{children}</div>
         <h2 className={styles.caption} ref={finds}>It finds the colors a site uses.</h2>
         <h2 className={styles.caption} ref={swap}>You swap them.</h2>
+        <div className={styles.bars} ref={bars} role="group" aria-label="Palettes">{picks.map(pick => <button key={pick.id} type="button" aria-label={`Use ${pick.name}`} onClick={() => choose(pick)}>
+          {(["primary", "secondary", "accent"] as const).map(role => <i key={role} style={{ background: pick.colors[role] }} />)}
+        </button>)}</div>
         <h2 className={styles.caption} ref={same}>Same site.<br />New colors.</h2>
         {sheetRoles.map((role, k) => <label className={styles.tag} key={role} ref={node => { tags.current[k] = node; }} onPointerEnter={raise(k)} onPointerLeave={raise(-1)} data-role={role}>
           <i />{names[role]}<span />

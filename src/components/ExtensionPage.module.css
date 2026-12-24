@@ -10,6 +10,10 @@
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; border-radius: 10px; font-size: 20px; font-weight: 500; letter-spacing: -0.03em; color: inherit; text-decoration: none; }
 .brand img { border-radius: 9px; }
 
+.github { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #1b1b1f; color: #f6f6f4; box-shadow: inset 0 0 0 1px #ffffff1f; transition: background 0.2s, color 0.2s; }
+.github:hover { background: #f6f6f4; color: #0b0b0d; }
+.github i { width: 22px; height: 22px; background: currentColor; mask: url('/dashboard-previews/infrastructure/assets/github.svg') center / contain no-repeat; }
+
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
 .main, .quiet { display: inline-flex; align-items: center; white-space: nowrap; font-weight: 500; text-decoration: none; }
 .main { height: 56px; padding: 0 26px; border-radius: 28px; background: #f6f6f4; color: #0b0b0d; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.2s; }
@@ -18,7 +22,7 @@
 .quiet { min-height: 44px; font-size: 16px; color: #c9c9c6; border-radius: 8px; }
 .quiet:hover { color: #fff; }
 
-.track { height: 520dvh; }
+.track { height: 640dvh; }
 .stage { position: sticky; top: 0; height: 100dvh; overflow: hidden; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.5s; }
 .stage canvas[data-ready] { opacity: 1; }
@@ -27,10 +31,19 @@
 .hero > * { pointer-events: auto; }
 .hero h1 { margin-left: -0.05em; font-size: clamp(56px, 7vw, 124px); }
 .hero > p:first-of-type { max-width: 400px; margin: auto 0 28px; text-wrap: pretty; font-size: 20px; line-height: 28px; color: #c9c9c6; }
-.page .caption { position: absolute; z-index: 3; top: 128px; left: 40px; width: min(560px, 40vw); font-size: clamp(44px, 5vw, 88px); opacity: 0; visibility: hidden; }
+.page .caption { position: absolute; z-index: 3; top: 120px; left: 40px; width: min(900px, 48vw); margin-left: -0.05em; font-size: clamp(56px, 7vw, 124px); opacity: 0; visibility: hidden; }
+
+/* The palettes the sheets go through. The one on screen now stands taller. */
+.bars { position: absolute; z-index: 3; bottom: 40px; left: 40px; display: flex; flex-direction: column; justify-content: end; gap: 8px; width: min(420px, 30vw); height: 40vh; opacity: 0; visibility: hidden; }
+.bars button { display: flex; flex: 0 1 28px; min-height: 24px; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: none; cursor: pointer; transition: flex 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.bars button[aria-pressed="true"] { flex: 0 1 132px; }
+.bars button:hover { flex-basis: 44px; }
+.bars button[aria-pressed="true"]:hover { flex-basis: 132px; }
+.bars i { flex: 1; }
+.bars i:first-child { flex: 1.6; }
 
 .tag { position: absolute; z-index: 3; top: 0; left: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px 0 8px; border-radius: 20px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff1f, 0 8px 24px #0008; font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; opacity: 0; visibility: hidden; will-change: transform; transition: background 0.2s; }
-.tag i { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); box-shadow: inset 0 0 0 1px #ffffff33, 0 0 16px color-mix(in srgb, var(--ink) 75%, transparent); }
+.tag i { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); box-shadow: inset 0 0 0 1px #ffffff33; }
 .tag span { min-width: 62px; font-weight: 400; color: #a5a5a2; font-variant-numeric: tabular-nums; }
 .tag:hover { background: #2c2c32; }
 .tag:focus-within, .swatches label:focus-within { outline: 2px solid #f6f6f4; outline-offset: 3px; }
@@ -53,14 +66,14 @@
 .end h2 { font-size: clamp(64px, 11.6vw, 220px); line-height: 0.86; letter-spacing: -0.065em; }
 .code { display: flex; align-items: end; justify-content: space-between; gap: 40px; }
 .code pre { margin: 0; font: 400 16px/30px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0; color: #c9c9c6; }
-.code pre span[data-color]::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 12px; border-radius: 50%; vertical-align: -1px; background: var(--ink); box-shadow: 0 0 0 1px #ffffff33, 0 0 14px color-mix(in srgb, var(--ink) 80%, transparent); }
+.code pre span[data-color]::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 12px; border-radius: 50%; vertical-align: -1px; background: var(--ink); box-shadow: 0 0 0 1px #ffffff33; }
 .footer { padding: 0 40px 28px; }
 .footer a { display: inline-flex; align-items: center; min-height: 44px; font-size: 16px; color: #a5a5a2; text-decoration: none; }
 .footer a:hover { color: #fff; }
 
 /* Without WebGL, one picture stands in for the moving layers. */
 .track[data-still] { height: auto; }
-.track[data-still] :is(canvas, .caption, .tag, .dock) { display: none; }
+.track[data-still] :is(canvas, .caption, .bars, .tag, .dock) { display: none; }
 .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center; }
 
 .footer { display: flex; gap: 24px; }
@@ -80,6 +93,7 @@
   .dock { padding-left: 14px; }
 }
 @media (max-width: 760px) {
+  .still { object-position: center bottom; }
   .wide { display: none !important; }
   .narrow { display: inline-flex !important; }
   .header { padding: 12px 20px; }
@@ -88,7 +102,11 @@
   .hero > p:first-of-type { max-width: 300px; margin: 16px 0 20px; font-size: 18px; line-height: 26px; }
   .hero .quiet { display: none; }
   .main { height: 52px; }
-  .page .caption { top: 84px; right: 20px; left: 20px; width: auto; font-size: 42px; }
+  .page .caption { top: 76px; right: 20px; left: 20px; width: auto; font-size: 54px; }
+  .bars { top: 196px; right: 20px; bottom: auto; left: 20px; flex-direction: row; gap: 6px; width: auto; height: 44px; }
+  .bars button { flex: 1 1 0; min-height: 0; border-radius: 10px; }
+  .bars button:is(:hover, [aria-pressed="true"], [aria-pressed="true"]:hover) { flex: 2.6 1 0; }
+  .bars button:nth-child(n + 5) { display: none; }
   .tag { flex-direction: column; justify-content: center; gap: 8px; width: calc((100% - 20px) / 5); height: 76px; padding: 0; border-radius: 12px; background: none; box-shadow: none; font-size: 12px; line-height: 16px; letter-spacing: 0; color: #c9c9c6; }
   .tag:hover { background: none; }
   .tag i { width: 36px; height: 36px; }
@@ -103,4 +121,4 @@
   .code pre { font-size: 14px; line-height: 26px; }
   .footer { padding: 0 20px 20px; }
 }
-@media (prefers-reduced-motion: reduce) { .main, .stage canvas, .page .sheet { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .main, .stage canvas, .page .sheet, .bars button { transition: none; } }

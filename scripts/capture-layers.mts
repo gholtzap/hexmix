@@ -60,12 +60,14 @@ try {
   for (const { name, width, quality } of [{ name: 'wide', width: 2400, quality: 90 }, { name: 'narrow', width: 1400, quality: 88 }])
     await sharp(layers, { raw: { width: w, height: h * 2, channels: 3 } }).resize(width).webp({ quality, effort: 6, smartSubsample: true }).toFile(`${out}/avenlo-${name}.webp`);
 
-  // The picture shown when the browser can't draw the layers.
-  const still = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-  await still.route('**/layers/avenlo-wide.webp', route => route.fulfill({ path: `${out}/avenlo-wide.webp` }));
-  await still.goto(base);
-  await still.locator('canvas[data-ready]').waitFor();
-  await still.addStyleTag({ content: 'section:has(canvas) :is(header, h1, p, label, [data-actions]) { visibility: hidden !important }' });
-  await still.waitForTimeout(500);
-  await sharp(await still.screenshot()).webp({ quality: 82, effort: 6 }).toFile(`${out}/still.webp`);
+  // The pictures shown when the browser can't draw the layers.
+  for (const { name, file, viewport } of [{ name: 'wide', file: 'still', viewport: { width: 1440, height: 900 } }, { name: 'narrow', file: 'still-narrow', viewport: { width: 390, height: 844 } }]) {
+    const still = await browser.newPage({ viewport, deviceScaleFactor: name === 'narrow' ? 2 : 1, reducedMotion: 'reduce' });
+    await still.route(`**/layers/avenlo-${name}.webp`, route => route.fulfill({ path: `${out}/avenlo-${name}.webp` }));
+    await still.goto(base);
+    await still.locator('canvas[data-ready]').waitFor();
+    await still.addStyleTag({ content: 'section:has(canvas) :is(header, h1, p, label, [data-actions]) { visibility: hidden !important }' });
+    await still.waitForTimeout(500);
+    await sharp(await still.screenshot()).webp({ quality: 82, effort: 6 }).toFile(`${out}/${file}.webp`);
+  }
 } finally { await browser.close(); }

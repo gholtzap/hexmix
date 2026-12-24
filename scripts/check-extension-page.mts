@@ -11,7 +11,7 @@ const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
+const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 54, 64, 72, 100.8, 167.04], typeRules: [],
   exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
@@ -92,10 +92,21 @@ try {
     const labels = () => page.waitForFunction(() => getComputedStyle(document.querySelector('[data-role="background"]')!).opacity === '1');
     if (narrow) { await page.waitForTimeout(2200); assert.equal(await primary.isVisible(), false, 'The labels wait for the headline to leave'); }
     else await labels();
+    // A page at rest draws nothing. Drawing without a reason once blocked slow computers for seconds.
+    await page.waitForTimeout(1500);
+    const drawn = await page.evaluate(async () => {
+      const draw = WebGL2RenderingContext.prototype.drawElements;
+      let count = 0;
+      WebGL2RenderingContext.prototype.drawElements = function (...args) { count++; return draw.apply(this, args); };
+      await new Promise(done => setTimeout(done, 400));
+      WebGL2RenderingContext.prototype.drawElements = draw;
+      return count;
+    });
+    assert.equal(drawn, 0, 'The layers must not redraw while nothing changes');
     await audit('start');
     await readable('start');
-    for (const part of [0.22, 0.44, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
-    await scroll(narrow ? 0.22 : 0); await labels();
+    for (const part of [0.2, 0.37, 0.42, 0.53, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
+    await scroll(narrow ? 0.2 : 0); await labels();
     if (narrow) await audit('labels');
     await primary.locator('input').fill('#00ffaa');
     await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
@@ -178,7 +189,7 @@ try {
   const plain = await browser.newPage({ userAgent: chrome });
   await plain.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
   await plain.goto(base);
-  await plain.getByRole('img', { name: /pulled apart/ }).waitFor();
+  await plain.locator('img[alt*="pulled apart"]').waitFor();
   assert.equal(await plain.locator('canvas').isVisible(), false);
   assert.equal(await plain.getByRole('toolbar').count(), 0);
   await plain.locator('#code-title').scrollIntoViewIfNeeded();

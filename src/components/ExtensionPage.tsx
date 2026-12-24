@@ -9,8 +9,8 @@ import InstallLink from "./InstallLink";
 import styles from "./ExtensionPage.module.css";
 
 const samples = previewHref("/", defaultDarkPalette, "System", "System", []);
-/** Vivid palettes that stay clear on a dark site. The page opens with the first and changes to the second. */
-const picks = [215, 259, 284, 291, 344, 250].map(number => presetForTheme(presets.find(preset => preset.id === `sanzo-wada-${number}`)!, true));
+/** Vivid palettes that stay clear on a dark site. The page scrolls through the first three. */
+const picks = [215, 284, 259, 291, 344, 250].map(number => presetForTheme(presets.find(preset => preset.id === `sanzo-wada-${number}`)!, true));
 
 export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   for (const weight of [400, 500]) preload(`/fonts/geist-latin-${weight}.woff2`, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
@@ -19,7 +19,7 @@ export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   const actions = <div className={styles.actions} data-actions>{add(styles.main!)}{browse(styles.quiet!)}</div>;
   const header = <header className={styles.header}>
     <Link className={styles.brand} href="/" prefetch={false}><img src="/hexmix-mark.webp" width={36} height={36} alt="" />Hexmix</Link>
-    <a className={`${styles.quiet} ${styles.wide}`} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a className={styles.github} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer" aria-label="Hexmix on GitHub"><i /></a>
   </header>;
   return <div className={styles.page} data-app-ready>
     <main>
@@ -29,6 +29,6 @@ export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
         {actions}
       </ColorLayers>
     </main>
-    <footer className={styles.footer}><a className={styles.narrow} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer">GitHub</a><Link href="/privacy">Extension privacy</Link></footer>
+    <footer className={styles.footer}><Link href="/privacy">Extension privacy</Link></footer>
   </div>;
 }
