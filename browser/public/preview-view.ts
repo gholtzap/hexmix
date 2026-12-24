@@ -1,4 +1,4 @@
-import { registerSharedView, readField, stateScope, stateWindow, matchesShape } from './share-state.ts';
+import { applyChanges, registerSharedView, readField, stateScope, stateWindow, matchesShape, untouchedView, type Json } from './share-state.ts';
 
 function selector(element: Element): string {
   if (element.id && !/^(?:_r_|radix-|base-ui-)/.test(element.id)) return `#${CSS.escape(element.id)}`;
@@ -11,6 +11,8 @@ function selector(element: Element): string {
   }
   return `body > ${path.join(' > ')}`;
 }
+/** Close enough to put a page of any length back where it was, in few characters. */
+const part = (value: number) => Math.round(value * 1e4) / 1e4;
 type Fields = Record<string, string | boolean>;
 type Position = { top: number; left: number };
 type View = { expanded: string[]; collapsed?: string[]; tabs: string[]; details: string[]; dialogs: string[]; current: string[]; classes: Record<string, string[]>; hidden: Record<string, boolean>; scroll: Record<string, Position> };
@@ -31,6 +33,9 @@ export function startViewCapture() {
   let restoring = false, timer: ReturnType<typeof setTimeout> | undefined;
   const fields = () => [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([type=password]):not([type=file]):not([type=hidden]):not([readonly]), select, textarea:not([readonly])')].filter(node => !node.closest(controlled));
   const validFields = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key, item]) => key.length <= 1000 && (typeof item === 'string' || typeof item === 'boolean'));
+  const emptyView: Record<string, Json> = { expanded: [], collapsed: [], tabs: [], details: [], dialogs: [], current: [], classes: {}, hidden: {}, scroll: {} };
+  /** Links hold only what changed on the page, so this puts the rest back. */
+  const wholeView = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? applyChanges(value as Record<string, Json>, untouchedView('document.view') ?? emptyView, { expanded: 'collapsed', collapsed: 'expanded' }) : value;
   const validView = (value: unknown) => matchesShape(value, { expanded: [''], tabs: [''], details: [''], dialogs: [''], current: [''], classes: {}, hidden: {}, scroll: {} }) && ((value as View).collapsed === undefined || Array.isArray((value as View).collapsed) && (value as View).collapsed!.every(key => typeof key === 'string' && key.length <= 1000)) && Object.values((value as View).classes).every(names => Array.isArray(names) && names.every(name => viewClasses.includes(name))) && Object.values((value as View).hidden).every(item => typeof item === 'boolean') && Object.values((value as View).scroll).every(position => matchesShape(position, { top: 0, left: 0 }) && position.top >= 0 && position.top <= 1 && position.left >= 0 && position.left <= 1);
   const applyFields = (value: Fields) => {
     for (const [key, text] of Object.entries(value)) {
@@ -85,7 +90,7 @@ export function startViewCapture() {
       const scroll: Record<string, Position> = {};
       for (const node of [document.scrollingElement, ...scrollers]) {
         if (!node || !node.scrollTop && !node.scrollLeft) continue;
-        scroll[node === document.scrollingElement ? 'document' : selector(node)] = { top: node.scrollTop / Math.max(1, node.scrollHeight - node.clientHeight), left: node.scrollLeft / Math.max(1, node.scrollWidth - node.clientWidth) };
+        scroll[node === document.scrollingElement ? 'document' : selector(node)] = { top: part(node.scrollTop / Math.max(1, node.scrollHeight - node.clientHeight)), left: part(node.scrollLeft / Math.max(1, node.scrollWidth - node.clientWidth)) };
       }
       document.querySelectorAll(viewClasses.map(name => `.${name}`).join(',')).forEach(node => { if (!node.closest(controlled)) classNodes.add(node); });
       document.querySelectorAll('[hidden]').forEach(node => { if (authored(node)) hiddenNodes.add(node); });
@@ -94,8 +99,9 @@ export function startViewCapture() {
       const pending = validView(pendingView) ? pendingView as View : undefined;
       return { expanded: controls('button[aria-expanded=true]', pending?.expanded, pending?.collapsed), collapsed: controls('button[aria-expanded=false]', pending?.collapsed, pending?.expanded), tabs: controls('[role=tab][aria-selected=true]', pending?.tabs), details: controls('details[open]'), dialogs: controls('dialog[open]'), current: controls('button[data-plan][aria-current=true]'), classes: Object.fromEntries([...classNodes].filter(node => node.isConnected && !node.closest(controlled)).map(node => [node === document.documentElement ? 'html' : node === document.body ? 'body' : selector(node), viewClasses.filter(name => node.classList.contains(name))])), hidden: Object.fromEntries([...hiddenNodes].filter(node => node.isConnected && authored(node)).map(node => [selector(node), (node as HTMLElement).hidden])), scroll };
     },
-    restore: value => { pendingView = value; restoring = true; applyView(value as View); restoring = false; },
-    validate: validView,
+    restore: value => { pendingView = wholeView(value); restoring = true; applyView(pendingView as View); restoring = false; },
+    validate: value => validView(wholeView(value)),
+    changes: { moving: ['scroll'], restoring: () => restoring },
   });
   const contentNodes = 'dialog h2, dialog p, #form-status, .nuvexa-form-result, .agent-status, #demo-description, #interval';
   const validContent = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string');
@@ -115,7 +121,7 @@ export function startViewCapture() {
   document.addEventListener('scroll', scroll, true);
   window.addEventListener('pageshow', retry);
   document.addEventListener('load', retry, true);
-  const restoreHistory = () => { restored.clear(); restoredScroll.clear(); pendingFields = readField(stateScope(), 'document.fields'); pendingView = readField(stateScope(), 'document.view'); pendingContent = readField(stateScope(), 'document.content'); requestAnimationFrame(retry); };
+  const restoreHistory = () => { restored.clear(); restoredScroll.clear(); pendingFields = readField(stateScope(), 'document.fields'); pendingView = wholeView(readField(stateScope(), 'document.view') ?? {}); pendingContent = readField(stateScope(), 'document.content'); requestAnimationFrame(retry); };
   stateWindow().addEventListener('popstate', restoreHistory);
   return () => { observer.disconnect(); clearTimeout(timer); document.removeEventListener('scroll', scroll, true); document.removeEventListener('load', retry, true); window.removeEventListener('pageshow', retry); stateWindow().removeEventListener('popstate', restoreHistory); delete document.documentElement.dataset.sharedView; };
 }

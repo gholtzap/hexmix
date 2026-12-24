@@ -1,3 +1,5 @@
+import { stateKeys } from '../../browser/public/share-state.ts';
+
 const controls = 'a[href],button,input,textarea,select,summary,form,canvas,dialog,[role="dialog"],.scrim,.vc-modal,[data-orvian-dialog],[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[contenteditable="true"]';
 const openMenus = (document: Document) => [...document.querySelectorAll('[role="menu"]')].filter(menu => {
   const style = document.defaultView!.getComputedStyle(menu);
@@ -24,7 +26,7 @@ function counterpart(element: Element, other: Document): () => Element | null {
     if (!item.hasAttribute('href')) return '';
     try {
       const url = new URL(item.getAttribute('href')!, item.ownerDocument.URL);
-      for (const key of ['colors', 'heading', 'body', 'embed', 'state', 'snapshot']) url.searchParams.delete(key);
+      for (const key of ['colors', 'heading', 'body', 'embed', ...stateKeys, 'snapshot']) url.searchParams.delete(key);
       return url.origin + url.pathname + url.search + url.hash;
     } catch { return ''; }
   };

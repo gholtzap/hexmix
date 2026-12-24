@@ -71,7 +71,7 @@ try {
     assert.equal(await page.getByLabel('Format', { exact: true }).inputValue(), 'json');
     await audit(page, `${label}-legacy-export`);
     await page.getByRole('button', { name: 'Close export', exact: true }).click();
-    await page.waitForFunction(() => (location.hash.startsWith('#state=') ? location.hash.slice(7) : new URLSearchParams(location.search).get('state'))?.startsWith('gz1.'));
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('s')?.startsWith('.') && !location.href.includes('state='));
     assert.deepEqual(decoded(page).views['/avenlo'], state.views['/avenlo']);
     assert.deepEqual(decoded(page).views['/avenlo|Page preview'], state.views['/avenlo|Page preview']);
     const compressedLength = stateParameter(new URL(page.url()))!.length;
@@ -89,7 +89,7 @@ try {
     await page.getByRole('button', { name: 'Close color picker', exact: true }).click();
     const third = page.frameLocator('iframe').locator('#hfaq-q-2'); await third.click();
     await page.waitForFunction(() => {
-      const url = new URL(location.href); return (url.hash.startsWith('#state=') ? url.hash.slice(7) : url.searchParams.get('state'))?.startsWith('gz1.');
+      return new URLSearchParams(location.search).get('s')?.startsWith('.');
     });
     await page.reload(); await ready(page);
     await page.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.querySelector('#hfaq-q-2')?.getAttribute('aria-expanded') === 'true');
@@ -98,7 +98,7 @@ try {
     const snapshot = /^\/s\/([a-f0-9]{32})$/.exec(new URL(href).pathname)?.[1];
     const shared = sharedParameter ? parseState(sharedParameter) : (await (await page.request.get(`${base}/api/shares/${snapshot}`)).json()).state as ViewState;
     const encodedShared = encodeState(shared);
-    assert.match(encodedShared, /^gz1\./);
+    assert.match(encodedShared, /^\./);
     const recipient = await browser.newContext(options);
     const receiver = await open(recipient, href);
     await receiver.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.querySelector('#hfaq-q-2')?.getAttribute('aria-expanded') === 'true');
@@ -160,8 +160,8 @@ try {
       await audit(restored, `${label}-carousel-restored`);
       await scrollRecipient.close();
     }
-    for (const invalid of ['gz1.bad', 'gz2.unknown']) {
-      await page.goto(`${base}/editor?state=${invalid}`); await ready(page);
+    for (const invalid of ['state=gz1.bad', 'state=gz2.unknown', 's=.bad', 's=unknown']) {
+      await page.goto(`${base}/editor?${invalid}`); await ready(page);
       await page.getByRole('button', { name: 'Primary color', exact: true }).click();
       await page.getByRole('dialog', { name: 'Primary color', exact: true }).waitFor();
     }

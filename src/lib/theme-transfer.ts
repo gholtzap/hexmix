@@ -1,5 +1,6 @@
 import {parseSnapshot} from './shared-snapshot.ts';
 import {fonts,type FontName} from './fonts.ts';
+import {pagePalette} from './previews.ts';
 import {roles,paletteCSS,type Palette} from './palette.ts';
 import {readElementRoles,maxElementRolesLength,type ElementRole} from './element-roles.ts';
 
@@ -38,11 +39,11 @@ export function parseTheme(input:string):ThemeImport {
  const text=input.trim();if(!text||text.length>50000)throw new Error(text.length>50000?'Paste 50,000 characters or fewer.':inputError);
  if(/^https?:\/\//i.test(text)){
   let url:URL;try{url=new URL(text);}catch{throw new Error(inputError);}
-  const colors=url.searchParams.get('colors');if(!colors)throw new Error('The link has no palette.');
-  const imported=list(colors.split('-'));
+  const colors=url.searchParams.get('colors'),own=pagePalette(url.pathname);if(!colors&&!own)throw new Error('The link has no palette.');
+  const imported=colors?list(colors.split('-')):{colors:{...own!}};
   const h=url.searchParams.get('heading'),b=url.searchParams.get('body'),e=url.searchParams.get('elements');
   let assignments:unknown;try{assignments=e===null?undefined:JSON.parse(e);}catch{throw new Error('The element settings are not valid.');}
-  return {...imported,fonts:importFonts({...h?{heading:h}:{},...b?{body:b}:{}}),elements:elements(assignments)};
+  return {...imported,fonts:importFonts({heading:h||'System',body:b||'System'}),elements:elements(assignments)};
  }
  if(text.startsWith('{')||text.startsWith('[')){
   let data:unknown;try{data=JSON.parse(text);}catch{if(!text.includes('--'))throw new Error('The JSON is not valid.');}

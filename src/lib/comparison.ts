@@ -1,7 +1,7 @@
 import {readElementRoles,setElementRoles,type ElementRole} from './element-roles.ts';
 import { fonts, type FontName } from './fonts.ts';
 import { defaultDarkPalette, initialPalette, paletteQuery, readPalette, samePalette, isDarkPalette, type Palette, type PaletteMode } from './palette.ts';
-import { previewCatalog } from './preview-catalog.ts';
+import { previewCatalog, setFont } from './preview-catalog.ts';
 
 export type Comparison = { a: Palette; b: Palette; preview: string; heading: FontName; body: FontName; nameA: string; nameB: string; mode: PaletteMode; customA?: true; customB?: true; unlinked?: true; elements?: ElementRole[] };
 
@@ -35,13 +35,13 @@ export function readComparison(search: string): Comparison {
 
 export function comparisonHref(value: Comparison): string {
   const query = new URLSearchParams(`${paletteQuery(value.a, 'a')}&${paletteQuery(value.b, 'b')}`);
-  query.set('preview', value.preview);
+  if (value.preview !== 'avenlo') query.set('preview', value.preview);
   setElementRoles(query,value.elements??[]);
-  query.set('heading', value.heading);
-  query.set('body', value.body);
-  query.set('nameA', value.nameA);
-  query.set('nameB', value.nameB);
-  query.set('mode', value.mode);
+  // What a comparison has without being told is left out.
+  setFont(query, 'heading', value.heading); setFont(query, 'body', value.body);
+  if (value.nameA !== 'Palette A') query.set('nameA', value.nameA);
+  if (value.nameB !== 'Palette B') query.set('nameB', value.nameB);
+  if (value.mode !== (isDarkPalette(value.a) ? 'dark' : 'light')) query.set('mode', value.mode);
   if (value.unlinked) query.set('linked', '0');
   for (const key of ['customA', 'customB'] as const) if (value[key]) query.set(key, '1');
   return `/compare?${query}`;

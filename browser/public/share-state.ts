@@ -1,4 +1,4 @@
-import { gzipSync, gunzipSync } from 'fflate';
+import { deflateSync, gunzipSync, inflateSync } from 'fflate';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type ViewState = { v: 1; views: Record<string, Record<string, Json>> };
@@ -22,13 +22,39 @@ export function isJson(value: unknown, depth = 0): value is Json {
     !['__proto__', 'prototype', 'constructor'].includes(key) && key.length <= 1000 && isJson(item, depth + 1));
 }
 
+// Names and values that links often hold, so a link points at them instead of spelling them out.
+// Links that are already out there need this exact text. Never change it: a new list needs a new mark.
+const known = new TextEncoder().encode([
+  '"document.fields":{"document.content":{"details":["dialogs":["tabs":["html":["scroll":{',
+  '/dashboards/ai-chatbot/dashboards/infra-dashboard/editor/tervix/orvian|Page preview":{"/nuvexa|Page preview":{"/avenlo|Page preview":{"/compare|Palette B preview":{"/compare|Palette A preview":{',
+  'body > main:nth-child(2) > section:nth-child(1) > div:nth-child(1) > button:nth-child(1)',
+  '"PalettePanel.PalettePanel.limit":48,"PalettePanel.PalettePanel.browse":true,"PalettePanel.PalettePanel.tab":"saved","presets","PalettePanel.PalettePanel.filters":{"query":"","color":"","mode":"dark","light","style":""}',
+  '"InfrastructureDashboard.InfrastructureDashboard.","ResourcePages.ResourceView.filter":"All"',
+  '"ComparisonPage.ComparisonPage.panels":{"a":true,"b":false}',
+  '"Studio.elements":[{"path":"/","selector":"","property":"background","role":"primary"}]',
+  '"Studio.Studio.locked":["text","background","primary","secondary","accent"]',
+  '"Studio.Studio.exportFormat":"tailwind","json","Studio.Studio.exportOpen":true,"Studio.Studio.collapsed":true,"Studio.inspecting":true,"Studio.previewsOpen":true,"Studio.toolsOpen":true,"siteMenu":true',
+  '|Page preview":{"document.view":{"expanded":[],"collapsed":[],"tabs":[],"details":[],"dialogs":[],"current":[],"classes":{"body":[],"html":[]},"hidden":{},"scroll":{"document":{"top":0.,"left":0}}}}}',
+  '"Studio.Studio.panel":"fonts","saved","Studio.Studio.activeColor":"primary"}}}',
+  '{"/compare":{"/orvian":{"/tervix":{"/nuvexa":{"/avenlo":{',
+].join(''));
+const mark = '.';
+const fromBase64 = (text: string) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+
 export function parseState(raw: string | null): ViewState {
   if (!raw || raw.length > maxStateBytes * 2) return emptyState();
   try {
     let json = raw;
-    if (!raw.startsWith('{')) {
+    if (raw.startsWith(mark)) {
+      const bytes = fromBase64(raw.slice(mark.length));
+      // Deflate can't grow data more than 1,032 times, so a short link never asks for much memory.
+      const room = Math.min(maxStateBytes, bytes.length * 1032) + 1;
+      const views = inflateSync(bytes, { dictionary: known, out: new Uint8Array(room) });
+      if (views.length === room) return emptyState();
+      json = `{"v":1,"views":${new TextDecoder().decode(views)}}`;
+    } else if (!raw.startsWith('{')) {
       const compressed = raw.startsWith('gz1.');
-      let bytes: Uint8Array = Uint8Array.from(atob((compressed ? raw.slice(4) : raw).replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+      let bytes: Uint8Array = fromBase64(compressed ? raw.slice(4) : raw);
       if (compressed) {
         if (bytes.length < 18) return emptyState();
         const size = new DataView(bytes.buffer).getUint32(bytes.length - 4, true);
@@ -48,16 +74,45 @@ export function parseState(raw: string | null): ViewState {
 }
 
 export function encodeState(state: ViewState): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(state));
-  if (bytes.length > maxStateBytes) throw new Error('This view is too large to share.');
-  const compressed = gzipSync(bytes, { mtime: 0 });
-  const useCompressed = 4 + Math.ceil(compressed.length * 4 / 3) < Math.ceil(bytes.length * 4 / 3);
+  const bytes = new TextEncoder().encode(JSON.stringify(state.views));
+  if (bytes.length + 16 > maxStateBytes) throw new Error('This view is too large to share.');
   let binary = '';
-  for (const byte of useCompressed ? compressed : bytes) binary += String.fromCharCode(byte);
-  return (useCompressed ? 'gz1.' : '') + btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  for (const byte of deflateSync(bytes, { dictionary: known, level: 9 })) binary += String.fromCharCode(byte);
+  return mark + btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
+
+/** Where a link keeps its state: `s`, or `state` in links made before December 2026. */
+export const stateKeys = ['s', 'state'] as const;
 export function stateParameter(url: URL): string | null {
-  return url.hash.startsWith('#state=') ? url.hash.slice(7) : url.searchParams.get('state');
+  for (const key of stateKeys) if (url.hash.startsWith(`#${key}=`)) return url.hash.slice(key.length + 2);
+  return url.searchParams.get('s') ?? url.searchParams.get('state');
+}
+/** Puts a state in a link, in place of the one it has. Long ones go after the #, which isn't sent to the server. */
+export function setStateParameter(url: URL, encoded: string | null) {
+  const hashed = stateKeys.some(key => url.hash.startsWith(`#${key}=`));
+  for (const key of stateKeys) url.searchParams.delete(key);
+  if (hashed) url.hash = '';
+  if (!encoded) return;
+  if (encoded.length <= 1500) url.searchParams.set('s', encoded);
+  else url.hash = `s=${encoded}`;
+}
+const onPage = (scope: string, path: string) => scope === path || scope.startsWith(path + '|') || scope.startsWith(path + ':');
+const pagesKey = 'hexmix-pages';
+/**
+ * The state for a link from this page to `path`. A link holds one page's state, so the tab remembers
+ * how the other pages were left.
+ */
+export function stateForPage(url: URL, path: string): string | null {
+  const here = parseState(stateParameter(url)).views;
+  let views = here;
+  try {
+    const saved = parseState(sessionStorage.getItem(pagesKey)).views;
+    const others = Object.entries(saved).filter(([scope]) => scope !== 'shared' && !onPage(scope, url.pathname));
+    views = { ...Object.fromEntries(others), ...here };
+    if (JSON.stringify(views) !== JSON.stringify(saved)) sessionStorage.setItem(pagesKey, encodeState({ v: 1, views }));
+  } catch { /* Without storage, the other pages open as new. */ }
+  const kept = Object.entries(views).filter(([scope]) => scope === 'shared' || onPage(scope, path));
+  return kept.length ? encodeState({ v: 1, views: Object.fromEntries(kept) }) : null;
 }
 
 export function matchesShape(value: unknown, sample: unknown): boolean {
@@ -102,7 +157,8 @@ export function publishSnapshotBase() { window.hexmixSharedBase = baseline; }
 export function readField(scope: string, key: string): Json | undefined {
   const fields = stateWindow().hexmixPrivateViews?.[scope];
   if (fields && Object.hasOwn(fields, key)) return fields[key];
-  const value = mergedViewState().views[scope]?.[key];
+  const own = tabFields(scope);
+  const value = own && Object.hasOwn(own, key) ? own[key] : mergedViewState().views[scope]?.[key];
   // A caller can edit its value without changing the cached URL state.
   return value && typeof value === 'object' ? structuredClone(value) : value;
 }
@@ -113,24 +169,47 @@ export function registerRedactor(scope: string, key: string, redact: (value: unk
   // Private drafts outlive their controls, so keep their redaction rules for this session.
   rules.set(id, { scope, key, redact });
 }
-export function writeField(scope: string, key: string, value: Json, privateValue = false) {
+// Some state belongs to a browser tab and not to a link, such as the steps that Undo goes back through.
+// It stays in the tab's history entry, so a reload and Back keep it.
+function tabFields(scope: string): Record<string, Json> | undefined {
+  const views: unknown = stateWindow().history?.state?.hexmixTab;
+  const fields = views && typeof views === 'object' && Object.hasOwn(views, scope) ? (views as ViewState['views'])[scope] : undefined;
+  return fields && typeof fields === 'object' ? fields : undefined;
+}
+
+/** History state for another address in this tab. Next.js follows the address only when its own fields are left out. */
+export function tabState() {
+  const hexmixTab: unknown = stateWindow().history?.state?.hexmixTab;
+  return hexmixTab ? { hexmixTab } : null;
+}
+
+type Write = { keep?: 'link' | 'page' | 'tab'; initial?: Json };
+/**
+ * Keeps a value in the link. `page` keeps it only until the page closes, and `tab` in this browser tab.
+ * A value equal to `initial` is what a page without it shows, so it's left out of the link.
+ */
+export function writeField(scope: string, key: string, value: Json, { keep = 'link', initial }: Write = {}) {
   if (!isJson(value)) return;
   if (JSON.stringify(readField(scope, key)) === JSON.stringify(value)) return;
   const host = stateWindow();
-  if (privateValue) { const views = host.hexmixPrivateViews ??= {}; (views[scope] ??= {})[key] = value; host.dispatchEvent(new Event('hexmix:state')); return; }
+  if (keep === 'page') { const views = host.hexmixPrivateViews ??= {}; (views[scope] ??= {})[key] = value; host.dispatchEvent(new Event('hexmix:state')); return; }
   const url = new URL(host.location.href);
   const patch = parseState(stateParameter(url));
-  (patch.views[scope] ??= {})[key] = value;
-  const encoded = encodeState(patch);
-  if (encoded.length <= 1500 && !url.hash.startsWith('#state=')) url.searchParams.set('state', encoded);
-  else { url.searchParams.delete('state'); url.hash = `state=${encoded}`; }
-  host.history.replaceState(host.history.state, '', url);
+  let state = host.history.state;
+  const shared = (host.hexmixSharedBase ?? baseline).views[scope]?.[key] !== undefined;
+  if (keep === 'tab' || !shared && initial !== undefined && JSON.stringify(initial) === JSON.stringify(value)) {
+    if (keep === 'tab') state = { ...state, hexmixTab: { ...state?.hexmixTab, [scope]: { ...tabFields(scope), [key]: value } } };
+    if (patch.views[scope]) delete patch.views[scope][key];
+    if (patch.views[scope] && !Object.keys(patch.views[scope]).length) delete patch.views[scope];
+  } else (patch.views[scope] ??= {})[key] = value;
+  setStateParameter(url, Object.keys(patch.views).length ? encodeState(patch) : null);
+  host.history.replaceState(state, '', url);
   host.dispatchEvent(new Event('hexmix:state'));
 }
 export function sharedState(): ViewState {
   const state = readViewState();
   const path = stateWindow().location.pathname;
-  const current = (scope: string) => scope === path || scope.startsWith(path + '|') || scope.startsWith(path + ':');
+  const current = (scope: string) => onPage(scope, path);
   state.views = Object.fromEntries(Object.entries(state.views).filter(([scope]) => current(scope)));
   for (const [scope, fields] of Object.entries(stateWindow().hexmixPrivateViews ?? {})) if (current(scope)) state.views[scope] = { ...state.views[scope], ...fields };
   for (const { scope, key, redact } of stateWindow().hexmixShareRedactors?.values() ?? []) {
@@ -143,29 +222,99 @@ export function sharedState(): ViewState {
 }
 export function snapshotId() { return baselineId; }
 
-type PreviewView = { read: () => unknown; restore: (value: unknown) => void; validate: (value: unknown) => boolean; private?: boolean; active?: () => boolean };
+type Fields = Record<string, Json>;
+const isFields = (value: unknown): value is Fields => !!value && typeof value === 'object' && !Array.isArray(value);
+/**
+ * What's different in a view made of lists and records since `first`, with what the link had already
+ * said. Lists keep the entries they gained, records the ones that changed.
+ */
+export function viewChanges(now: Fields, first: Fields, linked: Fields = {}): Fields {
+  const changes: Fields = {};
+  for (const [key, value] of Object.entries(now)) {
+    const before = first[key], said = linked[key];
+    if (Array.isArray(value)) {
+      const list = value.filter(item => !(Array.isArray(before) && before.includes(item)) || Array.isArray(said) && said.includes(item));
+      if (list.length) changes[key] = list;
+    } else if (isFields(value)) {
+      const entries = Object.entries(value).filter(([name, item]) => !isFields(before) || JSON.stringify(before[name]) !== JSON.stringify(item) || isFields(said) && Object.hasOwn(said, name));
+      if (entries.length) changes[key] = Object.fromEntries(entries);
+    }
+  }
+  return changes;
+}
+/** The whole view again: `first` with its changes. `opposites` are lists where an entry can be in only one. */
+export function applyChanges(changes: Fields, first: Fields, opposites: Record<string, string> = {}): Fields {
+  return Object.fromEntries(Object.entries(first).map(([key, before]) => {
+    const change = changes[key];
+    if (Array.isArray(before)) {
+      const other = changes[opposites[key]], list = Array.isArray(change) ? change : [];
+      // Changes come last: choosing a tab closes the one before it.
+      return [key, [...new Set([...before.filter(item => !list.includes(item) && !(Array.isArray(other) && other.includes(item))), ...list])]];
+    }
+    return [key, isFields(before) && isFields(change) ? { ...before, ...change } : change ?? before];
+  }));
+}
+
+type PreviewView = {
+  read: () => unknown; restore: (value: unknown) => void; validate: (value: unknown) => boolean; private?: boolean; active?: () => boolean;
+  /**
+   * Link only what changed. `restore` then gets the changes. `moving` names the fields that can change
+   * without anyone touching the page, and `restoring` says whether the view is being put back right now.
+   */
+  changes?: { moving: string[]; restoring: () => boolean };
+};
 const previewViews = new Map<string, PreviewView>();
+// What each page's views show before anyone touches it. Opening the page shows that again, so links leave it out.
+const untouched = new Map<string, Json>();
+const onThisPage = (name: string) => `${stateScope()} ${name}`;
 let captureInstalled = false;
+/** How a view looked before anyone touched the page, once someone has. */
+export function untouchedView(name: string): Fields | undefined { const value = untouched.get(onThisPage(name)); return isFields(value) ? value : undefined; }
 export function registerSharedView(name: string, view: PreviewView) {
+  untouched.delete(onThisPage(name));
   const value = readField(stateScope(), name);
   if (value !== undefined && view.validate(value)) view.restore(value);
   previewViews.set(name, view);
   if (captureInstalled) return;
   captureInstalled = true;
+  const linked = new Map<string, Fields>();
   const capture = () => {
     for (const [key, item] of previewViews) {
       if (item.active && !item.active()) continue;
-      const state: unknown = JSON.parse(JSON.stringify(item.read()));
-      if (item.private && state && typeof state === 'object' && !Object.keys(state).length && readField(stateScope(), key) === undefined) continue;
-      if (isJson(state) && JSON.stringify(state) !== JSON.stringify(readField(stateScope(), key))) writeField(stateScope(), key, state, item.private);
+      let state: unknown = JSON.parse(JSON.stringify(item.read()));
+      let initial = untouched.get(onThisPage(key));
+      if (item.changes && isFields(state)) {
+        if (isFields(initial)) state = viewChanges(state, initial, linked.get(onThisPage(key)));
+        else {
+          // Nobody has touched the page yet, so the rest is still as the link says.
+          const said = readField(stateScope(), key), now = state;
+          const kept = Object.entries(isFields(said) ? said : {}).filter(([name]) => !item.changes!.moving.includes(name));
+          state = { ...Object.fromEntries(kept), ...viewChanges(Object.fromEntries(item.changes.moving.map(name => [name, now[name]])), {}) };
+        }
+        initial = {};
+      }
+      if (item.private && isFields(state) && !Object.keys(state).length && readField(stateScope(), key) === undefined) continue;
+      if (isJson(state) && JSON.stringify(state) !== JSON.stringify(readField(stateScope(), key) ?? initial)) writeField(stateScope(), key, state, { keep: item.private ? 'page' : 'link', initial });
     }
   };
+  const look = () => {
+    for (const [key, item] of previewViews) {
+      const value = readField(stateScope(), key);
+      if (untouched.has(onThisPage(key)) || item.private || item.changes?.restoring() || item.active && !item.active() || value !== undefined && !item.changes) continue;
+      const state: unknown = JSON.parse(JSON.stringify(item.read()));
+      if (!isJson(state)) continue;
+      untouched.set(onThisPage(key), state);
+      if (isFields(value)) linked.set(onThisPage(key), value);
+    }
+  };
+  // The page may still be filling in after it loads, so this waits for the first touch.
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'click']) document.addEventListener(type, look, { capture: true, passive: true });
   document.addEventListener('input', () => queueMicrotask(capture));
   document.addEventListener('change', () => queueMicrotask(capture));
   document.addEventListener('click', () => queueMicrotask(capture));
   window.addEventListener('hexmix:capture', capture);
   stateWindow().addEventListener('popstate', () => {
-    for (const [key, item] of previewViews) { const state = readField(stateScope(), key); if (state !== undefined && item.validate(state)) item.restore(state); }
+    for (const [key, item] of previewViews) { const state = readField(stateScope(), key) ?? (item.changes ? {} : untouched.get(onThisPage(key))); if (state !== undefined && item.validate(state)) item.restore(state); }
   });
 }
 
