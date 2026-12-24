@@ -5,6 +5,7 @@ export const styles = `
 .root {
   --fg: #f5f5f7; --muted: #a1a1a6; --faint: #6e6e73; --focus: #0a84ff; --ok: #30d158; --warn: #ff9f0a;
   --surface: rgb(30 30 32 / 0.86); --solid: rgb(30 30 32 / 0.96); --well: rgb(255 255 255 / 0.07);
+  --edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 16px 48px -8px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
   --hover: rgb(255 255 255 / 0.09); --line: rgb(255 255 255 / 0.08);
   position: fixed; left: 0; right: 0; bottom: 0; pointer-events: none;
   font: 13px/18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -16,8 +17,10 @@ export const styles = `
 .glass {
   pointer-events: auto; background: var(--surface);
   backdrop-filter: blur(28px) saturate(1.8); -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.6), 0 16px 48px -8px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
+  box-shadow: var(--edge);
 }
+/* The bar's shadow while the bar is being uncovered. */
+.shade { position: absolute; inset: 0; pointer-events: none; box-shadow: var(--edge); }
 .panel { background: var(--solid); border-radius: 16px; max-width: calc(100vw - 16px); }
 
 /* Dock */
@@ -170,7 +173,7 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
 .strip .menu { justify-self: end; }
 
 /* Tucked away: five dots that bring the controls back */
-.pip { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 4px; border-radius: 20px; }
+.pip { display: flex; align-items: center; justify-content: center; gap: 2px; height: 40px; padding: 0 4px; border-radius: 20px; }
 .pip-dots { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border-radius: 16px; }
 .pip-dots:hover { background: var(--hover); }
 .pip-dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2); }
