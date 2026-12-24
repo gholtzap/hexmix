@@ -17,7 +17,9 @@ try {
   try {
    await open('/avenlo');if(width===390)await frame.locator('.nav__toggle').click();else await frame.getByRole('button',{name:'Solutions',exact:true}).click();await check('navigation open');
    await open('/tervix');if(width===390)assert.ok(await frame.locator('nav a:visible').count());else await frame.getByRole('button',{name:'Platform',exact:true}).click();await check('navigation open');
-   await open('/nuvexa');if(width===390)await frame.locator('.mh-header [data-framer-name="Menu Button"]').click();else await frame.locator('.mh-header [data-framer-name="Products"]').hover();await check('navigation open');
+   await open('/nuvexa');if(width===390)await frame.locator('.mh-header [data-framer-name="Menu Button"]').click();else await frame.locator('.mh-header [data-framer-name="Products"]').hover();
+   // The menu fades in with script, so its text has its real colors only once it's fully there.
+   await source.waitForFunction(name=>Number(getComputedStyle(document.querySelector(`[data-framer-name="${name}"]`)!).opacity)>0.99,width===390?'Mobile Menu':'Distributors Panel');await check('navigation open');
    await open('/dashboards/ai-chatbot');await frame.locator('.add-button').click();await check('attachment menu');await frame.getByRole('menuitem',{name:'Add browser tabs',exact:true}).or(frame.locator('.menu button').filter({hasText:'Add browser tabs'})).first().click();await frame.getByRole('dialog').waitFor();await check('page dialog');
    await open('/dashboards/infra-dashboard');
    if(width===390){for(const tab of ['Usage','Alerts','Recents']){await frame.getByRole('radio',{name:tab,exact:true}).click();await check(`selected ${tab.toLowerCase()}`);}

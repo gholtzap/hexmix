@@ -91,6 +91,11 @@ try{
   page.on('request',request=>{if(/\/tervix\/_next\/static\/chunks\/.*\.js/.test(request.url()))unused.push(request.url());});
   await page.goto(`${base}/${site}`);await page.locator('iframe[data-preview-ready=true]').waitFor();
   const frame=page.frames().find(item=>item.parentFrame())!;
+  if(site==='nuvexa'){
+   // Its opening motion is skipped while the page is covered, so its words are all there at once.
+   const hidden=await page.frameLocator('iframe').locator('h1 span[style*="opacity"]').evaluateAll(words=>words.filter(word=>Number(getComputedStyle(word).opacity)<1).length);
+   if(hidden)throw new Error(`nuvexa: ${hidden} words of the headline were still hidden when the page was shown`);
+  }
   if(site==='tervix'){
    const fading=await frame.evaluate(()=>document.getAnimations().filter(animation=>animation instanceof CSSTransition&&animation.playState==='running').length);
    if(fading)throw new Error(`tervix: ${fading} transitions were still running when the page was shown`);
