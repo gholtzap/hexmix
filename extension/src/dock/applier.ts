@@ -11,6 +11,7 @@
 // | exact/rough | drag, with only the palette changed       | rough; settles after a rest              |
 // | rough       | anything else, or the rest ends           | exact                                    |
 // | nothing     | any                                       | exact                                    |
+// | any         | close                                     | the page's own colors; requests are ignored |
 
 import type { Role } from "../../../src/lib/palette.ts";
 import { sameLook, type SiteLook } from "../look.ts";
@@ -40,12 +41,20 @@ export function createApplier(engine: Engine, onStatus: (status: PageStatus) => 
   let rest: ReturnType<typeof setTimeout> | undefined;
   let waiting: { target: Target; dragging: boolean } | null = null;
   let running = false;
+  let closed = false;
+  /** Settles once the running change and those after it are done. */
+  let drained: Promise<void> = Promise.resolve();
+
+  async function clear() {
+    await engine.setFonts(null);
+    const status = await engine.reset();
+    frames([["setFonts", [null]], ["reset", []]]);
+    return status;
+  }
 
   async function show(target: Target) {
     if (target === null) {
-      await engine.setFonts(null);
-      onStatus(await engine.reset());
-      frames([["setFonts", [null]], ["reset", []]]);
+      onStatus(await clear());
       return;
     }
     // Photos are set first so the apply that follows tones them, without a second pass.
@@ -84,11 +93,24 @@ export function createApplier(engine: Engine, onStatus: (status: PageStatus) => 
 
   /** Shows the target on the page once any running change finishes. */
   function request(target: Target, dragging = false) {
+    if (closed) return;
     waiting = { target, dragging };
-    if (!running) void drain();
+    if (!running) drained = drain();
   }
 
-  return { request };
+  /**
+   * Gives the page its own colors back for good. A change that's under way finishes first and nothing
+   * waiting runs after it, so the page can't be recolored once the controls are gone.
+   */
+  async function close() {
+    closed = true;
+    waiting = null;
+    await drained;
+    clearTimeout(rest);
+    await clear();
+  }
+
+  return { request, close };
 }
 
 /** Same-site frames have their own copy of the engine; the service worker reaches them. */

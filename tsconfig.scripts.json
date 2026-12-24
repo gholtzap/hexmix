@@ -27,7 +27,8 @@
     "tervix/scripts/**/*.mts",
     "nuvexa/scripts/**/*.mts",
     "config/**/*.mts",
-    "browser/**/*.d.ts"
+    "browser/**/*.d.ts",
+    "extension/src/chrome.d.ts"
   ],
   "exclude": [
     "node_modules"

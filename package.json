@@ -6,7 +6,7 @@
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
-    "test": "node --experimental-strip-types --test src/lib/*.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/*.test.ts scripts/test-extension-applier.mts",
     "lint:ui": "lintapple \"${APP_URL:-http://127.0.0.1:3000}\" --ready '[data-app-ready]' --json",
     "test:picker": "node scripts/check-color-picker.mts",
     "test:palettes": "node scripts/check-palettes.mts",
