@@ -335,20 +335,36 @@
             catch { /* A remote stylesheet is read-only. */ }
         }
     };
-    const recolorElements = (element) => {
-        if (element.nodeType !== 1)
-            return;
-        for (const node of [element, ...element.querySelectorAll("[style], [fill], [stroke], [stop-color], [flood-color], a, button, svg")]) {
-            if (node.hasAttribute("style"))
-                recolorDeclarations(node.style, node.hasAttribute("data-preview-foreground"));
+    /** Each element's inline style after it was last recolored. Recoloring that again would change nothing. */
+    const recolored = new WeakMap<Element, string>();
+    const inlineStyle = (node: Element) => `${node.hasAttribute("data-preview-foreground")}${node.getAttribute("style")}`;
+    const recolorElements = (elements: Iterable<Node>) => {
+        const nodes = new Set<HTMLElement>();
+        for (const element of elements) {
+            if (!(element instanceof Element) || nodes.has(element as HTMLElement))
+                continue;
+            nodes.add(element as HTMLElement);
+            for (const node of element.querySelectorAll<HTMLElement>("[style], [fill], [stroke], [stop-color], [flood-color], a, button, svg"))
+                nodes.add(node);
+        }
+        // Read every computed color before writing any, so the browser works out the page's styles once.
+        const defaults = new Map<HTMLElement, [string, string]>();
+        for (const node of nodes) {
             if (site === "nuvexa" && node.tagName === "A" && getComputedStyle(node).color === "rgb(0, 0, 238)")
-                node.style.color = "var(--p-primary)";
-            if (site === "nuvexa" && node.tagName === "BUTTON" && getComputedStyle(node).color === "rgb(0, 0, 0)")
-                node.style.color = "var(--p-text)";
+                defaults.set(node, ["color", "var(--p-primary)"]);
+            else if (site === "nuvexa" && node.tagName === "BUTTON" && getComputedStyle(node).color === "rgb(0, 0, 0)")
+                defaults.set(node, ["color", "var(--p-text)"]);
+            else if (node.tagName.toLowerCase() === "svg" && !node.hasAttribute("fill") && getComputedStyle(node).fill === "rgb(0, 0, 0)")
+                defaults.set(node, ["fill", "var(--p-text)"]);
+        }
+        for (const node of nodes) {
+            if (node.hasAttribute("style") && recolored.get(node) !== inlineStyle(node))
+                recolorDeclarations(node.style, node.hasAttribute("data-preview-foreground"));
+            const unset = defaults.get(node);
+            if (unset)
+                node.style.setProperty(...unset);
             if (site === "nuvexa" && node.matches('[data-framer-name="Menu Button"] [data-framer-name="Menu Label"] p') && node.style.getPropertyValue("color") !== "var(--p-on-background)")
                 node.style.setProperty("color", "var(--p-on-background)", "important");
-            if (node.tagName.toLowerCase() === "svg" && !node.hasAttribute("fill") && getComputedStyle(node).fill === "rgb(0, 0, 0)")
-                node.style.fill = "var(--p-text)";
             for (const property of ["fill", "stroke", "stop-color", "flood-color"]) {
                 if (node.hasAttribute("data-preview-foreground"))
                     continue;
@@ -360,12 +376,14 @@
                         node.style.setProperty(property, next);
                 }
             }
+            if (node.hasAttribute("style"))
+                recolored.set(node, inlineStyle(node));
         }
     };
     let recolorQueued = false;
     const recolorPage = () => {
         recolorSheets();
-        recolorElements(document.body);
+        recolorElements([document.body]);
     };
     new MutationObserver((records) => {
         if (!mediaPalette || recolorQueued)
@@ -374,13 +392,7 @@
         requestAnimationFrame(() => {
             recolorQueued = false;
             recolorSheets();
-            for (const record of records) {
-                if (record.type === "attributes")
-                    recolorElements(record.target);
-                else
-                    for (const node of record.addedNodes)
-                        recolorElements(node);
-            }
+            recolorElements(records.flatMap(record => record.type === "attributes" ? [record.target] : [...record.addedNodes]));
         });
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "fill", "stroke", "stop-color", "flood-color"] });
     document.addEventListener("load", (event) => {
