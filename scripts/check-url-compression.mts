@@ -46,7 +46,7 @@ async function share(page: Page) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.match(href, /^https?:/, 'Share must copy a completed link');
-  const id = /^\/s\/([a-f0-9]{32})$/.exec(new URL(href).pathname)?.[1];
+  const id = /^\/s\/([\w-]{12,32})$/.exec(new URL(href).pathname)?.[1];
   if (id) snapshots.add(id);
   return href;
 }
@@ -95,7 +95,7 @@ try {
     await page.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.querySelector('#hfaq-q-2')?.getAttribute('aria-expanded') === 'true');
     const href = await share(page);
     const sharedParameter = stateParameter(new URL(href));
-    const snapshot = /^\/s\/([a-f0-9]{32})$/.exec(new URL(href).pathname)?.[1];
+    const snapshot = /^\/s\/([\w-]{12,32})$/.exec(new URL(href).pathname)?.[1];
     const shared = sharedParameter ? parseState(sharedParameter) : (await (await page.request.get(`${base}/api/shares/${snapshot}`)).json()).state as ViewState;
     const encodedShared = encodeState(shared);
     assert.match(encodedShared, /^\./);
