@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { preload } from "react-dom";
 import { extensionURL } from "@/lib/extension";
 import { defaultDarkPalette } from "@/lib/palette";
 import { previewCatalog, previewHref } from "@/lib/preview-catalog";
@@ -9,6 +10,8 @@ import PreviewThumbnail from "./PreviewThumbnail";
 const samples = previewHref("/", defaultDarkPalette, "System", "System", []);
 
 export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
+  // The demo's still picture is the largest thing on the page, and the browser would otherwise find it only after reading the styles.
+  for (const [name, media] of [["wide", "(min-width: 601px)"], ["narrow", "(max-width: 600px)"]]) preload(`/extension-demo/${name}.webp`, { as: "image", fetchPriority: "high", media });
   const add = <a className={canAdd ? "extension-action" : "extension-link"} href={extensionURL} target="_blank" rel="noopener noreferrer">{canAdd ? "Add to Chrome" : "See the extension"}</a>;
   const browse = <Link className={canAdd ? "extension-link" : "extension-action"} href={samples} prefetch={false}>Try sample sites</Link>;
   return <div className="home-page" data-app-ready>

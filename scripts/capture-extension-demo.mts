@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import sharp from 'sharp';
 import {chromium, type Locator} from 'playwright';
 
 const app = process.argv[2] ?? 'http://127.0.0.1:3000';
@@ -96,7 +97,8 @@ for (const {name, width, height, scale} of [{name: 'wide', width: 1280, height: 
   }
   await writeFile(join(work, 'list.txt'), list.join('\n'));
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-i', join(work, 'list.txt'), '-vf', 'fps=30,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryslow', '-crf', '25', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-movflags', '+faststart', '-an', `${out}/${name}.mp4`]);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', `${out}/${name}.mp4`, '-frames:v', '1', '-q:v', '4', `${out}/${name}.jpg`]);
+  const still = execFileSync('ffmpeg', ['-v', 'error', '-i', `${out}/${name}.mp4`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], {maxBuffer: 5e7});
+  await sharp(still).webp({quality: 88, effort: 6, smartSubsample: true}).toFile(`${out}/${name}.webp`);
   await rm(work, {recursive: true});
   console.log(`${name}: ${frames.length} frames, ${(frames.at(-1)!.time - frames[0].time).toFixed(1)} s`);
 }

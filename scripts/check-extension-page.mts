@@ -24,8 +24,16 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(base);
+    const scripts: string[] = [];
+    page.on('response', async response => { if (response.request().resourceType() === 'script') scripts.push(await response.text().catch(() => '')); });
+    const response = (await page.goto(base))!;
     await page.locator('[data-app-ready]').waitFor();
+    // Served from a cache, with the page in the HTML, and without the palette tool's code.
+    assert.doesNotMatch(response.headers()['cache-control'], /no-store/);
+    assert.match(await response.text(), /Try new colors on any website\.<\/h1>/);
+    assert.equal(await page.title(), 'Hexmix — Try new colors on any website');
+    await page.waitForLoadState('load');
+    assert(scripts.length > 0 && !scripts.some(code => code.includes('Shuffle palette')), 'The page must not load the palette tool');
 
     // The main action is the one this visitor can take.
     const actions = page.locator('.extension-actions a');
@@ -59,6 +67,13 @@ try {
     await page.getByRole('link', { name: 'Try sample sites' }).click();
     await page.getByRole('region', { name: 'Color toolbar' }).waitFor();
     assert.deepEqual(readPalette(new URL(page.url()).search), defaultDarkPalette);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.equal(await page.title(), 'Hexmix — Choose colors on real designs');
+    assert(scripts.some(code => code.includes('Shuffle palette')), 'The palette tool brings its own code');
+    await page.goBack();
+    await page.locator('#extension-title').waitFor();
+    await page.goForward();
+    await page.getByRole('region', { name: 'Color toolbar' }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'Get the extension' }).getAttribute('href'), extensionURL);
     await page.getByRole('link', { name: 'Hexmix', exact: true }).click();
     await page.locator('#extension-title').waitFor();
