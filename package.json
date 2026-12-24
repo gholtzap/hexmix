@@ -15,6 +15,7 @@
     "test:theme-transfer": "node scripts/check-theme-transfer.mts",
     "test:thumbnails": "node scripts/check-thumbnails.mts",
     "capture:previews": "node scripts/capture-previews.mts",
+    "capture:layers": "node scripts/capture-layers.mts",
     "test:home": "node scripts/check-home.mts",
     "test:extension-page": "node scripts/check-extension-page.mts",
     "test:comparison": "node scripts/check-comparison.mts",
@@ -64,7 +65,6 @@
     "test:extension:window": "npm run build:extension && node scripts/check-extension-window.mts",
     "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts",
     "package:extension": "node scripts/package-extension.mts",
-    "capture:extension-demo": "npm run build:extension && node scripts/capture-extension-demo.mts",
     "store-images:extension": "npm run build:extension && node scripts/capture-store-images.mts"
   },
   "dependencies": {

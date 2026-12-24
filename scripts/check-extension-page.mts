@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium, devices } from 'playwright';
+import sharp from 'sharp';
 import { expectUI } from 'lintapple/playwright';
 import { extensionURL } from '../src/lib/extension.ts';
 import { defaultDarkPalette, readPalette } from '../src/lib/palette.ts';
@@ -8,63 +9,120 @@ import { defaultDarkPalette, readPalette } from '../src/lib/palette.ts';
 const base = process.env.APP_URL || 'http://127.0.0.1:3000';
 const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
-const policy = JSON.parse(await readFile('ui-policy.json', 'utf8'));
-// The full Chromium build; the default headless one can't play the demo's video format.
+const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
+// This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
+const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [14, 15, 16, 17, 18, 20, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
+  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
+let lowest = Infinity;
 const chrome = devices['Desktop Chrome'].userAgent, phone = devices['iPhone 13'].userAgent;
 try {
-  for (const { name, userAgent, width, canAdd } of [
+  await Promise.all([
     { name: 'chrome', userAgent: chrome, width: 1440, canAdd: true },
     { name: 'chrome-narrow', userAgent: chrome, width: 390, canAdd: true },
     { name: 'phone', userAgent: phone, width: 390, canAdd: false },
     { name: 'safari', userAgent: devices['Desktop Safari'].userAgent, width: 1440, canAdd: false },
-  ]) for (const colorScheme of ['light', 'dark'] as const) {
+  ].map(async ({ name, userAgent, width, canAdd }) => { for (const colorScheme of ['light', 'dark'] as const) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, userAgent, colorScheme });
+    // The visitors run at once and would share the computer's clipboard, so each page keeps its own.
+    await context.addInitScript(() => { navigator.clipboard.writeText = async text => { (window as any).copiedText = text; }; });
     const page = await context.newPage();
+    const audit = async (state: string) => {
+      await page.waitForTimeout(400);
+      let report = { findings: [] };
+      try { await expectUI(page, { attach: async (_, data) => { report = JSON.parse(String(data.body)); } }, policy); }
+      finally { reports.push({ name, colorScheme, state, report }); }
+      await page.screenshot({ path: `${output}/${name}-${colorScheme}-${state}.png` });
+    };
     page.setDefaultTimeout(15000);
     page.on('pageerror', error => errors.push(error.message));
     const scripts: string[] = [];
     page.on('response', async response => { if (response.request().resourceType() === 'script') scripts.push(await response.text().catch(() => '')); });
+    /** Measures the brightest part of the picture behind each line of text. */
+    const readable = async (state: string) => {
+      const lines = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('section:has(canvas) :is(header a, h1, h2, p, [data-actions] a:last-child)')].filter(node => node.checkVisibility({ visibilityProperty: true })).flatMap(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const large = parseFloat(getComputedStyle(node).fontSize) >= 24;
+        return [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1).map(box => ({ text: node.textContent!.slice(0, 24), color: getComputedStyle(node).color, need: large ? 3 : 4.5, box: { x: box.x, y: box.y, width: box.width, height: box.height } }));
+      }));
+      const hide = await page.addStyleTag({ content: 'section:has(canvas) :is(header, h1, h2, p, [data-actions]) { opacity: 0 !important }' });
+      const picture = sharp(await page.screenshot());
+      const { data, info } = await picture.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      await hide.evaluate(node => (node as HTMLElement).remove());
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+      assert(lines.length > 0);
+      for (const { text, color, need, box } of lines) {
+        const ink = light(color.match(/\d+/g)!.slice(0, 3).map(Number));
+        let brightest = 0;
+        for (let y = Math.max(0, Math.floor(box.y)); y < Math.min(info.height, box.y + box.height); y++) for (let x = Math.max(0, Math.floor(box.x)); x < Math.min(info.width, box.x + box.width); x++) {
+          const i = (y * info.width + x) * 3;
+          brightest = Math.max(brightest, light([data[i]!, data[i + 1]!, data[i + 2]!]));
+        }
+        const ratio = (ink + 0.05) / (brightest + 0.05);
+        lowest = Math.min(lowest, ratio / need);
+        assert(ratio >= need, `${name} ${state}: "${text}" has a contrast of ${ratio.toFixed(2)}:1`);
+      }
+    };
     const response = (await page.goto(base))!;
     await page.locator('[data-app-ready]').waitFor();
     // Served from a cache, with the page in the HTML, and without the palette tool's code.
     assert.doesNotMatch(response.headers()['cache-control'], /no-store/);
-    assert.match(await response.text(), /Try new colors on any website\.<\/h1>/);
-    assert.equal(await page.title(), 'Hexmix — Try new colors on any website');
+    assert.match(await response.text(), /Change the colors of any website\.<\/h1>/);
+    assert.equal(await page.title(), 'Hexmix — Change the colors of any website');
     await page.waitForLoadState('load');
     assert(scripts.length > 0 && !scripts.some(code => code.includes('Shuffle palette')), 'The page must not load the palette tool');
 
     // The main action is the one this visitor can take.
-    const actions = page.locator('.extension-actions a');
+    const actions = page.locator('[data-actions]').first().locator('a');
     assert.deepEqual(await actions.allTextContents(), canAdd ? ['Add to Chrome', 'Try sample sites'] : ['Try sample sites', 'See the extension'], name);
-    assert.equal(await actions.first().getAttribute('class'), 'extension-action');
-    assert.equal(await page.locator(`a[href="${extensionURL}"]`).count(), 1);
-    assert.equal(await page.getByText('The extension needs Chrome on a computer.').count(), canAdd ? 0 : 1);
+    assert.equal(await page.locator(`a[href="${extensionURL}"]`).count(), 2);
+    assert.equal(await page.getByText('The extension needs Chrome on a computer.').count(), canAdd ? 0 : 2);
     const box = (await actions.first().boundingBox())!;
     assert(box.y + box.height < 900, 'The main action must show without scrolling');
-    assert.equal(await page.getByRole('region', { name: 'Color toolbar' }).count(), 0);
-    assert(await page.locator('.home-page').evaluate(node => node.scrollWidth <= innerWidth), 'The page must not scroll sideways');
+    const root = page.locator('[data-app-ready]');
+    assert(await root.evaluate(node => node.scrollWidth <= innerWidth), 'The page must not scroll sideways');
+    assert.equal(await root.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(8, 8, 10)', 'The page is dark whatever the device prefers');
 
-    // The recording plays by itself, in the size made for this screen, and can be stopped.
-    const video = page.locator('.extension-demo video');
-    await page.waitForFunction(() => document.querySelector('video')!.currentTime > 0.2);
-    assert.match(await video.evaluate((node: HTMLVideoElement) => node.currentSrc), width > 600 ? /wide\.mp4$/ : /narrow\.mp4$/);
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
-    assert.equal(await video.evaluate((node: HTMLVideoElement) => node.paused), true);
+    // The layers draw, and a label changes its color.
+    await page.locator('canvas[data-ready]').waitFor();
+    const scroll = (part: number) => root.evaluate((node, part) => { node.scrollTop = part * (node.querySelector('section')!.offsetHeight - node.clientHeight); }, part);
+    const primary = page.locator('[data-role="primary"]');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-role="background"]')!).opacity === '1');
+    await audit('start');
+    await readable('start');
+    for (const part of [0.22, 0.44, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
+    await scroll(0); await primary.waitFor();
+    await primary.locator('input').fill('#00ffaa');
+    await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
+    assert.match(await page.locator('pre').innerText(), /--color-primary: #00ffaa;/);
 
-    await page.locator('.home-preview-card').last().scrollIntoViewIfNeeded();
-    await page.locator('.home-page').evaluate(node => { node.scrollTop = 0; });
+    // The toolbar arrives with the finished site. Its controls change the colors and copy exactly the code on the page.
+    const bar = page.getByRole('toolbar', { name: 'Site colors' });
+    await scroll(1); await bar.waitFor();
+    await page.waitForFunction(() => document.querySelector('[role="toolbar"]')!.getBoundingClientRect().bottom < innerHeight - 8);
+    const place = (await bar.boundingBox())!;
+    assert(place.x >= 8 && place.x + place.width <= width - 8, 'The toolbar must fit the screen');
+    assert.equal(await primary.isVisible(), false, 'The labels leave with the sheets');
+    await bar.getByRole('button', { name: /^Use / }).first().click();
+    assert.equal(await bar.getByRole('button', { pressed: true }).count(), 1);
+    if (width > 760) {
+      const before = await page.locator('pre').innerText();
+      await bar.getByRole('button', { name: 'Shuffle colors' }).click();
+      await page.waitForFunction(old => document.querySelector('pre')!.innerText !== old, before);
+    }
+    await audit('finished');
+    await bar.getByRole('button', { name: 'Copy CSS' }).click();
+    await bar.getByRole('button', { name: 'Copied' }).waitFor();
+    assert.equal((await page.evaluate(() => (window as any).copiedText as string)).trim(), (await page.locator('pre').evaluate(node => node.textContent!)).trim());
     await page.mouse.move(1, 1);
-    let report = { findings: [] };
-    try { await expectUI(page, { attach: async (_, data) => { report = JSON.parse(String(data.body)); } }, policy); }
-    finally { reports.push({ name, colorScheme, report }); }
-    await page.screenshot({ path: `${output}/${name}-${colorScheme}.png` });
+    await page.locator('#code-title').scrollIntoViewIfNeeded();
+    await root.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await audit('end');
+    await scroll(0);
 
-    // The sample sites are still here, and lead to the palette tool.
-    assert.equal(await page.locator('.home-preview-link').count(), 6);
-    await page.getByRole('link', { name: 'Try sample sites' }).click();
+    // The sample sites open the palette tool.
+    await page.getByRole('link', { name: 'Try sample sites' }).first().click();
     await page.getByRole('region', { name: 'Color toolbar' }).waitFor();
     assert.deepEqual(readPalette(new URL(page.url()).search), defaultDarkPalette);
     assert.equal(new URL(page.url()).pathname, '/');
@@ -77,21 +135,31 @@ try {
     assert.equal(await page.getByRole('link', { name: 'Get the extension' }).getAttribute('href'), extensionURL);
     await page.getByRole('link', { name: 'Hexmix', exact: true }).click();
     await page.locator('#extension-title').waitFor();
-    await page.getByRole('link', { name: 'Avenlo', exact: true }).click();
-    await page.waitForURL(/\/avenlo\?/);
     await context.close();
-  }
+  } }));
 
-  // Someone who asks for less motion gets a still picture until they press Play.
+  // Someone who asks for less motion gets the layers without the opening or the drift.
   const still = await browser.newPage({ reducedMotion: 'reduce', userAgent: chrome });
   await still.goto(base);
-  await still.waitForTimeout(1500);
-  assert.equal(await still.locator('video').evaluate((node: HTMLVideoElement) => node.paused), true);
-  await still.getByRole('button', { name: 'Play', exact: true }).click();
-  await still.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await still.locator('canvas[data-ready]').waitFor();
+  await still.waitForTimeout(300);
+  const spot = () => still.locator('[data-role="text"]').evaluate(node => node.style.transform);
+  const first = await spot();
+  await still.mouse.move(900, 500); await still.waitForTimeout(600);
+  assert.equal(await spot(), first);
+
+  // A browser that can't draw the layers gets one picture, and the rest of the page.
+  const plain = await browser.newPage({ userAgent: chrome });
+  await plain.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  await plain.goto(base);
+  await plain.getByRole('img', { name: /pulled apart/ }).waitFor();
+  assert.equal(await plain.locator('canvas').isVisible(), false);
+  assert.equal(await plain.getByRole('toolbar').count(), 0);
+  await plain.locator('#code-title').scrollIntoViewIfNeeded();
+  await plain.screenshot({ path: `${output}/without-webgl.png` });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
   await writeFile(`${output}/report.json`, JSON.stringify({ reports, errors }, null, 2));
 }
-console.log(`Checked the extension page: ${reports.length} visitors and themes; no findings.`);
+console.log(`Checked the extension page: ${reports.length} states; no findings. The closest text has ${lowest.toFixed(1)} times the contrast it needs.`);
