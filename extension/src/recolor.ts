@@ -11,7 +11,8 @@ import { createImages, imageAttributes, keepVisible, type Surface } from "./imag
 type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
 type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
-type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>> };
+/** `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
+type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>>; inDark?: boolean };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
 type Shade = { color: string; image: string };
@@ -68,6 +69,8 @@ const mappedText = new Map<string, string>();
 const produced = new Map<string, string>();
 /** Colors moved off their palette color to stay visible where they're drawn, and the page color each came from. */
 const nudged = new Map<string, string>();
+/** The page color behind each color drawn in a dark area that stays dark. */
+const kept = new Map<string, string>();
 const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
 const variableEdits: { selector: string; prop: string; value: string }[] = [];
 const inlineEdits = new Map<Element, string | null>();
@@ -644,6 +647,8 @@ async function scan() {
       const shade = tint(el, layer);
       if (shade) (original.layers ??= {})[layer] = shade;
     }
+    const parent = visualParent(el);
+    if (parent && originals.get(parent)?.inDark) original.inDark = true;
     originals.set(el, original);
     // Hidden elements keep their originals for later but don't count toward the page's colors, and
     // neither do the shapes of masks and clip paths, which are never seen.
@@ -662,6 +667,8 @@ async function scan() {
     const panelSized = (Math.min(rect.width, rect.height) >= 100 && area >= 40000) || (rect.width >= 400 && rect.height >= 48) ||
       (!style.display.startsWith("inline") && rect.width >= 160 && rect.height >= 24);
     if (fill && fill.a > 0.5 && panelSized) stats.get(hex(fill))!.panel = true;
+    // A bar, footer or code block with a dark fill of its own; a light one inside it is light again.
+    if (fill && fill.a >= 0.99 && (area >= 40000 || (rect.width >= 400 && rect.height >= 40)) && !el.closest(interactive)) original.inDark = isDarkFill(fill);
     if (fill && fill.a > 0 && stats.has(hex(fill))) stats.get(hex(fill))!.filled = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
@@ -763,6 +770,7 @@ function buildModel() {
   mappedText.clear();
   produced.clear();
   nudged.clear();
+  kept.clear();
 }
 
 /** The palette's colors, which are all of the model that depends on the palette. */
@@ -797,6 +805,36 @@ function mapColor(color: RGBA): RGBA {
     mapped.set(key, next);
     produced.set(hex(next), key);
   }
+  return { ...next, a: color.a };
+}
+
+const isDarkFill = (color: RGBA) => { const lch = toOklch(color); return isNeutral(lch) && lch.l <= 0.4; };
+
+/** An element the page added after it was read is where its nearest container from then is. */
+function isInDark(el: Element) {
+  for (let node: Element | null = el; node; node = visualParent(node)) {
+    const original = originals.get(node);
+    if (original) return !!original.inDark;
+  }
+  return false;
+}
+
+/**
+ * How an element's colors are mapped. On a light page, dark is what stands out, so a dark palette
+ * turns dark text light. A large dark area, like a black bar or footer, would become the brightest
+ * thing on the page that way. It stays dark, and what's in it keeps its place between dark and light.
+ */
+function mapFor(el: Element): (color: RGBA) => RGBA {
+  return isInDark(el) && model!.bg.l > 0.5 && toOklch(model!.target.background).l < 0.5 ? mapInDark : mapColor;
+}
+
+function mapInDark(color: RGBA): RGBA {
+  const key = hex(color), lch = toOklch(color);
+  if (overrides[key] || !isNeutral(lch)) return mapColor(color);
+  const { background, text } = model!.target;
+  // Black goes a little deeper than the palette's background, so the area still reads as its own.
+  const next = lch.l <= 0.3 ? mix(background, { r: 0, g: 0, b: 0, a: 1 }, 0.4 * (1 - lch.l / 0.3)) : mix(background, text, (lch.l - 0.3) / 0.7);
+  kept.set(hex(next), key);
   return { ...next, a: color.a };
 }
 
@@ -1286,11 +1324,12 @@ function fixElement(el: Element) {
 function fixColors(el: Element) {
   // Masks and clip paths shape other elements by their lightness, so they keep their colors.
   if (shaping(el)) return;
+  const map = mapFor(el);
   const style = (el as HTMLElement).style;
   if (style?.length) eachDeclaration(style, (prop, value) => {
     // The extension's own declarations are already recolored.
     if (ownInline.get(el)?.get(prop) === value) return;
-    const next = visit(value, prop, mapColor);
+    const next = visit(value, prop, map);
     if (next !== value) setInline(el, prop, next);
   });
   const computed = getComputedStyle(el);
@@ -1311,15 +1350,18 @@ function fixColors(el: Element) {
     if (prop === "outline-color" && computed.outlineStyle === "none") continue;
     const now = parseColor(computed.getPropertyValue(prop));
     if (!now || now.a === 0) continue;
-    const before = original ? had : produced.has(hex(now)) ? null : now;
+    let before = original ? had : produced.has(hex(now)) ? null : now;
+    // A box added to a dark area later is drawn by rules rewritten for the rest of the page. Its text
+    // color may be its container's, so the contrast check below looks after that.
+    if (!original && !before && map !== mapColor && prop !== "color" && !ownInline.get(el)?.has(prop) && computed.getPropertyValue(prop) !== computed.color) before = parseColor(produced.get(hex(now))!);
     if (!before || before.a === 0) continue;
-    const plain = original && !svg && !/^(border|outline)/.test(prop);
+    const plain = original && map === mapColor && !svg && !/^(border|outline)/.test(prop);
     if (plain) {
       let to = mappedText.get(original.colors[prop]);
       if (to === undefined) mappedText.set(original.colors[prop], (to = hex(mapColor(before))));
       if (to === hex(now)) continue;
     }
-    let expected = mapColor(before);
+    let expected = map(before);
     // A shape, like a logo drawn inline, stays visible on what it's drawn on. On a photo, it keeps
     // the color it was designed for, as text there does.
     if (svg && (prop === "fill" || prop === "stroke")) {
@@ -1345,12 +1387,13 @@ function fixColors(el: Element) {
     if (!nowColors.length && !original && !now.includes("url(")) continue;
     const before = original ? original.colors[prop] : nowColors.some((c) => produced.has(c.slice(0, 7))) ? null : now;
     if (!before || before === "none") continue;
-    const expected = visit(before, prop, mapColor);
+    const expected = visit(before, prop, map);
     if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) writes.push([prop, expected]);
   }
   for (const [prop, value] of writes) setInline(el, prop, value);
   keepScrim(el, original);
   keepLayerScrims(el, original);
+  if (map !== mapColor) mapLayers(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && (parseColor(original.colors["background-color"])?.a ?? 0) > 0.5 && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
@@ -1404,7 +1447,8 @@ function surfaceColors(el: Element): Surface | null {
     // The page's own colors, mapped: the surface may not be recolored yet when a picture is. A box
     // that keeps its background, like one a canvas fills, keeps it here too.
     const original = originals.get(node);
-    const map = (c: RGBA) => (original && !keepsBackground(node) ? mapColor(c) : c);
+    const own = mapFor(node);
+    const map = (c: RGBA) => (original && !keepsBackground(node) ? own(c) : c);
     const image = original?.colors["background-image"] ?? style.backgroundImage;
     const base = parseColor(original?.colors["background-color"] ?? style.backgroundColor);
     if (image !== "none") {
@@ -1641,6 +1685,15 @@ function keepLayerScrims(el: Element, original: Original | undefined) {
     // A layer put behind the page's contents, like a backdrop fading into a grid, isn't over another picture.
     if (!own && parseInt(now.zIndex) < 0) continue;
     layerRule(el, layer, `background-color:${shade.color}!important;background-image:${shade.image}!important`);
+    layerKept.add(el);
+  }
+}
+
+/** A fade or tint a ::before or ::after box draws in a dark area, like the end of a scrolling list, blends into that area. */
+function mapLayers(el: Element, original: Original | undefined, map: (color: RGBA) => RGBA) {
+  if (!original?.layers || layerKept.has(el)) return;
+  for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
+    layerRule(el, layer, `background-color:${visit(shade.color, "background-color", map)}!important;background-image:${visit(shade.image, "background-image", map)}!important`);
     layerKept.add(el);
   }
 }
@@ -1946,9 +1999,13 @@ type Follow = {
   freezes: HTMLStyleElement[];
 };
 let following: Follow | null = null;
+/** Marks a page color that was drawn in a dark area. */
+const inDarkMark = "dark ";
+const mapKey = (key: string) => (key.startsWith(inDarkMark) ? mapInDark(parseColor(key.slice(inDarkMark.length))!) : mapColor(parseColor(key)!));
 
 function startFollow(): Follow {
   const from = new Map([...nudged, ...produced]);
+  for (const [color, key] of kept) if (!from.has(color)) from.set(color, `${inDarkMark}${key}`);
   const now = new Map<string, string>();
   const group = <T,>() => {
     const groups = new Map<string, Written<T>>();
@@ -1961,7 +2018,7 @@ function startFollow(): Follow {
         if (!found) {
           const keys = [...new Set(keysOf().filter((key): key is string => !!key))];
           groups.set(id, (found = { prop, value, keys, last: last(), at: [] }));
-          for (const key of keys) now.set(key, hex(mapColor(parseColor(key)!)));
+          for (const key of keys) now.set(key, hex(mapKey(key)));
         }
         if (found.keys.length) found.at.push(at);
       },
@@ -2002,7 +2059,7 @@ function follow(next: Palette) {
     mappedText.clear();
     const changed = new Set<string>();
     for (const [key, last] of now) {
-      const color = hex(mapColor(parseColor(key)!));
+      const color = hex(mapKey(key));
       if (color === last) continue;
       now.set(key, color);
       changed.add(key);
@@ -2019,7 +2076,7 @@ function follow(next: Palette) {
       if (!moves(entry)) continue;
       const value = visit(entry.value, entry.prop, (color) => {
         const key = from.get(hex(color));
-        return key ? { ...mapColor(parseColor(key)!), a: color.a } : null;
+        return key ? { ...mapKey(key), a: color.a } : null;
       });
       if (value === entry.last) continue;
       entry.last = value;

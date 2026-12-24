@@ -48,7 +48,7 @@ main { padding: 24px; }
 <link rel="stylesheet" href="CDN/cdn.css">
 <link rel="stylesheet" href="BLOCKED/blocked.css">
 </head><body>
-<header id="header" style="background:#27272a;color:#fafafa;padding:16px">Inline header</header>
+<header id="header" style="background:#27272a;color:#fafafa;padding:16px">Inline header <span id="headerchip" style="background:#ffffff;color:#27272a;padding:4px">Sign up</span></header>
 <main>
 <h1>Recolor fixture <svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="#2563eb"/></svg></h1>
 <p class="card" id="card">Card text on a gray surface with a light border.</p>
@@ -835,6 +835,22 @@ try {
   assert.equal(await fixture.locator('#blendtext').evaluate(el => getComputedStyle(el).mixBlendMode), 'normal', 'Multiplied text on a dark tile is drawn plainly');
   near(await color(fixture, '#btn'), palette.primary, 'Brand button uses primary');
   assert.notEqual(await color(fixture, '#header'), '#27272a', 'Inline header background is remapped');
+  // A dark bar on a light page stays dark, instead of becoming the page's brightest part, and what
+  // stood out in it still does.
+  const bar = await color(fixture, '#header'), chip = await color(fixture, '#headerchip');
+  assert(luminance(bar) <= luminance(palette.background), `A dark bar stays dark on a dark palette: ${bar}`);
+  assert(ratio(chip, bar) >= 4.5 && ratio(await color(fixture, '#headerchip', 'color'), chip) >= 4.5, `A light button in a dark bar stands out: ${chip} on ${bar}`);
+  // So does a dark field the page adds to the bar later.
+  await fixture.evaluate(() => {
+    const sheet = document.head.appendChild(document.createElement('style'));
+    sheet.id = 'latesheet';
+    sheet.textContent = '#latefield{background:#000000;color:#ffffff}';
+    document.getElementById('header')!.append(Object.assign(document.createElement('div'), {id: 'latefield', textContent: 'Search'}));
+  });
+  await fixture.waitForFunction(() => document.getElementById('latefield')!.style.backgroundColor !== '', null, {timeout: 5000}).catch(() => {});
+  const lateField = await color(fixture, '#latefield');
+  assert(luminance(lateField) <= luminance(palette.background) && ratio(await color(fixture, '#latefield', 'color'), lateField) >= 4.5, `A dark field added to a dark bar stays dark: ${lateField}`);
+  await fixture.evaluate(() => { document.getElementById('latefield')!.remove(); document.getElementById('latesheet')!.remove(); });
   const card = await color(fixture, '#card');
   assert(distance(card, palette.background) > 4 && distance(card, palette.background) < 60, `Card stays a subtle step from the background: ${card}`);
   // Another hue family keeps its light tint behind darker text.
@@ -2028,6 +2044,13 @@ try {
   // The dock opens with the last palette used anywhere: Blue hour, from the pictures page.
   await bodyIs(plain, blueHour.background);
   await audit(plain, 'closed');
+  // The bar fits at every width, not only the policy's sizes.
+  for (let width = 320; width <= 900; width += 20) {
+    await plain.setViewportSize({width, height: 700});
+    const spill = await plain.locator('hexmix-dock').evaluate(host => [...host.shadowRoot!.querySelectorAll('.dock, .dock button')].filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth); }).map(el => el.getAttribute('aria-label')));
+    assert.deepEqual(spill, [], `The dock's buttons fit at ${width}px`);
+  }
+  await plain.setViewportSize({width: 900, height: 900});
   await plainDock.getByRole('button', {name: /^Browse palettes/}).click();
   await audit(plain, 'browse');
   await plain.keyboard.press('Escape');
