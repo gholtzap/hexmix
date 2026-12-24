@@ -133,6 +133,8 @@ export type SceneState = {
   /** Milliseconds, or null to hold still. */
   time: number | null;
   narrow: boolean;
+  /** On a narrow screen, how far down the middle of the stack sits, from 0 to 1. */
+  middle: number;
 };
 
 /** Draws a sample site as one sheet per color role. Each sheet's color can change at any time. */
@@ -167,7 +169,7 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
   gl.clearColor(0, 0, 0, 0);
 
   /** Draws one frame. Returns where each sheet's label goes, in pixels. */
-  return function draw({ colors, apart, landed, spread, pointer, slides, lifts, time, narrow }: SceneState) {
+  return function draw({ colors, apart, landed, spread, pointer, slides, lifts, time, narrow, middle }: SceneState) {
     const boxWidth = canvas.clientWidth, boxHeight = canvas.clientHeight, density = Math.min(devicePixelRatio || 1, narrow ? 2.5 : 2);
     const w = Math.round(boxWidth * density), h = Math.round(boxHeight * density);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -181,7 +183,7 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     const first = narrow ? whole * 0.92 : Math.min(0.86, fit * 0.62);
     const size = mix(mix(first, stacked, apart), whole, landed);
     const x = narrow ? 0 : mix(mix(screen * 0.2, screen * 0.215, apart), 0, landed);
-    const y = narrow ? mix(-0.2, -0.02, landed) : mix(-0.05, 0, landed);
+    const y = narrow ? mix(0.5 - middle, -0.02, landed) : mix(-0.05, 0, landed);
     const base = chain(perspective(angle, screen, 0.05, 20), move(x, y, -1 / Math.tan(angle / 2) / 2), rotateX((-1.02 + pointer[1] * 0.1) * apart), rotateZ((0.6 + pointer[0] * 0.12) * apart), scale(size));
     const gap = (narrow ? 0.17 : 0.19) * spread * apart, separate = between(apart, 0, 0.25);
 

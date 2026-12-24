@@ -17,7 +17,6 @@
 .main:active { transform: scale(0.98); }
 .quiet { min-height: 44px; font-size: 16px; color: #c9c9c6; border-radius: 8px; }
 .quiet:hover { color: #fff; }
-.page .note { margin-top: 14px; font-size: 16px; line-height: 24px; color: #a5a5a2; }
 
 .track { height: 520dvh; }
 .stage { position: sticky; top: 0; height: 100dvh; overflow: hidden; }
@@ -64,28 +63,32 @@
 .track[data-still] :is(canvas, .caption, .tag, .dock) { display: none; }
 .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center; }
 
+.footer { display: flex; gap: 24px; }
+.narrow { display: none !important; }
+
 @media (max-width: 1080px) {
   .dock b { display: none; }
   .dock { padding-left: 14px; }
 }
 @media (max-width: 760px) {
+  .wide { display: none !important; }
+  .narrow { display: inline-flex !important; }
   .header { padding: 12px 20px; }
   .hero { top: 76px; right: 20px; bottom: auto; left: 20px; width: auto; }
   .hero h1 { font-size: 46px; }
-  .hero > p:first-of-type { max-width: none; margin: 14px 0 16px; font-size: 17px; line-height: 24px; }
-  .page .note { margin-top: 8px; font-size: 14px; line-height: 20px; }
+  .hero > p:first-of-type { max-width: 300px; margin: 16px 0 20px; font-size: 18px; line-height: 26px; }
+  .hero .quiet { display: none; }
   .main { height: 52px; }
   .page .caption { top: 84px; right: 20px; left: 20px; width: auto; font-size: 42px; }
-  .tag { gap: 6px; height: 32px; padding: 0 12px 0 5px; font-size: 14px; }
-  .tag i { width: 22px; height: 22px; }
+  .tag { flex-direction: column; justify-content: center; gap: 8px; width: calc((100% - 20px) / 5); height: 76px; padding: 0; border-radius: 12px; background: none; box-shadow: none; font-size: 12px; line-height: 16px; letter-spacing: 0; color: #c9c9c6; }
+  .tag:hover { background: none; }
+  .tag i { width: 36px; height: 36px; }
   .tag span { display: none; }
-  .dock { bottom: 16px; gap: 10px; height: 56px; padding: 0 8px 0 12px; }
-  .swatches label { width: 30px; }
-  .picks { padding-left: 10px; }
-  .picks button { width: 34px; }
-  .picks button:nth-child(n + 3) { display: none; }
-  .dock .tool { width: 36px; }
-  .dock .tool:nth-last-child(2) { display: none; }
+  .dock { bottom: 20px; gap: 12px; height: 56px; padding: 0 8px 0 12px; }
+  .swatches, .dock .tool:nth-last-child(2) { display: none; }
+  .picks { padding-left: 0; border-left: 0; }
+  .picks button { width: 42px; }
+  .picks button:last-child { display: none; }
   .end { gap: 56px; min-height: 0; padding: 90px 20px 40px; }
   .code { flex-direction: column; align-items: start; }
   .code pre { font-size: 14px; line-height: 26px; }
