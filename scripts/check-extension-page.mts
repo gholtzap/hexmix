@@ -11,8 +11,8 @@ const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [14, 15, 16, 17, 18, 20, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
-  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line.' }] };
+const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
+  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
 let lowest = Infinity;
@@ -23,8 +23,8 @@ try {
     { name: 'chrome-narrow', userAgent: chrome, width: 390, canAdd: true },
     { name: 'phone', userAgent: phone, width: 390, canAdd: false },
     { name: 'safari', userAgent: devices['Desktop Safari'].userAgent, width: 1440, canAdd: false },
-  ].map(async ({ name, userAgent, width, canAdd }) => { for (const colorScheme of ['light', 'dark'] as const) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, userAgent, colorScheme });
+  ].map(async ({ name, userAgent, width, canAdd }) => { const narrow = width <= 760, height = narrow ? 675 : 900; for (const colorScheme of ['light', 'dark'] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, userAgent, colorScheme });
     // The visitors run at once and would share the computer's clipboard, so each page keeps its own.
     await context.addInitScript(() => { navigator.clipboard.writeText = async text => { (window as any).copiedText = text; }; });
     const page = await context.newPage();
@@ -41,12 +41,13 @@ try {
     page.on('response', async response => { if (response.request().resourceType() === 'script') scripts.push(await response.text().catch(() => '')); });
     /** Measures the brightest part of the picture behind each line of text. */
     const readable = async (state: string) => {
-      const lines = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('section:has(canvas) :is(header a, h1, h2, p, [data-actions] a:last-child)')].filter(node => node.checkVisibility({ visibilityProperty: true })).flatMap(node => {
-        const range = document.createRange(); range.selectNodeContents(node);
+      const lines = await page.evaluate(narrow => [...document.querySelectorAll<HTMLElement>('section:has(canvas) :is(header a, h1, h2, p, [data-role], [data-actions] a:last-child)')].filter(node => node.checkVisibility({ visibilityProperty: true }) && (narrow || !node.dataset.role)).flatMap(node => {
+        const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), boxes: DOMRect[] = [];
+        while (words.nextNode()) { const range = document.createRange(); range.selectNodeContents(words.currentNode); boxes.push(...range.getClientRects()); }
         const large = parseFloat(getComputedStyle(node).fontSize) >= 24;
-        return [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1).map(box => ({ text: node.textContent!.slice(0, 24), color: getComputedStyle(node).color, need: large ? 3 : 4.5, box: { x: box.x, y: box.y, width: box.width, height: box.height } }));
-      }));
-      const hide = await page.addStyleTag({ content: 'section:has(canvas) :is(header, h1, h2, p, [data-actions]) { opacity: 0 !important }' });
+        return boxes.filter(box => box.width > 1 && box.height > 1).map(box => ({ text: node.textContent!.slice(0, 24), color: getComputedStyle(node).color, need: large ? 3 : 4.5, box: { x: box.x, y: box.y, width: box.width, height: box.height } }));
+      }), narrow);
+      const hide = await page.addStyleTag({ content: `section:has(canvas) :is(header, h1, h2, p, ${narrow ? '[data-role], ' : ''}[data-actions]) { opacity: 0 !important }` });
       const picture = sharp(await page.screenshot());
       const { data, info } = await picture.removeAlpha().raw().toBuffer({ resolveWithObject: true });
       await hide.evaluate(node => (node as HTMLElement).remove());
@@ -73,13 +74,13 @@ try {
     await page.waitForLoadState('load');
     assert(scripts.length > 0 && !scripts.some(code => code.includes('Shuffle palette')), 'The page must not load the palette tool');
 
-    // The main action is the one this visitor can take.
+    // The extension comes first for everyone. A phone shows only that button at the top.
     const actions = page.locator('[data-actions]').first().locator('a');
-    assert.deepEqual(await actions.allTextContents(), canAdd ? ['Add to Chrome', 'Try sample sites'] : ['Try sample sites', 'See the extension'], name);
+    assert.deepEqual(await actions.allTextContents(), [canAdd ? 'Add to Chrome' : 'Install the Chrome extension', 'Try sample sites'], name);
+    assert.equal(await actions.last().isVisible(), !narrow);
     assert.equal(await page.locator(`a[href="${extensionURL}"]`).count(), 2);
-    assert.equal(await page.getByText('The extension needs Chrome on a computer.').count(), canAdd ? 0 : 2);
     const box = (await actions.first().boundingBox())!;
-    assert(box.y + box.height < 900, 'The main action must show without scrolling');
+    assert(box.y + box.height < height, 'The main action must show without scrolling');
     const root = page.locator('[data-app-ready]');
     assert(await root.evaluate(node => node.scrollWidth <= innerWidth), 'The page must not scroll sideways');
     assert.equal(await root.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(8, 8, 10)', 'The page is dark whatever the device prefers');
@@ -88,11 +89,14 @@ try {
     await page.locator('canvas[data-ready]').waitFor();
     const scroll = (part: number) => root.evaluate((node, part) => { node.scrollTop = part * (node.querySelector('section')!.offsetHeight - node.clientHeight); }, part);
     const primary = page.locator('[data-role="primary"]');
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-role="background"]')!).opacity === '1');
+    const labels = () => page.waitForFunction(() => getComputedStyle(document.querySelector('[data-role="background"]')!).opacity === '1');
+    if (narrow) { await page.waitForTimeout(2200); assert.equal(await primary.isVisible(), false, 'The labels wait for the headline to leave'); }
+    else await labels();
     await audit('start');
     await readable('start');
     for (const part of [0.22, 0.44, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
-    await scroll(0); await primary.waitFor();
+    await scroll(narrow ? 0.22 : 0); await labels();
+    if (narrow) await audit('labels');
     await primary.locator('input').fill('#00ffaa');
     await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
     assert.match(await page.locator('pre').innerText(), /--color-primary: #00ffaa;/);

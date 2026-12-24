@@ -13,24 +13,21 @@ const picks = [215, 259, 284, 291, 344, 250].map(number => presetForTheme(preset
 
 export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   for (const weight of [400, 500]) preload(`/fonts/geist-latin-${weight}.woff2`, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
-  const add = (className: string) => <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer">{canAdd ? "Add to Chrome" : "See the extension"}</a>;
+  const add = (className: string) => <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer">{canAdd ? "Add to Chrome" : "Install the Chrome extension"}</a>;
   const browse = (className: string) => <Link className={className} href={samples} prefetch={false}>Try sample sites</Link>;
-  const actions = <>
-    <div className={styles.actions} data-actions>{canAdd ? <>{add(styles.main!)}{browse(styles.quiet!)}</> : <>{browse(styles.main!)}{add(styles.quiet!)}</>}</div>
-    {!canAdd && <p className={styles.note}>The extension needs Chrome on a computer.</p>}
-  </>;
+  const actions = <div className={styles.actions} data-actions>{add(styles.main!)}{browse(styles.quiet!)}</div>;
   const header = <header className={styles.header}>
     <Link className={styles.brand} href="/" prefetch={false}><img src="/hexmix-mark.webp" width={36} height={36} alt="" />Hexmix</Link>
-    <a className={styles.quiet} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a className={`${styles.quiet} ${styles.wide}`} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer">GitHub</a>
   </header>;
   return <div className={styles.page} data-app-ready>
     <main>
       <ColorLayers picks={picks} header={header} end={actions}>
         <h1 id="extension-title">Change the colors of any website.</h1>
-        <p>Hexmix is a free Chrome extension for designers and developers. See a new palette on the real page before you touch the code.</p>
+        <p>Hexmix is a free Chrome extension for designers and developers.<span className={styles.wide}> See a new palette on the real page before you touch the code.</span></p>
         {actions}
       </ColorLayers>
     </main>
-    <footer className={styles.footer}><Link href="/privacy">Extension privacy</Link></footer>
+    <footer className={styles.footer}><a className={styles.narrow} href="https://github.com/gholtzap/hexmix" target="_blank" rel="noopener noreferrer">GitHub</a><Link href="/privacy">Extension privacy</Link></footer>
   </div>;
 }

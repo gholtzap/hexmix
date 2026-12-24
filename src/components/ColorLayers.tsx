@@ -76,17 +76,19 @@ export default function ColorLayers({ picks, header, children, end }: { picks: S
         return color.map((value, i) => chosen ? mix(value, target[role]![i]!, 0.14) : mix(from[role]![i]!, target[role]![i]!, change)) as typeof color;
       });
       lifts.forEach((lift, k) => { lifts[k] = lift + ((raised === k ? 1 : 0) - lift) * 0.14; });
-      const labels = draw!({ colors, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.3))), pointer: eased, slides, lifts, time: calm.matches ? null : now, narrow });
+      // On a phone the stack sits in the space under the headline, then in the space between the caption and the row of colors.
+      const under = hero.current!.offsetTop + hero.current!.offsetHeight, passed = smooth(between(scroll, 0.05, 0.16));
+      const middle = mix(Math.max((under + view) / 2 - 8, under + node.clientWidth * 0.39 + 16), (170 + view - 110) / 2, passed) / view;
+      const labels = draw!({ colors, apart, landed, spread: mix(1, 1.12, smooth(between(scroll, 0.1, 0.3))), pointer: eased, slides, lifts, time: calm.matches ? null : now, narrow, middle });
 
-      let above = 0;
       labels.forEach((spot, k) => {
         const tag = tags.current[k];
         if (!tag) return;
-        const amount = between(age, 1.4 + k * 0.08, 1.9 + k * 0.08) * (1 - between(scroll, 0.54, 0.6)), width = tag.offsetWidth;
-        const x = clamp(spot.x - (narrow ? 6 : width / 2), 12, node.clientWidth - width - 12);
-        // On a phone the sheets are close together, so the labels keep their own distance.
-        const y = narrow && k ? Math.min(spot.y - 20, above - 40) : spot.y - 20;
-        above = y;
+        // On a phone the labels wait for the headline to leave, then stand in a row under the sheets.
+        const arrived = narrow ? between(scroll, 0.14 + k * 0.008, 0.18 + k * 0.008) : between(age, 1.4 + k * 0.08, 1.9 + k * 0.08);
+        const amount = arrived * (1 - between(scroll, 0.54, 0.6)), width = tag.offsetWidth;
+        const x = narrow ? 10 + (labels.length - 1 - k) * width : clamp(spot.x - width / 2, 12, node.clientWidth - width - 12);
+        const y = narrow ? view - 104 : spot.y - 20;
         tag.style.opacity = String(amount);
         tag.style.visibility = amount < 0.02 ? "hidden" : "visible";
         tag.style.transform = `translate(${x}px, ${y + (1 - amount) * 14}px)`;
