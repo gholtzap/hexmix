@@ -6,7 +6,7 @@ import { checkPage } from 'lintapple';
 import uiPolicy from '../ui-policy.json' with { type: 'json' };
 import { fonts } from '../src/lib/fonts.ts';
 import { previewCatalog, previewHref } from '../src/lib/preview-catalog.ts';
-import { defaultDarkPalette, initialPalette } from '../src/lib/palette.ts';
+import { defaultDarkPalette, initialPalette, paletteQuery } from '../src/lib/palette.ts';
 
 const directory = 'artifacts/fonts';
 await mkdir(directory, { recursive: true });
@@ -33,7 +33,7 @@ try {
     page.on('requestfailed', request => {
       if (/\/fonts\/|\/font-catalog\.js/.test(request.url())) errors.push(`${request.url()}: ${request.failure()?.errorText}`);
     });
-    await page.goto('http://127.0.0.1:3000/');
+    await page.goto(`http://127.0.0.1:3000/?${paletteQuery(defaultDarkPalette)}`);
     await page.locator('[data-app-ready]').waitFor();
     await clickToolbarAction(page, 'Fonts');
     for (const name of Object.keys(fonts)) {

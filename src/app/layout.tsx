@@ -7,11 +7,11 @@ export const metadata: Metadata = {
   title: { default: "Hexmix", template: "%s | Hexmix" },
   applicationName: "Hexmix",
   icons: { icon: "/hexmix-icon.png" },
-  description: "Choose colors and fonts, then see them on real designs.",
+  description: "Try color palettes and fonts on any website with the Hexmix Chrome extension.",
   openGraph: {
     siteName: "Hexmix",
     title: "Hexmix",
-    description: "Choose colors and fonts, then see them on real designs.",
+    description: "Try color palettes and fonts on any website with the Hexmix Chrome extension.",
     type: "website",
   },
 };

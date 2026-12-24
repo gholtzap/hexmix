@@ -20,7 +20,8 @@ Open [localhost:3000](http://localhost:3000). The editor, dashboards, and websit
 
 ## Main pages
 
-- `/` — choose a palette, fonts, and a preview.
+- `/` — the Chrome extension, with sample sites below it.
+- `/?colors=…` — choose a palette, fonts, and a preview. Links that carry colors open here.
 - `/editor` — start with a blank page.
 - `/avenlo`, `/tervix`, `/orvian`, `/nuvexa` — website previews.
 - `/dashboards/ai-chatbot` — sample chat workspace.
@@ -29,6 +30,8 @@ Open [localhost:3000](http://localhost:3000). The editor, dashboards, and websit
 Use the preview toolbar to change colors and fonts, save palettes, or switch pages. On phones, More tools contains share, export, undo, redo, and reset.
 
 ## Chrome extension
+
+[Add it from the Chrome Web Store](https://chromewebstore.google.com/detail/hexmix/hkabgfjfnfgfiplemmbfmifdlhjmjgoj), or build it from this repository.
 
 The extension in `extension/` tries a Hexmix palette on any website. It recolors the page's own colors, keeping hover states, tints and shades, and keeps text readable.
 
