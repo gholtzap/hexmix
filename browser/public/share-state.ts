@@ -277,6 +277,12 @@ export function registerSharedView(name: string, view: PreviewView) {
   const value = readField(stateScope(), name);
   if (value !== undefined && view.validate(value)) view.restore(value);
   previewViews.set(name, view);
+  // The page's script sets its own starting values as it runs, so they're ready once it finishes.
+  if (value === undefined && !view.private && !view.changes) queueMicrotask(() => {
+    if (previewViews.get(name) !== view || untouched.has(onThisPage(name))) return;
+    const state: unknown = JSON.parse(JSON.stringify(view.read()));
+    if (isJson(state)) untouched.set(onThisPage(name), state);
+  });
   if (captureInstalled) return;
   captureInstalled = true;
   const linked = new Map<string, Fields>();

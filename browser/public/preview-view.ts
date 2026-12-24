@@ -1,7 +1,7 @@
 import { applyChanges, registerSharedView, readField, stateScope, stateWindow, matchesShape, untouchedView, type Json } from './share-state.ts';
 
 function selector(element: Element): string {
-  if (element.id && !/^(?:_r_|radix-|base-ui-)/.test(element.id)) return `#${CSS.escape(element.id)}`;
+  if (element.id && !/^(?:_r_|radix-|base-ui-|ui-tip-)/.test(element.id)) return `#${CSS.escape(element.id)}`;
   const label = element.getAttribute('aria-label');
   if (label) { const match = `[aria-label="${CSS.escape(label)}"]`; if (document.querySelectorAll(match).length === 1) return match; }
   const path: string[] = [];
@@ -27,7 +27,7 @@ export function startViewCapture() {
   const restoredScroll = new Map<string, { node: Element; width: number; height: number }>();
   let pendingFields: unknown, pendingView: unknown, pendingContent: unknown;
   const scrollers = new Set<Element>();
-  const authored = (node: Element) => !node.closest(controlled) && (node.id && !/^(?:_r_|radix-|base-ui-)/.test(node.id) || node.matches('.agent-card,[data-cookie-banner]'));
+  const authored = (node: Element) => !node.closest(controlled) && (node.id && !/^(?:_r_|radix-|base-ui-|ui-tip-)/.test(node.id) || node.matches('.agent-card,[data-cookie-banner]'));
   const hiddenNodes = new Set<Element>([...document.querySelectorAll('[hidden], .agent-card, #open-agent, [data-cookie-banner]')].filter(authored));
   const classNodes = new Set<Element>([document.body, document.documentElement, ...document.querySelectorAll(viewClasses.map(name => `.${name}`).join(','))]);
   let restoring = false, timer: ReturnType<typeof setTimeout> | undefined;
