@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { homeRewrites } from "./src/lib/extension";
 const config: NextConfig = {
   devIndicators: false,
   outputFileTracingIncludes: {
@@ -10,6 +11,7 @@ const config: NextConfig = {
     "/render/orvian/[...view]": ["./src/previews/orvian/content/**/*"],
   },
   async rewrites() { return { beforeFiles: [
+    ...homeRewrites,
     { source: "/render/tervix/:path*", destination: "/api/preview/tervix/:path*" },
     { source: "/render/nuvexa/:path*", destination: "/api/preview/nuvexa/:path*" },
     { source: "/render-assets/tervix/:path*", destination: "/api/preview/tervix/:path*" },

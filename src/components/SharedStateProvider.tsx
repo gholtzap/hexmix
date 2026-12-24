@@ -1,15 +1,26 @@
 "use client";
 import { useEffect, useState, type ReactNode } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams, useSelectedLayoutSegments } from 'next/navigation';
 import { installSnapshot, publishSnapshotBase, snapshotId, emptyState } from '../../browser/public/share-state';
 import { startViewCapture } from "../../browser/public/preview-view";
 import { parseSnapshot } from '@/lib/shared-snapshot';
 
 export default function SharedStateProvider({ children }: { children: ReactNode }) {
   const path = usePathname() ?? '';
+  // Links to the extension's page never carry a snapshot. Reading the query there would leave the page out of its own HTML.
+  if (useSelectedLayoutSegments()?.includes('(extension)')) return <PlainState>{children}</PlainState>;
   return path.startsWith('/dashboard-previews/')
     ? <PreviewState>{children}</PreviewState>
     : <SnapshotState>{children}</SnapshotState>;
+}
+
+function PlainState({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    if (snapshotId()) installSnapshot('', emptyState());
+    publishSnapshotBase();
+    return startViewCapture();
+  }, []);
+  return children;
 }
 
 function PreviewState({ children }: { children: ReactNode }) {
