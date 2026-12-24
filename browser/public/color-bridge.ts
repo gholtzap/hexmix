@@ -5,6 +5,9 @@
         return;
     const brand = { avenlo: "Avenlo", tervix: "Tervix", orvian: "Orvian", nuvexa: "Nuvexa" }[site];
     let mediaPalette;
+    const onlyText = (nodes: NodeList) => [...nodes].every(node => node.nodeType === Node.TEXT_NODE);
+    /** Whether a change only replaced text, as a typed headline does many times a second. */
+    const isTextChange = (record: MutationRecord) => record.type === "characterData" || (record.type === "childList" && onlyText(record.addedNodes) && onlyText(record.removedNodes));
     const nuvexaLabels: Record<string,string> = {
         'products':'Platform', 'solutions':'Ways to work', 'success stories':'Stories', 'book a demo':'Talk to us',
         'industries':'Business areas', 'your industry':'Your team', 'customer story':'Team story', 'foundations':'Shared work',
@@ -21,8 +24,8 @@
         'for distributors':'For teams', 'for manufacturers':'For growing teams',
         'in minutes, not hours.':'At a pace that fits your team.',
     };
-    const rename = (value: string, prose = false) => {
-        if (site !== 'nuvexa' || !prose) return value;
+    /** Nuvexa's own wording for the text of its source page. */
+    const rename = (value: string) => {
         const headline=value.replace(/\bThe (?=new sales standard\b)/g,'A ').replace(/\bnew sales standard\b/gi,'clearer path forward').replace(/\btechnical suppliers\b/gi,'your business');
         if (headline!==value) return headline;
         const text=value.trim(); if (!text) return value;
@@ -33,6 +36,8 @@
         if (/^[A-Z][A-Z\s&+]+$/.test(text) && text.length>3) return value.replace(text,text.toLowerCase().replace(/^./,letter=>letter.toUpperCase()));
         return value;
     };
+    const changesBrand = (record: MutationRecord) => record.type === "attributes" ? (record.target as Element).matches("img, link, meta")
+        : [...record.addedNodes].some(node => node instanceof Element && (node.matches("img, link, meta") || !!node.querySelector("img, link, meta")));
     const updateWordmarks = () => {
         const selector = { avenlo: ".nav__logo img, .footer__brand img", orvian: "img[alt='Orvian'], img[alt='Logo'], img[data-editor-wordmark]", tervix: "img[alt='Tervix']", nuvexa: "img[alt='Nuvexa']" }[site];
         if (!selector)
@@ -70,27 +75,6 @@
             if (element.getAttribute(attribute) !== pageUrl)
                 element.setAttribute(attribute, pageUrl);
         }
-        const title = rename(document.title);
-        if (title !== document.title)
-            document.title = title;
-        for (const meta of document.querySelectorAll<HTMLElement>("meta[content]")) {
-            const value = meta.getAttribute("content");
-            if (value && !/^https?:/i.test(value)) {
-                const next = rename(value);
-                if (next !== value)
-                    meta.setAttribute("content", next);
-            }
-        }
-        for (const element of document.querySelectorAll<HTMLElement>("[alt], [aria-label], [title], [placeholder]")) {
-            for (const attribute of ["alt", "aria-label", "title", "placeholder"]) {
-                const value = element.getAttribute(attribute);
-                if (value) {
-                    const next = rename(value);
-                    if (next !== value)
-                        element.setAttribute(attribute, next);
-                }
-            }
-        }
         if (site === 'nuvexa') {
             // The source animation splits the headline into words after page load.
             for (const heading of document.querySelectorAll<HTMLElement>('h1')) {
@@ -103,25 +87,17 @@
                         word.nodeValue = word.nodeValue.replace(key, words[key]);
                 }
             }
-        }
-        for (const input of document.querySelectorAll<HTMLTextAreaElement>('textarea')) {
-            const next = rename(input.value);
-            if (next !== input.value && document.activeElement !== input) {
-                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, next);
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-        }
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let node;
-        while ((node = walker.nextNode())) {
-            if (node.parentElement?.closest("script, style, noscript, template"))
-                continue;
-            const next = rename(node.nodeValue, !node.parentElement?.closest("pre, code, form, textarea, [contenteditable]"));
-            if (next !== node.nodeValue) {
-                node.nodeValue = next;
-                node.parentElement.dataset.businessCopy = 'true';
-                if (site === 'nuvexa')
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                if (node.parentElement?.closest("script, style, noscript, template, pre, code, form, textarea, [contenteditable]"))
+                    continue;
+                const next = rename(node.nodeValue);
+                if (next !== node.nodeValue) {
+                    node.nodeValue = next;
+                    node.parentElement.dataset.businessCopy = 'true';
                     node.parentElement.dataset.nuvexaCopy = 'true';
+                }
             }
         }
         updateWordmarks();
@@ -144,8 +120,9 @@
         navigation.src = `${editorOrigin}/preview-navigation.js`;
         document.head.append(navigation);
         let queued = false;
-        new MutationObserver(() => {
-            if (queued)
+        new MutationObserver(records => {
+            // Only Nuvexa's text is reworded; elsewhere this keeps the logo and the page's own address.
+            if (queued || (site !== 'nuvexa' && !records.some(changesBrand)))
                 return;
             queued = true;
             queueMicrotask(() => { queued = false; updateBrand(); });
@@ -279,7 +256,15 @@
     };
     const bases = Object.fromEntries(Object.entries(sourceColors).map(([role, value]) => [role, rgb(value)]));
     const lightness = ([red, green, blue]: number[]) => .2126 * red + .7152 * green + .0722 * blue;
-    const colorToken = (value) => {
+    // A page repeats a few hundred colors thousands of times, and reading one back from the canvas is slow.
+    const tokens = new Map<string, string>();
+    const colorToken = (value: string): string => {
+        let token = tokens.get(value);
+        if (token === undefined)
+            tokens.set(value, token = tokenFor(value));
+        return token;
+    };
+    const tokenFor = (value: string): string => {
         const opacity = value.match(/^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*\/\s*(var\([^()]*\))\s*\)$/i);
         if (opacity)
             return `color-mix(in srgb, ${colorToken(`rgb(${opacity[1]}, ${opacity[2]}, ${opacity[3]})`)} calc(${opacity[4]} * 100%), transparent)`;
@@ -485,7 +470,7 @@
         for (const tag of document.querySelectorAll<HTMLElement>(".logos__tag"))
             tag.remove();
         document.querySelector<HTMLElement>(".trusted__by")?.remove();
-        document.querySelector<HTMLElement>(".trusted")?.setAttribute("aria-hidden", "true");
+        document.querySelector<HTMLElement>(".trusted:not([aria-hidden=true])")?.setAttribute("aria-hidden", "true");
     };
     const updateMedia = () => {
         if (!mediaPalette)
@@ -608,15 +593,28 @@
             element.style.backgroundSize = "cover";
         }
     };
-    new MutationObserver(() => {
-        if (!mediaPalette || mediaQueued)
+    const queueMedia = () => {
+        if (mediaQueued)
             return;
         mediaQueued = true;
         requestAnimationFrame(() => {
+            clearTimeout(textTimer);
+            textTimer = undefined;
             mediaQueued = false;
             updateMedia();
             updateWordmarks();
         });
+    };
+    let textTimer: ReturnType<typeof setTimeout> | undefined;
+    new MutationObserver((records) => {
+        if (!mediaPalette)
+            return;
+        // Animated text, like a typed headline, changes many times a second but adds no pictures.
+        // It can still move or resize them, so they're looked at again a little later.
+        if (records.every(isTextChange))
+            textTimer ??= setTimeout(queueMedia, 500);
+        else
+            queueMedia();
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-editor-gradient-role"] });
     window.addEventListener("message", (event) => {
         if (event.source !== window.parent || event.origin !== editorOrigin || event.data?.type !== "color-editor-theme")

@@ -37,6 +37,7 @@ function correctText() {
         node.removeAttribute('data-preview-text-opacity');
     }
     const touched = new Set(document.querySelectorAll<HTMLElement>('[style]'));
+    checked = new WeakMap();
     const colors = new Map(), styles = new Map(), surfaces = new Map();
     const css = node => {
         if (!styles.has(node))
@@ -94,6 +95,7 @@ function correctText() {
             continue;
         touched.add(node);
         const own = css(node), rectangle = node.getBoundingClientRect();
+        if (!wordmark && !field) checked.set(node, rectangle.height);
         const x = rectangle.x + rectangle.width / 2, y = rectangle.y + rectangle.height / 2;
         const underArtwork = artwork.some(item => item.node !== node && !node.contains(item.node) && item.rectangle.left <= x && item.rectangle.right >= x && item.rectangle.top <= y && item.rectangle.bottom >= y);
         const readableArtwork = node.closest<HTMLElement>('[data-preview-readable-artwork]');
@@ -190,6 +192,7 @@ function correctText() {
         apply();
     for (const node of touched)
         writtenStyles.set(node, colorStyle(node));
+    checkedHeight = root.scrollHeight;
     root.removeAttribute('data-preview-measuring');
     root.dataset.contrastReady = 'true';
     root.dataset.contrastPalette = ['text', 'background', 'primary', 'secondary', 'accent'].map(role => root.style.getPropertyValue(`--p-${role}`)).join('|');
@@ -198,6 +201,32 @@ function correctText() {
             return;
         window.parent.postMessage({ type: 'color-editor-painted', url: location.href, palette: root.dataset.contrastPalette }, new URL(document.referrer || location.href).origin);
     });
+}
+/** The elements whose text was last checked, with their heights, and the page's height then. */
+let checked = new WeakMap<Node, number>();
+let checkedHeight = 0;
+const onlyText = (nodes: NodeList) => [...nodes].every(node => node.nodeType === Node.TEXT_NODE);
+/** Elements whose text changed since the last check. */
+const retyped = new Set<HTMLElement>();
+let retypedTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * New text in an element that was already checked keeps its color and background, so it needs no check
+ * unless it moved the page around it. Typed headlines change many times a second.
+ */
+function isRetyped(record: MutationRecord) {
+    const element = record.type === 'characterData' ? record.target.parentElement
+        : record.type === 'childList' && onlyText(record.addedNodes) && onlyText(record.removedNodes) ? record.target as HTMLElement : null;
+    if (!element || !checked.has(element)) return false;
+    retyped.add(element);
+    return true;
+}
+function checkRetyped() {
+    retypedTimer = undefined;
+    const elements = [...retyped];
+    retyped.clear();
+    if (timer) return;
+    if (root.scrollHeight !== checkedHeight || elements.some(element => element.isConnected && element.getBoundingClientRect().height !== checked.get(element)))
+        queueCorrection(0);
 }
 function queueCorrection(delay, resetReady = false) {
     if (resetReady)
@@ -224,7 +253,9 @@ function queueCorrection(delay, resetReady = false) {
 }
 function schedule() { queueCorrection(180); }
 function scheduleNow() { queueCorrection(0, true); }
-new MutationObserver(records => {
+new MutationObserver(all => {
+    const records = all.filter(record => !isRetyped(record));
+    if (retyped.size) retypedTimer ??= setTimeout(checkRetyped, 180);
     if (records.some(record => record.type !== 'attributes' || record.attributeName !== 'style' || writtenStyles.get(record.target) !== colorStyle(record.target))) {
         queueCorrection(180, !root.dataset.editorSite && records.some(record => record.type !== 'attributes' || record.attributeName !== 'style'));
     }

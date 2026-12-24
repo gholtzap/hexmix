@@ -45,11 +45,17 @@
             return '/industries/' + label.split(/\s{2,}|\n/)[0].replace(/[^a-z0-9]+/g, '-').replace(/-$/, '');
         return pathname === '/' ? '/' : '/' + pathname.split('/').filter(Boolean).map(part => encodeURIComponent(decodeURIComponent(part))).join('/');
     }
-    function themedHref(path: string) {
-        const url = new URL(`${editor}/${slug}${path === '/' ? '' : path}`);
+    /** The colors, fonts and picked elements that links carry to the next page. */
+    function themeQuery() {
         let query = new URLSearchParams(location.search);
         try { query = new URLSearchParams(window.parent.location.search); } catch { /* Separate origins use the local document settings. */ }
-        for (const key of ['colors', 'heading', 'body', 'elements']) if (query.has(key)) url.searchParams.set(key, query.get(key)!);
+        const theme = new URLSearchParams();
+        for (const key of ['colors', 'heading', 'body', 'elements']) if (query.has(key)) theme.set(key, query.get(key)!);
+        return theme.toString();
+    }
+    function themedHref(path: string, theme = themeQuery()) {
+        const url = new URL(`${editor}/${slug}${path === '/' ? '' : path}`);
+        for (const [key, value] of new URLSearchParams(theme)) url.searchParams.set(key, value);
         return url.href;
     }
     const refreshLink = (event: Event) => {
@@ -58,21 +64,28 @@
     };
     document.addEventListener('pointerdown', refreshLink, true);
     document.addEventListener('keydown', refreshLink, true);
+    /** What each finished link was worked out from. Animated pages change constantly; their links rarely do. */
+    const finished = new WeakMap<HTMLAnchorElement, string>();
+    const basis = (link: HTMLAnchorElement, theme: string) => [link.getAttribute('href'), link.target, link.getAttribute('rel'), link.textContent, link.getAttribute('aria-label'), location.pathname, theme].join('\n');
     function update() {
+        const theme = themeQuery();
         // The local previews contain English content only.
         for (const picker of document.querySelectorAll<HTMLElement>('.lang, [data-framer-name="Language Switcher"]'))
             picker.remove();
         for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+            if (finished.get(link) === basis(link, theme))
+                continue;
             const original = destination(link);
             if (original === null)
                 continue;
             const path = original.replaceAll(site, slug);
             link.dataset.previewPath = path;
-            const href = themedHref(path);
+            const href = themedHref(path, theme);
             if (link.href !== href)
                 link.href = href;
             link.target = '_top';
             link.removeAttribute('rel');
+            finished.set(link, basis(link, theme));
         }
     }
     function navigate(path) {
@@ -116,8 +129,12 @@
         navigate('/contact');
     }, true);
     let queued = false;
-    new MutationObserver(() => {
-        if (queued)
+    const watched = 'a[href], .lang, [data-framer-name="Language Switcher"]';
+    /** Whether a change adds or edits a link. Animations add and remove other elements all the time. */
+    const changesLinks = (record: MutationRecord) => record.type === 'attributes' || !!(record.target as Element).closest('a')
+        || [...record.addedNodes].some(node => node instanceof Element && (node.matches(watched) || !!node.querySelector(watched)));
+    new MutationObserver(records => {
+        if (queued || !records.some(changesLinks))
             return;
         queued = true;
         requestAnimationFrame(() => { queued = false; update(); });
