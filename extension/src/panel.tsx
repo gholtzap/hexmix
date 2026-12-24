@@ -25,6 +25,7 @@ chrome.runtime.onMessage.addListener((message: { type?: string; status?: PageSta
 
 const engine: Engine = {
   apply: (palette) => call("apply", palette),
+  follow: (palette) => call("follow", palette),
   reset: () => call("reset"),
   rescan: (palette) => call("rescan", palette),
   status: () => call("status"),

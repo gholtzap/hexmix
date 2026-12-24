@@ -28,6 +28,8 @@ export type State = {
   history: SiteLook[];
   index: number;
   preview: SiteLook | null;
+  /** The preview is one step of a drag, so the page follows it quickly. */
+  dragging: boolean;
   panel: Panel;
   mode: Mode;
   locked: Role[];
@@ -35,7 +37,7 @@ export type State = {
 
 export type Event =
   | { type: "commit"; look: SiteLook }
-  | { type: "preview"; look: SiteLook | null }
+  | { type: "preview"; look: SiteLook | null; dragging?: boolean }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "open"; panel: Panel }
@@ -48,7 +50,7 @@ export type Event =
 
 const historyLimit = 100;
 
-export const initialState = (look: SiteLook): State => ({ history: [look], index: 0, preview: null, panel: { kind: "none" }, mode: "idle", locked: [] });
+export const initialState = (look: SiteLook): State => ({ history: [look], index: 0, preview: null, dragging: false, panel: { kind: "none" }, mode: "idle", locked: [] });
 
 export const current = (state: State) => state.history[state.index];
 
@@ -67,7 +69,7 @@ export function transition(state: State, event: Event): State {
       return { ...state, history, index: history.length - 1, preview: null };
     }
     case "preview":
-      return { ...state, preview: event.look };
+      return { ...state, preview: event.look, dragging: !!event.look && !!event.dragging };
     case "undo":
       return state.index > 0 ? { ...state, index: state.index - 1, preview: null } : state;
     case "redo":

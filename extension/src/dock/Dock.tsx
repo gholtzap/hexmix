@@ -18,6 +18,8 @@ const shortcut = (key: string) => (mac ? `⌥⇧${key}` : `Alt+Shift+${key}`);
 /** The recoloring engine. It runs in the page; Hexmix's own window reaches it through messages. */
 export type Engine = {
   apply(palette: Palette): Promise<PageStatus>;
+  /** Shows a palette quickly while its colors are dragged. */
+  follow(palette: Palette): Promise<void>;
   reset(): Promise<PageStatus>;
   rescan(palette?: Palette): Promise<PageStatus>;
   status(): PageStatus | Promise<PageStatus>;
@@ -85,7 +87,8 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
 
   const applier = useMemo(() => createApplier(env.engine, (next) => { setStatus(next); setFailed(false); }, () => setFailed(true), env.frames), [env]);
   const target = shown(state);
-  useEffect(() => { applier.request(target); }, [applier, target]);
+  const dragging = state.preview !== null && state.dragging;
+  useEffect(() => { applier.request(target, dragging); }, [applier, target, dragging]);
 
   // The committed look is remembered for this site and as the last one used anywhere.
   useEffect(() => {
@@ -312,7 +315,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
       anchor={view === "strip" ? triggers.current[panel.role] ?? null : null}
       floating={view === "strip"}
       onLock={() => dispatch({ type: "lock", role: panel.role })}
-      onPreview={(value) => preview({ ...look, palette: { ...look.palette, [panel.role]: value } })}
+      onPreview={(value) => dispatch({ type: "preview", look: { ...look, palette: { ...look.palette, [panel.role]: value } }, dragging: true })}
       onCommit={(value) => setPalette({ ...look.palette, [panel.role]: value })}
       onPick={() => pick(panel.role)}
       onClearPicks={clearPicks}

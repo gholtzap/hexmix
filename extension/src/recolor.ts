@@ -62,6 +62,8 @@ let picking: (() => void) | null = null;
 let model: { bg: OKLCH; bgKey: string; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string>; large: Set<string> } | null = null;
 const mapped = new Map<string, RGBA>();
 const produced = new Map<string, string>();
+/** Colors moved off their palette color to stay visible where they're drawn, and the page color each came from. */
+const nudged = new Map<string, string>();
 const ruleEdits: { style: CSSStyleDeclaration; prop: string; value: string; priority: string }[] = [];
 const variableEdits: { selector: string; prop: string; value: string }[] = [];
 const inlineEdits = new Map<Element, string | null>();
@@ -81,6 +83,8 @@ let observer: MutationObserver | null = null;
 let themeObserver: MutationObserver | null = null;
 let observed = new WeakSet<Root>();
 let defaults: HTMLStyleElement | null = null;
+/** The page's @property rules that hold an initial value, as of the last apply. */
+let registered: CSSPropertyRule[] = [];
 const themeMetas = new Map<HTMLMetaElement, string | null>();
 let originalDark = false;
 let generation = 0;
@@ -706,7 +710,7 @@ function buildModel() {
     }
   }
 
-  const target = Object.fromEntries(Object.entries(palette!).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
+  const target = targetsOf(palette!);
   // Barely tinted colors covering a large part of the page, like a pale blue panel holding white cards,
   // or filling one large box, like a cookie banner floating over a long page.
   const total = entries.reduce((sum, s) => sum + s.area, 0);
@@ -718,7 +722,11 @@ function buildModel() {
   model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels, large };
   mapped.clear();
   produced.clear();
+  nudged.clear();
 }
+
+/** The palette's colors, which are all of the model that depends on the palette. */
+const targetsOf = (from: Palette) => Object.fromEntries(Object.entries(from).map(([role, value]) => [role, parseColor(value)!])) as Record<Role, RGBA>;
 
 function nearestCluster(clusters: Cluster[], lch: OKLCH) {
   return clusters.reduce<Cluster | null>((best, c) => (!best || hueDistance(c.rep.h, lch.h) < hueDistance(best.rep.h, lch.h) ? c : best), null);
@@ -980,18 +988,23 @@ function recheckSkipped() {
 
 /** Page-wide defaults the site leaves to the browser: native controls, selection and the canvas. */
 /** Registered custom properties keep their initial colors in @property rules, which can't be edited. */
-function propertyOverrides(sheets: CSSStyleSheet[]) {
-  const rules: string[] = [];
+function propertyRules(sheets: CSSStyleSheet[]) {
+  const rules: CSSPropertyRule[] = [];
   const collect = (list: CSSRuleList) => {
     for (const rule of Array.from(list)) {
-      if (typeof CSSPropertyRule !== "undefined" && rule instanceof CSSPropertyRule && rule.initialValue) {
-        const value = visit(rule.initialValue, rule.name, mapColor);
-        if (value !== rule.initialValue) rules.push(`@property ${rule.name} { syntax: ${JSON.stringify(rule.syntax)}; inherits: ${rule.inherits}; initial-value: ${value}; }`);
-      } else if ("cssRules" in rule && rule.cssRules) collect(rule.cssRules as CSSRuleList);
+      if (typeof CSSPropertyRule !== "undefined" && rule instanceof CSSPropertyRule && rule.initialValue) rules.push(rule);
+      else if ("cssRules" in rule && rule.cssRules) collect(rule.cssRules as CSSRuleList);
     }
   };
   for (const sheet of sheets) collect(sheet.cssRules);
-  return rules.join("\n");
+  return rules;
+}
+
+function propertyOverrides(rules: CSSPropertyRule[]) {
+  return rules.flatMap((rule) => {
+    const value = visit(rule.initialValue!, rule.name, mapColor);
+    return value === rule.initialValue ? [] : `@property ${rule.name} { syntax: ${JSON.stringify(rule.syntax)}; inherits: ${rule.inherits}; initial-value: ${value}; }`;
+  }).join("\n");
 }
 
 /** The browser bar color on phones and in installed web apps. */
@@ -1026,7 +1039,7 @@ function accentFor(color: RGBA): RGBA {
   return fromOklch(lch, color.a);
 }
 
-function writeDefaults(sheets: CSSStyleSheet[]) {
+function writeDefaults(registered: CSSPropertyRule[]) {
   const { target } = model!;
   const dark = toOklch(target.background).l < toOklch(target.text).l;
   // A page with no brand color of its own gets none from the browser's defaults either: they take the text color.
@@ -1042,7 +1055,7 @@ function writeDefaults(sheets: CSSStyleSheet[]) {
     `  ::selection { background-color: ${primary}; color: ${foregroundForSurface(palette!.text, primary)}; }`,
     canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
     `}`,
-    propertyOverrides(sheets),
+    propertyOverrides(registered),
   ].join("\n");
   defaults ??= Object.assign(document.createElement("style"), { textContent: "" });
   defaults.dataset.hexmixUi = "";
@@ -1203,7 +1216,10 @@ function fixColors(el: Element) {
     if (svg && (prop === "fill" || prop === "stroke")) {
       const under = surfaceUnder(el);
       if (onPhoto(el)) expected = before;
-      else if (under) expected = keepVisible(before, expected, under);
+      else if (under) {
+        expected = keepVisible(before, expected, under);
+        nudged.set(hex(expected), hex(before));
+      }
     } else if (!svg && /^(border|outline)/.test(prop) && (parseColor(computed.backgroundColor)?.a ?? 0) < 0.5 && computed.backgroundImage === "none" && onPhoto(el)) {
       // So does the outline of a see-through box on a photo, like a button's.
       expected = before;
@@ -1244,7 +1260,9 @@ function keepButton(el: Element, original: Original | undefined) {
   const surface = surfaceColors(el);
   if (!now || !surface) return;
   const next = keepVisible(before, now, surface);
-  if (hex(next) !== hex(now)) setInline(el, "background-color", format(next));
+  if (hex(next) === hex(now)) return;
+  nudged.set(hex(next), hex(before));
+  setInline(el, "background-color", format(next));
 }
 
 /**
@@ -1664,17 +1682,19 @@ function fixContrast(el: Element, originalContrast = 4.5) {
  * rule outweighs a page's own important transitions, like a cookie banner's `#banner button`.
  */
 const freezeSelector = ":not(#hexmix-a#hexmix-b#hexmix-c#hexmix-d#hexmix-e)";
+const freezeRoots = () => roots().map((root) => {
+  const freeze = Object.assign(document.createElement("style"), { textContent: `${freezeSelector},${freezeSelector}::before,${freezeSelector}::after{transition:none!important}` });
+  freeze.dataset.hexmixUi = "";
+  (root instanceof Document ? root.head : root).append(freeze);
+  return freeze;
+});
 function withoutTransitions(task: () => void) {
-  const freezes = roots().map((root) => {
-    const freeze = Object.assign(document.createElement("style"), { textContent: `${freezeSelector},${freezeSelector}::before,${freezeSelector}::after{transition:none!important}` });
-    freeze.dataset.hexmixUi = "";
-    (root instanceof Document ? root.head : root).append(freeze);
-    return freeze;
-  });
+  const freezes = freezeRoots();
   try { task(); } finally { void document.body?.offsetHeight; freezes.forEach((f) => f.remove()); }
 }
 
 function undo(keepReplacements: boolean) {
+  endFollow();
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
   for (const el of layerIds.keys()) el.removeAttribute("data-hexmix-layer");
   layerIds.clear();
@@ -1745,7 +1765,8 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
     undo(true);
     placePictures();
     images.begin();
-    writeDefaults(sheets);
+    registered = propertyRules(sheets);
+    writeDefaults(registered);
     for (const sheet of sheets) rewriteSheet(sheet);
     for (const el of elements.slice(0, elementLimit)) fixElement(el);
     images.considerIcons();
@@ -1755,6 +1776,116 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
   themeSignature = signature();
   observe();
   return status();
+}
+
+// ---------- Following a drag ----------
+
+/** Everything written with one value, and the page colors that value is made of. */
+type Written<T> = { prop: string; value: string; keys: string[]; last: string; at: T[] };
+/** What the last apply wrote, grouped so each step of a drag works each value out once. */
+type Follow = {
+  rules: Written<{ style: CSSStyleDeclaration; priority: string }>[];
+  inline: Written<Element>[];
+  /** The page color behind each color the last apply wrote. */
+  from: Map<string, string>;
+  /** What each page color is drawn as now. */
+  now: Map<string, string>;
+  freezes: HTMLStyleElement[];
+};
+let following: Follow | null = null;
+
+function startFollow(): Follow {
+  const from = new Map([...nudged, ...produced]);
+  const now = new Map<string, string>();
+  const group = <T,>() => {
+    const groups = new Map<string, Written<T>>();
+    return {
+      add(prop: string, value: string, at: T, keysOf: () => (string | undefined)[], last: () => string) {
+        // Pictures are remade by the apply that ends the drag, or by the image engine.
+        if (value.includes("url(")) return;
+        const id = `${prop}\n${value}`;
+        let found = groups.get(id);
+        if (!found) {
+          const keys = [...new Set(keysOf().filter((key): key is string => !!key))];
+          groups.set(id, (found = { prop, value, keys, last: last(), at: [] }));
+          for (const key of keys) now.set(key, hex(mapColor(parseColor(key)!)));
+        }
+        if (found.keys.length) found.at.push(at);
+      },
+      list: () => [...groups.values()].filter((entry) => entry.at.length),
+    };
+  };
+  const colors = (value: string, prop: string) => {
+    const found: string[] = [];
+    visit(value, prop, (color) => (found.push(hex(color)), null));
+    return found;
+  };
+  const rules = group<{ style: CSSStyleDeclaration; priority: string }>(), inline = group<Element>();
+  for (const { style, prop, value, priority } of ruleEdits) rules.add(prop, value, { style, priority }, () => colors(value, prop), () => visit(value, prop, mapColor));
+  for (const [el, own] of ownInline) {
+    for (const [prop, value] of own) inline.add(prop, value, el, () => colors(value, prop).map((color) => from.get(color)), () => value);
+  }
+  return { rules: rules.list(), inline: inline.list(), from, now, freezes: freezeRoots() };
+}
+
+function endFollow() {
+  following?.freezes.forEach((freeze) => freeze.remove());
+  following = null;
+}
+
+/**
+ * Shows a palette quickly while the user drags a color. It redraws the colors the last apply wrote,
+ * and doesn't measure the page again, so text and shapes keep the choices made for them until the
+ * apply that ends the drag. The page's colors were already read, so only the palette's change.
+ */
+function follow(next: Palette) {
+  return serial(async () => {
+    if (!applied || !model) return;
+    following ??= startFollow();
+    const { rules, inline, from, now } = following;
+    palette = next;
+    model.target = targetsOf(next);
+    mapped.clear();
+    const changed = new Set<string>();
+    for (const [key, last] of now) {
+      const color = hex(mapColor(parseColor(key)!));
+      if (color === last) continue;
+      now.set(key, color);
+      changed.add(key);
+    }
+    const moves = (entry: { keys: string[] }) => entry.keys.some((key) => changed.has(key));
+    for (const entry of rules) {
+      if (!moves(entry)) continue;
+      const value = visit(entry.value, entry.prop, mapColor);
+      if (value === entry.last) continue;
+      entry.last = value;
+      for (const { style, priority } of entry.at) style.setProperty(entry.prop, value, priority);
+    }
+    for (const entry of inline) {
+      if (!moves(entry)) continue;
+      const value = visit(entry.value, entry.prop, (color) => {
+        const key = from.get(hex(color));
+        return key ? { ...mapColor(parseColor(key)!), a: color.a } : null;
+      });
+      if (value === entry.last) continue;
+      entry.last = value;
+      const page = wroteOver.get(`${entry.prop}:${entry.value}`);
+      for (const el of entry.at) {
+        const own = ownInline.get(el);
+        // The page changed this element since, or removed it.
+        if (!own?.has(entry.prop)) continue;
+        const style = (el as HTMLElement).style;
+        style.setProperty(entry.prop, value, "important");
+        const kept = style.getPropertyValue(entry.prop);
+        own.set(entry.prop, kept);
+        written.set(el, el.getAttribute("style"));
+        // A copy the page makes mid-drag carries this value.
+        if (page) wroteOver.set(`${entry.prop}:${kept}`, page);
+      }
+    }
+    writeDefaults(registered);
+    images.follow();
+  });
 }
 
 /**
@@ -1847,6 +1978,8 @@ function observe() {
   if (!observer) {
     let pending = new Set<Element>();
     let restyled = new Set<Element>();
+    /** Shapes whose colors aren't yet fitted to what they're drawn on. */
+    let roughly = new Set<Element>();
     let reclassed = false;
     let timer = 0;
     const flush = async () => {
@@ -1854,11 +1987,14 @@ function observe() {
       const elements = pending, changed = restyled, recheck = reclassed || elements.size > 0 || changed.size > 0;
       pending = new Set();
       restyled = new Set();
+      const rough = roughly;
+      roughly = new Set();
       reclassed = false;
       if (!applied) return;
       const sheets = await readableSheets();
       withoutTransitions(() => {
         for (const sheet of sheets) rewriteSheet(sheet);
+        for (const el of rough) for (const prop of svgProps) removeInline(el, prop);
         for (const root of elements) {
           if (!root.isConnected) continue;
           for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
@@ -1870,7 +2006,40 @@ function observe() {
         if (recheck && skippedURLs.length) recheckSkipped();
         if (recheck) images.recheckContent();
       });
+      endFollow();
       observeRoots();
+    };
+    // A page that animates a drawing adds shapes in its own colors many times a second. They're
+    // recolored before they're drawn. Fitting a color to what's under it takes longer, so when a whole
+    // drawing arrives at once, only the first shapes get that here and the rest get it in the flush.
+    const recolorShapes = (nodes: Element[], repainted: Element[]) => {
+      if (!applied || !model) return;
+      const shapes = nodes.filter((node) => node instanceof SVGElement && node.isConnected)
+        .flatMap((node) => [node, ...Array.from(node.querySelectorAll("*"))])
+        .concat(repainted.filter((el) => el.isConnected))
+        .filter((el) => el.hasAttribute("style") || svgProps.some((name) => el.hasAttribute(name)));
+      if (!shapes.length) return;
+      const until = performance.now() + 8;
+      withURLs(document.baseURI, true, () => {
+        for (const el of shapes) {
+          unclone(el);
+          if (performance.now() < until) fixColors(el);
+          else recolorRoughly(el);
+        }
+      });
+      // The next step of a drag counts them in.
+      endFollow();
+    };
+    /** Maps a shape's own colors without looking at what it's drawn on. */
+    const recolorRoughly = (el: Element) => {
+      if (shaping(el)) return;
+      for (const prop of svgProps) {
+        if (ownInline.get(el)?.has(prop)) continue;
+        const color = parseColor((el as SVGElement).style.getPropertyValue(prop) || (el.getAttribute(prop) ?? ""));
+        if (!color || color.a === 0) continue;
+        setInline(el, prop, format({ ...mapColor(color), a: color.a }));
+        roughly.add(el);
+      }
     };
     // Waits for a burst of changes to settle, but never longer than a moment, so constant animation can't hold changes back.
     const schedule = (delay: number) => { if (!timer) timer = window.setTimeout(() => serial(flush), delay); };
@@ -1902,6 +2071,8 @@ function observe() {
         }
         restyled.add(el);
       }
+      const added = records.flatMap((r) => Array.from(r.addedNodes)).filter((node): node is Element => node instanceof SVGElement && !node.closest("[data-hexmix-ui]"));
+      recolorShapes(added, records.flatMap((r) => (r.type === "attributes" && svgProps.includes(r.attributeName!) && r.target instanceof SVGElement && !ownInline.get(r.target)?.has(r.attributeName!) ? [r.target] : [])));
       if (records.every((r) => r.type === "attributes") && !restyled.size) {
         if (reclassed) schedule(250);
         return;
@@ -2154,4 +2325,4 @@ declare global {
   interface Window { __hexmix?: Record<string, (...args: any[]) => unknown> }
 }
 
-window.__hexmix ??= { apply, reset, rescan, pick, cancelPick, mark, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };
+window.__hexmix ??= { apply, follow, reset, rescan, pick, cancelPick, mark, status, exportCSS, clearPicks, describe, setFonts, setPhotos, watch };
