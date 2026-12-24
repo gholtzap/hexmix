@@ -200,6 +200,8 @@ function correctText() {
     document.fonts.ready.then(() => {
         if (getComputedStyle(document.body).visibility === 'hidden' || root.dataset.contrastReady !== 'true' || (root.dataset.editorSite && root.dataset.copyReady !== 'true'))
             return;
+        // The editor uncovers the page now. Until then, a page can skip motion that nobody would see.
+        root.dataset.previewShown = 'true';
         window.parent.postMessage({ type: 'color-editor-painted', url: location.href, palette: root.dataset.contrastPalette }, new URL(document.referrer || location.href).origin);
     });
 }

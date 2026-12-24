@@ -283,8 +283,7 @@ function start() {
     });
     document.documentElement.setAttribute('data-home-ready', 'true');
 }
-function afterLoad() { setTimeout(start, 500); }
 if (document.readyState === 'complete')
-    afterLoad();
+    start();
 else
-    window.addEventListener('load', afterLoad, { once: true });
+    window.addEventListener('load', start, { once: true });
