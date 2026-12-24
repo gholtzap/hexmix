@@ -51,19 +51,31 @@
 .bars i { flex: 1; }
 .bars i:first-child { flex: 1.6; }
 
-.tag { position: absolute; z-index: 3; top: 0; left: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px 0 8px; border-radius: 20px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff1f, 0 8px 24px #0008; font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; opacity: 0; visibility: hidden; will-change: transform; transition: background 0.2s; }
+.tag { position: absolute; z-index: 3; top: 0; left: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px 0 8px; border: 0; border-radius: 20px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff1f, 0 8px 24px #0008; color: inherit; font: 500 15px/20px Geist, system-ui, sans-serif; letter-spacing: -0.01em; white-space: nowrap; cursor: pointer; opacity: 0; visibility: hidden; will-change: transform; transition: background 0.2s; }
 .tag i { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); box-shadow: inset 0 0 0 1px #ffffff33; }
 .tag span { min-width: 62px; font-weight: 400; color: #a5a5a2; font-variant-numeric: tabular-nums; }
-.tag:hover { background: #2c2c32; }
-.tag:focus-within, .swatches label:focus-within { outline: 2px solid #f6f6f4; outline-offset: 3px; }
-.tag input, .swatches input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tag:is(:hover, [aria-expanded="true"]) { background: #2c2c32; }
+
+/* The color picker. It opens over the labels, so the sheets stay in view. */
+:global(.color-picker-content).picker { width: 236px; padding: 12px; border: 0; border-radius: 20px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff24, 0 24px 60px -12px #000; font-family: Geist, system-ui, sans-serif; color: #f6f6f4; transform-origin: var(--radix-popover-content-transform-origin); animation: picker 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes picker { from { opacity: 0; transform: scale(0.96); } }
+.picker :is([data-slot="color-picker-area"], [data-slot="color-picker-slider"]) { --color-picker-thumb-size: 20px; }
+.picker [data-slot="color-picker-area"] { height: 148px; border-radius: 10px; }
+.picker [data-slot="color-picker-slider"] { height: 20px; }
+.picker.picker [data-slot="color-picker-panel"] { gap: 12px; }
+.exact { display: flex; gap: 8px; }
+.picker.picker [data-slot="color-picker-fields"] { flex: 1; height: 36px; min-height: 36px; border: 0; border-radius: 10px; background: #ffffff12; box-shadow: none; }
+.picker.picker [data-slot="color-picker-eye-dropper"] { width: 36px; height: 36px; border-radius: 10px; background: #ffffff12; color: inherit; }
+.picker.picker [data-slot="color-picker-eye-dropper"]:hover { background: #ffffff24; }
+.picker.picker [data-slot="color-picker-eye-dropper"] > :global(.control-tooltip) { right: 0; left: auto; }
 
 /* Each line of code at the end of the page leads to its sheet. */
 .leads { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2; stroke-dasharray: 1; opacity: 0; pointer-events: none; }
 .dock { position: absolute; z-index: 4; bottom: 28px; left: 50%; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 10px 0 20px; border-radius: 16px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff24, 0 24px 60px -12px #000; font-size: 14px; line-height: 20px; letter-spacing: 0; white-space: nowrap; visibility: hidden; transform: translate(-50%, 140px); }
 .dock b { width: 116px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .swatches, .picks { display: flex; gap: 8px; }
-.swatches label { position: relative; width: 32px; height: 32px; border-radius: 8px; box-shadow: inset 0 0 0 1px #ffffff38; cursor: pointer; }
+.swatches button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px #ffffff38; cursor: pointer; }
+.swatches button[aria-expanded="true"] { outline: 2px solid #f6f6f4; outline-offset: 2px; }
 .picks { padding-left: 14px; border-left: 1px solid #ffffff24; }
 .picks button { display: flex; width: 44px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; }
 .picks button i { flex: 1; align-self: stretch; }
@@ -114,10 +126,15 @@
   .bars { top: 196px; right: 20px; bottom: auto; left: 20px; flex-direction: row; gap: 6px; width: auto; height: 44px; }
   .bars button { flex: 1 1 0; min-height: 0; border-radius: 10px; }
   .bars button:is(:hover, [aria-pressed="true"], [aria-pressed="true"]:hover) { flex: 2.6 1 0; }
-  .tag { flex-direction: column; justify-content: center; gap: 8px; width: calc((100% - 20px) / 5); height: 76px; padding: 0; border-radius: 12px; background: none; box-shadow: none; font-size: 12px; line-height: 16px; letter-spacing: 0; color: #c9c9c6; }
-  .tag:hover { background: none; }
+  .tag { flex-direction: column; justify-content: center; gap: 8px; width: calc((100% - 48px) / 5); height: 76px; padding: 0; border-radius: 12px; background: none; box-shadow: none; font-size: 12px; line-height: 16px; letter-spacing: 0; color: #c9c9c6; }
+  .tag:is(:hover, [aria-expanded="true"]) { background: none; }
   .tag i { width: 36px; height: 36px; }
   .tag span { display: none; }
+  :global(.color-picker-content).picker { width: 100%; max-width: none; padding: 16px; }
+  .picker [data-slot="color-picker-area"] { height: 112px; }
+  .picker.picker [data-slot="color-picker-panel"] { gap: 8px; }
+  .picker.picker [data-slot="color-picker-fields"], .picker.picker [data-slot="color-picker-eye-dropper"] { height: 44px; }
+  .picker.picker [data-slot="color-picker-eye-dropper"] { width: 44px; }
   .dock { bottom: 20px; gap: 12px; height: 56px; padding: 0 8px 0 12px; }
   .swatches, .dock .tool:nth-last-child(2) { display: none; }
   .picks { padding-left: 0; border-left: 0; }
@@ -125,7 +142,7 @@
   /* The first tooltip starts at its button, so it stays on the screen. */
   .picks button:first-child > :global(.control-tooltip) { left: 0; transform: none; }
 }
-@media (prefers-reduced-motion: reduce) { .main, .stage canvas, .page .sheet, .bars button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .main, .stage canvas, .page .sheet, .bars button { transition: none; } :global(.color-picker-content).picker { animation: none; } }
 @media (max-width: 420px) {
   .header:not(.over) .brand span { display: none; }
 }
