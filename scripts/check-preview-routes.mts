@@ -100,5 +100,12 @@ try{
   const writes=await frame.evaluate(()=>new Promise<number>(done=>{let count=0;new MutationObserver(records=>{count+=records.length;}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['href']});setTimeout(()=>done(count),1000);}));
   if(writes)throw new Error(`${site}: links were rewritten ${writes} times in one second`);
  }));
+ // A preview frame that React moves after it started loading is loaded a second time.
+ await Promise.all(['avenlo/about','tervix/templates','orvian/terms','nuvexa/success-stories'].map(async path=>{
+  const page=await linkBrowser.newPage({viewport:{width:1440,height:900}});let loads=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname===`/render/${path}`)loads++;});
+  await page.goto(`${base}/${path}`);await page.locator('iframe[data-preview-ready=true]').waitFor();
+  if(loads!==1)throw new Error(`${path}: loaded its preview ${loads} times`);
+ }));
 }finally{await linkBrowser.close();}
-console.log('Links stay unchanged on settled pages.');
+console.log('Links stay unchanged on settled pages, and subpages load once.');
