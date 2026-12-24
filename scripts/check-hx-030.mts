@@ -2,10 +2,10 @@ const id='HX-030',widths=[390,1440];
 async function verify(page,context,width,theme){
  const first=theme==='light'?'111111-eeeeee-aabbcc-ddeeff-112233':'eeeeee-111111-aabbcc-ddeeff-112233',second=theme==='light'?'222222-ffffff-999999-aaaaaa-bbbbbb':'ffffff-222222-999999-aaaaaa-bbbbbb';
  const f=await go(page,`/avenlo?colors=${first}&heading=Arial&body=Verdana`);
- await page.evaluate(text=>navigator.clipboard.writeText(text),second);await clickToolbarAction(page,'Paste palette or theme');await page.waitForFunction(colors=>new URL(location.href).searchParams.get('colors')===colors,second);
+ await page.evaluate(text=>navigator.clipboard.writeText(text),second);await clickToolbarAction(page,'Paste palette or theme');await page.waitForURL(url=>linkColors(url)===second);
  const link=f.getByRole('link',{name:'Blog',exact:true}).first();const popup=context.waitForEvent('page');await link.click({button:'middle'});const next=await popup;await next.bringToFront();await next.waitForURL(u=>u.pathname==='/avenlo/blog',{waitUntil:'domcontentloaded'});await next.waitForFunction(()=>{const node=document.querySelector('[data-app-ready]');return node&&getComputedStyle(node).visibility!=='hidden';});await next.waitForFunction(()=>new URL(location.href).searchParams.has('colors'));
- const query=new URL(next.url()).searchParams;assert.equal(query.get('colors'),second);assert.equal(query.get('heading'),'Arial');assert.equal(query.get('body'),'Verdana');await audit(next,'new tab theme');await next.close();await page.bringToFront();
- await link.click();await page.waitForURL(u=>u.pathname==='/avenlo/blog');assert.equal(new URL(page.url()).searchParams.get('colors'),second);
+ const query=new URL(next.url()).searchParams;assert.equal(linkColors(next.url()),second);assert.equal(query.get('heading'),'Arial');assert.equal(query.get('body'),'Verdana');await audit(next,'new tab theme');await next.close();await page.bringToFront();
+ await link.click();await page.waitForURL(u=>u.pathname==='/avenlo/blog');assert.equal(linkColors(page.url()),second);
 }
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
@@ -13,6 +13,7 @@ import {checkPage} from 'lintapple';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {initialPalette,defaultDarkPalette,paletteQuery} from '../src/lib/palette.ts';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL||'http://127.0.0.1:3340';
 const output=`artifacts/${id}`;await mkdir(output,{recursive:true});
 const policy=JSON.parse(await readFile('ui-policy.json','utf8')),reports=[],flows=[];

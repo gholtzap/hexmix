@@ -4,6 +4,7 @@ import { chromium, type Page, type BrowserContext } from 'playwright';
 import { checkPage } from 'lintapple';
 import { encodeState, parseState, stateParameter, type ViewState } from '../browser/public/share-state.ts';
 import { clickToolbarAction, openSiteSwitcher } from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 
 const base = process.env.APP_URL ?? 'http://127.0.0.1:3300';
 const out = 'artifacts/url-compression/e2e';
@@ -29,7 +30,7 @@ async function audit(page: Page, state: string) {
   reports.push({ state, report: await checkPage(page, policy) });
   const frame = page.frames().find(frame => frame.parentFrame());
   if (frame) {
-    const palette = new URL(page.url()).searchParams.get('colors')!.split('-').map(value => '#' + value).join('|');
+    const palette = linkColors(page.url())!.split('-').map(value => '#' + value).join('|');
     if (new URL(frame.url()).pathname.startsWith('/render/')) await frame.waitForFunction(palette => document.documentElement.dataset.contrastReady === 'true' && document.documentElement.dataset.contrastPalette === palette, palette);
     await frame.evaluate(async () => { await document.fonts.ready; });
     reports.push({ state: state + '-preview', report: await checkPage(frame, policy) });
@@ -104,7 +105,7 @@ try {
     await receiver.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.querySelector('#hfaq-q-2')?.getAttribute('aria-expanded') === 'true');
     assert.equal(new URL(receiver.url()).searchParams.get('heading'), 'Arial');
     assert.equal(new URL(receiver.url()).searchParams.get('body'), 'Verdana');
-    assert.equal(new URL(receiver.url()).searchParams.get('colors'), palette);
+    assert.equal(linkColors(receiver.url()), palette);
     const browserCodec = await receiver.evaluate(async raw => {
       const path = '/share-state.js';
       const codec = await import(path);

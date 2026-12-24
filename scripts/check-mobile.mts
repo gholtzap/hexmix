@@ -3,6 +3,7 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {chromium,type Page,type Locator} from 'playwright';
 import {checkPage} from 'lintapple';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 
 const base=process.env.APP_URL||'http://127.0.0.1:3000',output='artifacts/mobile-improvements';
 await mkdir(output,{recursive:true});
@@ -38,7 +39,7 @@ try{
   await audit(page,'home',width,theme);
   await clickToolbarAction(page,theme==='dark'?'Use light palette':'Use dark palette');
   await clickToolbarAction(page,theme==='dark'?'Use dark palette':'Use light palette');
-  assert.equal(new URL(page.url()).searchParams.get('colors'),colors);
+  assert.equal(linkColors(page.url()),colors);
   for(const role of['Text','Background','Primary','Secondary','Accent']){
    await press(page.getByRole('button',{name:`${role} color`,exact:true}));await inside(page,'.color-picker-content');
    const hex=page.getByRole('textbox',{name:'Hex',exact:true});await hex.fill('147d92');await hex.press('Enter');

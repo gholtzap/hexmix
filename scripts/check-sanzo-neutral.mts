@@ -4,6 +4,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {expectUI} from 'lintapple/playwright';
 import {sanzoCombinations} from '../src/lib/sanzo-wada.ts';
+import { linkColors } from './lib/link-colors.mts';
 const output='artifacts/sanzo-neutral';await mkdir(output,{recursive:true});
 const browser=await chromium.launch(),reports=[],actions=[],errors=[];let completed=false;
 async function audit(page,state,width,theme,path){
@@ -21,7 +22,7 @@ try{
   for(const number of [1,121,241,348]){
    await search.fill(`Sanzo Wada ${number}`);const button=page.getByRole('button',{name:`Apply Sanzo Wada ${number}`,exact:true});await button.click();
    const source=sanzoCombinations[number-1],expected={text,background,primary:source[0],secondary:source[1],accent:source[2]??source[1]};
-   if(path==='/')assert.deepEqual(Object.fromEntries(new URLSearchParams(new URL(page.url()).search).get('colors').split('-').map((color,i)=>[['text','background','primary','secondary','accent'][i],'#'+color])),expected);
+   if(path==='/')assert.deepEqual(Object.fromEntries(linkColors(page.url())!.split('-').map((color,i)=>[['text','background','primary','secondary','accent'][i],'#'+color])),expected);
    else await page.waitForFunction(expected=>{const root=document.querySelector('iframe')?.contentDocument?.documentElement;return root&&Object.entries(expected).every(([role,color])=>root.style.getPropertyValue('--p-'+role)===color);},expected);
    assert.equal(await button.getAttribute('aria-pressed'),'true');await audit(page,`Sanzo Wada ${number}`,width,theme,path);
   }

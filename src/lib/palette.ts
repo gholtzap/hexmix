@@ -130,8 +130,29 @@ export function paletteCode(format: PaletteExportFormat, palette: Palette) {
   if (format === "json") return JSON.stringify({ colors: Object.fromEntries(roles.map(role => [role, palette[role]])) }, null, 2) + "\n";
   return `${format === "tailwind" ? "@theme" : ":root"} {\n${roles.map(role => `  ${paletteLine(format, role, palette[role]).join(" ")}\n`).join("")}}\n`;
 }
+/** The quick presets, and their dark versions, by the name a link gives them. */
+const namedPalettes = () => quickPickPresets.flatMap(({ id, colors }) => [
+  { name: id, colors: colors as Palette }, { name: `${id}-dark`, colors: paletteForMode(colors, "dark") },
+]);
+/** Colors as a link writes them: a preset's name, or 20 characters that hold all five. */
+function linkColors(palette: Palette): string {
+  const named = namedPalettes().find((item) => samePalette(item.colors, palette));
+  if (named) return named.name;
+  const bytes = roles.flatMap((role) => [1, 3, 5].map((i) => parseInt(palette[role].slice(i, i + 2), 16)));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
+}
 export function readPalette(search: string, key = "colors"): Palette | null {
-  const colors = new URLSearchParams(search).get(key)?.split("-");
+  const value = new URLSearchParams(search).get(key);
+  if (!value) return null;
+  const named = namedPalettes().find((item) => item.name === value);
+  if (named) return named.colors;
+  if (/^[\w-]{20}$/.test(value)) {
+    const bytes = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
+    const hex = (i: number) => bytes.charCodeAt(i).toString(16).padStart(2, "0");
+    return Object.fromEntries(roles.map((role, i) => [role, `#${hex(i * 3)}${hex(i * 3 + 1)}${hex(i * 3 + 2)}`])) as Palette;
+  }
+  // Links made before December 2026 spell out five hex colors.
+  const colors = value.split("-");
   if (!colors || colors.length !== 5) return null;
   const palette = Object.fromEntries(
     roles.map((role, i) => [role, `#${colors[i]}`]),
@@ -202,5 +223,5 @@ export function matchesPalette(item: { name: string; colors: Palette }, filters:
 }
 
 export function paletteQuery(palette: Palette, key = "colors"): string {
-  return new URLSearchParams({ [key]: roles.map((role) => palette[role].slice(1)).join("-") }).toString();
+  return new URLSearchParams({ [key]: linkColors(palette) }).toString();
 }

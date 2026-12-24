@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { checkPage } from 'lintapple';
 import { paletteQuery, initialPalette, defaultDarkPalette } from '../src/lib/palette.ts';
+import { linkColors } from './lib/link-colors.mts';
 
 const base = process.env.APP_URL || 'http://127.0.0.1:3335';
 const directory = 'artifacts/performance/loading';
@@ -59,7 +60,7 @@ try {
       await page.waitForFunction(() => !!document.activeElement?.closest('[role="dialog"]'));
       await page.getByRole('textbox', { name: 'Hex', exact: true }).fill('123456');
       await page.getByRole('textbox', { name: 'Hex', exact: true }).press('Enter');
-      assert.match(new URL(page.url()).searchParams.get('colors')!, /123456/);
+      assert.match(linkColors(page.url())!, /123456/);
       reports.push({ width, theme, state: 'picker-loaded', report: await checkPage(page, policy) });
       const shared = page.url();
       await page.getByRole('button', { name: 'Close color picker', exact: true }).click();

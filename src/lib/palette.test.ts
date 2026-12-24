@@ -17,6 +17,8 @@ import {
   randomPalette,
   paletteCSS,
   samePalette,
+  paletteForMode,
+  quickPickPresets,
 } from "./palette.ts";
 test("contrast matches black and white and identical colors", () => {
   assert.equal(contrast("#000000", "#ffffff"), 21);
@@ -147,4 +149,17 @@ test("the theme filter offers every adaptable preset in the chosen theme", () =>
   assert.equal(presetsForTheme("", true).length, presets.length);
   assert.ok(presetsForTheme("", true).filter(item => isDarkPalette(item.colors)).length > 348);
   assert.ok(presetsForTheme("", false).filter(item => !isDarkPalette(item.colors)).length > 348);
+});
+
+test("links name preset colors, pack others, and read the older hex form", () => {
+  const dark = paletteForMode(quickPickPresets[2].colors, "dark");
+  assert.equal(paletteQuery(quickPickPresets[2].colors), "colors=blue-hour");
+  assert.equal(paletteQuery(dark), "colors=blue-hour-dark");
+  assert.deepEqual(readPalette("?colors=blue-hour-dark"), dark);
+  const mine = { text: "#fbefbe", background: "#000001", primary: "#ffffff", secondary: "#0a0b0c", accent: "#fffefd" };
+  const query = paletteQuery(mine);
+  assert.match(query, /^colors=[\w-]{20}$/);
+  assert.deepEqual(readPalette(query), mine);
+  assert.deepEqual(readPalette("?colors=fbefbe-000001-ffffff-0a0b0c-fffefd"), mine);
+  assert.equal(readPalette("?colors=not-a-preset"), null);
 });

@@ -7,10 +7,10 @@ async function verify(page,context,width,theme){
  await page.waitForFunction(async origin=>{const text=await navigator.clipboard.readText();return text.startsWith(origin+'/s/')&&/\/s\/[\w-]{12,32}$/.test(text);},base);const link=await page.evaluate(()=>navigator.clipboard.readText());
  try{
   await page.getByRole('button',{name:'Close palettes',exact:true}).click();await page.goto(base+`/editor?colors=${originalColors}`);await page.locator('[data-app-ready]').waitFor();await page.evaluate(text=>navigator.clipboard.writeText(text),link);
-  await clickToolbarAction(page,'Paste palette or theme');await page.waitForFunction(colors=>new URL(location.href).searchParams.get('colors')===colors,targetColors);assert.equal(new URL(page.url()).searchParams.get('heading'),'Arial');assert.equal(new URL(page.url()).searchParams.get('body'),'Verdana');assert.equal(await page.locator('dialog[open]').count(),0);await audit(page,'shared theme applied');
-  await clickToolbarAction(page,'Undo paste');await page.waitForFunction(colors=>new URL(location.href).searchParams.get('colors')===colors,originalColors);
-  await page.locator('body').evaluate(n=>{n.tabIndex=-1;n.focus();});await page.keyboard.press('ControlOrMeta+V');await page.waitForFunction(colors=>new URL(location.href).searchParams.get('colors')===colors,targetColors);await audit(page,'native shared link paste');await clickToolbarAction(page,'Undo paste');await page.waitForFunction(colors=>new URL(location.href).searchParams.get('colors')===colors,originalColors);
-  await page.evaluate(text=>navigator.clipboard.writeText(text),base+'/s/'+'f'.repeat(32));await clickToolbarAction(page,'Paste palette or theme');await page.getByRole('status').filter({hasText:'Clipboard has no valid palette or theme.'}).waitFor();assert.equal(new URL(page.url()).searchParams.get('colors'),originalColors);
+  await clickToolbarAction(page,'Paste palette or theme');await page.waitForURL(url=>linkColors(url)===targetColors);assert.equal(new URL(page.url()).searchParams.get('heading'),'Arial');assert.equal(new URL(page.url()).searchParams.get('body'),'Verdana');assert.equal(await page.locator('dialog[open]').count(),0);await audit(page,'shared theme applied');
+  await clickToolbarAction(page,'Undo paste');await page.waitForURL(url=>linkColors(url)===originalColors);
+  await page.locator('body').evaluate(n=>{n.tabIndex=-1;n.focus();});await page.keyboard.press('ControlOrMeta+V');await page.waitForURL(url=>linkColors(url)===targetColors);await audit(page,'native shared link paste');await clickToolbarAction(page,'Undo paste');await page.waitForURL(url=>linkColors(url)===originalColors);
+  await page.evaluate(text=>navigator.clipboard.writeText(text),base+'/s/'+'f'.repeat(32));await clickToolbarAction(page,'Paste palette or theme');await page.getByRole('status').filter({hasText:'Clipboard has no valid palette or theme.'}).waitFor();assert.equal(linkColors(page.url()),originalColors);
  }finally{await fs.unlink('.local/shares/'+link.split('/').pop()+'.json').catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
 import assert from 'node:assert/strict';
@@ -19,6 +19,7 @@ import {checkPage} from 'lintapple';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {initialPalette,defaultDarkPalette,paletteQuery} from '../src/lib/palette.ts';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL||'http://127.0.0.1:3340';
 const output=`artifacts/${id}`;await mkdir(output,{recursive:true});
 const policy=JSON.parse(await readFile('ui-policy.json','utf8')),reports=[],flows=[];
