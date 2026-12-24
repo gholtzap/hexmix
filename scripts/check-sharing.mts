@@ -23,7 +23,7 @@ const share=async(page:Page)=>{
  if(await button.isVisible())await button.click();else await clickToolbarAction(page,'Share palette');
  let href='';
  for(let attempt=0;attempt<150;attempt++){href=await page.evaluate(()=>navigator.clipboard.readText());if(/^https?:/.test(href))break;await new Promise(resolve=>setTimeout(resolve,100));}
- assert.match(href,/^https?:/, 'Share must copy a completed link');const id=/\/s\/([a-f0-9]{32})/.exec(new URL(href).pathname)?.[1];if(id)snapshots.add(id);return href;
+ assert.match(href,/^https?:/, 'Share must copy a completed link');const id=/\/s\/([\w-]{12,32})/.exec(new URL(href).pathname)?.[1];if(id)snapshots.add(id);return href;
 };
 const fresh=async(href:string,width:number,theme:string):Promise<[BrowserContext,Page]>=>{
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:theme as 'light'|'dark',reducedMotion:'reduce',permissions:['clipboard-read','clipboard-write']});

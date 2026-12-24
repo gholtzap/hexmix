@@ -2,13 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { get, put } from '@vercel/blob';
-import { maxStateBytes } from '../../browser/public/share-state';
-import type { SharedSnapshot } from './shared-link';
-import { parseSnapshot } from './shared-snapshot';
-export { parseSnapshot } from './shared-snapshot';
+import { maxStateBytes } from '../../browser/public/share-state.ts';
+import { shareCode, type SharedSnapshot } from './shared-link.ts';
+import { parseSnapshot } from './shared-snapshot.ts';
+export { parseSnapshot } from './shared-snapshot.ts';
 const directory = () => process.env.SHARE_STORE_DIR ?? join(process.cwd(), '.local', 'shares');
 export async function saveSnapshot(value: SharedSnapshot) {
-  const id = randomBytes(16).toString('hex');
+  // 72 random bits: short to send, and too many to guess.
+  const id = randomBytes(9).toString('base64url');
   const text = JSON.stringify(value);
   if (process.env.BLOB_READ_WRITE_TOKEN) await put(`shares/${id}.json`, text, { access: 'public', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json' });
   else {
@@ -19,7 +20,7 @@ export async function saveSnapshot(value: SharedSnapshot) {
   return id;
 }
 export async function loadSnapshot(id: string): Promise<SharedSnapshot | null> {
-  if (!/^[a-f0-9]{32}$/.test(id)) return null;
+  if (!shareCode.test(id)) return null;
   try {
     let text: string;
     if (process.env.BLOB_READ_WRITE_TOKEN) {

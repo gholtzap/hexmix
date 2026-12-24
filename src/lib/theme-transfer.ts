@@ -1,3 +1,4 @@
+import {shareCodeIn} from './shared-link.ts';
 import {parseSnapshot} from './shared-snapshot.ts';
 import {fonts,type FontName} from './fonts.ts';
 import {pagePalette} from './previews.ts';
@@ -66,7 +67,7 @@ export async function readTheme(input:string,origin:string):Promise<ThemeImport>
  const text=input.trim();
  if(text.length>50000) return parseTheme(text);
  let url:URL;try{url=new URL(text);}catch{return parseTheme(text);}
- const id=/^\/s\/([a-f0-9]{32})\/?$/.exec(url.pathname)?.[1];
+ const id=shareCodeIn(url.pathname);
  if(!id)return parseTheme(text);
  if(url.origin!==origin)throw new Error('Use a shared theme link from this site.');
  const response=await fetch(`/api/shares/${id}`,{redirect:'error'});
