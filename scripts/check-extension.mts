@@ -871,6 +871,43 @@ try {
   assert(distance(insertedHover, '#1d4ed8') > 40 && lightness(insertedHover) < lightness(palette.primary), `Inserted hover rule is a darker primary: ${insertedHover}`);
   await fixture.mouse.move(1, 1);
 
+  // Rules a script inserts for a class, with no element added, are rewritten too: at the end of a sheet, or swapped for another.
+  await fixture.evaluate(() => {
+    const sheet = document.styleSheets[0];
+    sheet.insertRule('.swapped { background: #16a34a; }', 0);
+    sheet.insertRule('.quiet { background: #2563eb; }', sheet.cssRules.length);
+    document.getElementById('dynamic')!.classList.add('quiet');
+  });
+  await fixture.waitForTimeout(700);
+  near(await color(fixture, '#dynamic'), palette.primary, 'Rule inserted without adding an element');
+  await fixture.evaluate(() => {
+    const sheet = document.styleSheets[0];
+    sheet.deleteRule(0);
+    sheet.insertRule('.swapped { background: #2563eb; }', 0);
+    document.getElementById('dynamic')!.className = 'swapped';
+  });
+  await fixture.waitForTimeout(700);
+  near(await color(fixture, '#dynamic'), palette.primary, 'Rule swapped for another');
+  // A shadow root attached to an element already on the page, which changes no element either.
+  await fixture.evaluate(() => {
+    const root = document.getElementById('dynamic')!.attachShadow({mode: 'open'});
+    root.innerHTML = '<style>b { background: #2563eb; }</style><b>Attached later</b><slot></slot>';
+  });
+  await fixture.waitForFunction((from) => getComputedStyle(document.getElementById('dynamic')!.shadowRoot!.querySelector('b')!).backgroundColor !== from, 'rgb(37, 99, 235)', {timeout: 12_000})
+    .catch(() => { throw new Error('A shadow root attached later is not recolored'); });
+  await fixture.evaluate(() => { document.getElementById('dynamic')!.className = ''; });
+  // A page that isn't changing is left alone: Hexmix adds and removes nothing while it waits.
+  await fixture.waitForTimeout(1000);
+  const stirred = await fixture.evaluate(async () => {
+    let changes = 0;
+    const observer = new MutationObserver((records) => { changes += records.length; });
+    observer.observe(document.documentElement, {childList: true, subtree: true, attributes: true});
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    observer.disconnect();
+    return changes;
+  });
+  assert.equal(stirred, 0, `A still page is left alone: ${stirred} changes in 2.5 seconds`);
+
   // A canvas filling a light box is the hero's artwork, though a 3D one reads back empty between frames.
   // Where it's see-through, the box shows, and a headline over it stays readable though the page turns dark.
   assert.notEqual(await color(fixture, '#wavehero'), '#ffffff', 'A box with a canvas off to one side is recolored');

@@ -69,6 +69,7 @@ Pictures are recolored too. SVG files and flat-color images such as logos, icons
 
 - `npm run test:extension` loads the extension in Chromium and checks a fixture page.
 - `npm run evaluate:extension` runs the recoloring on 50 real sites and saves before/after screenshots to `artifacts/extension-sites/`.
+- `node scripts/record-speed-pages.mts` saves real pages, and `node scripts/measure-extension.mts <label>` times the recoloring on them and records what it wrote, to compare two builds for speed and output.
 - `npm run package:extension` builds the zip to upload to the Chrome Web Store. See [Publishing the extension](docs/chrome-web-store.md).
 
 Limits:
