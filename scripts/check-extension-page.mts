@@ -13,8 +13,8 @@ await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
 const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 41.76, 46, 54, 100.8], typeRules: [],
-  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, label, [data-actions] a), section:has(canvas) + section :is(h2, [data-code] > span, a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
-const tour = layerTour(6);
+  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, [data-role], [data-role] span, [data-actions] a), section:has(canvas) + section :is(h2, [data-code] > span, a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
+const tour = layerTour(3);
 /** Scrolls to a part of the story, from 0 to 1, or to the very end of the page. */
 const scrollTo = (page: Page, part: number | 'end') => page.locator('[data-app-ready]').evaluate((node, travelled) => { node.scrollTop = travelled === null ? node.scrollHeight : travelled / 100 * node.clientHeight; }, part === 'end' ? null : tour.travelledAt(part));
 /** Fails when a sheet reaches the big text. Everywhere else behind it, the page is one flat color. */
@@ -124,10 +124,32 @@ try {
     for (const part of [0.2, 0.32, 0.4, 0.52, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
     await scroll(narrow ? 0.2 : 0); await labels();
     if (narrow) await audit('labels');
-    await primary.locator('input').fill('#00ffaa');
-    await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
     /** The lines of code at the end of the page, in the order they are copied in. */
-    const lines = () => page.locator('[data-code]').evaluateAll((all, roles) => roles.map(role => all.find(line => line.getAttribute('data-code') === role)!.getAttribute('aria-label')!.replace('Copy ', '')), [...roles]);
+    const lines = () => page.locator('[data-code]').evaluateAll((all, roles) => roles.map(role => all.find(line => line.getAttribute('data-code') === role)!.textContent!), [...roles]);
+    // A label opens the page's own color picker. It changes that color and no other.
+    const colors = () => page.locator('[data-role]').evaluateAll(all => Object.fromEntries(all.map(label => [label.getAttribute('data-role')!, label.querySelector('span')!.textContent!])));
+    const picker = page.locator('[data-slot="color-picker-area"]'), hexField = page.locator('[data-slot="color-picker-fields"] input');
+    assert.equal(await page.locator('input[type="color"]').count(), 0, "The computer's own color window must not open");
+    const old = await colors();
+    await primary.click(); await picker.waitFor();
+    assert.equal(await primary.getAttribute('aria-expanded'), 'true');
+    await audit('picker');
+    await hexField.fill('00ffaa'); await hexField.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await colors(), { ...old, primary: '#00ffaa' });
+    await picker.focus(); await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent !== '#00ffaa');
+    await hexField.fill('00ffaa'); await hexField.press('Enter');
+    // Escape returns to the label. The same label closes the picker, and scrolling on does too.
+    await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement === document.querySelector('[data-role="primary"]'), undefined, { timeout: 2000 });
+    if (!narrow) {
+      await primary.click(); await picker.waitFor(); await primary.click(); await picker.waitFor({ state: 'detached' });
+      await primary.click(); await picker.waitFor(); await page.locator('[data-role="text"]').click();
+      await page.getByRole('dialog', { name: 'Text color' }).waitFor();
+      await scroll(0.15); await picker.waitFor({ state: 'detached' });
+    }
     const copiedText = () => page.evaluate(() => (window as any).copiedText as string);
     assert.equal((await lines())[2], '--color-primary: #00ffaa;');
 
@@ -141,9 +163,12 @@ try {
     await bar.getByRole('button', { name: /^Use / }).first().click();
     assert.equal(await bar.getByRole('button', { pressed: true }).count(), 1);
     if (width > 760) {
-      const shown = () => page.locator('[data-code]').evaluateAll(all => all.map(line => line.getAttribute('aria-label')).join()), before = await shown();
+      const shown = () => page.locator('[data-code]').evaluateAll(all => all.map(line => line.textContent).join()), before = await shown();
+      await bar.getByRole('button', { name: 'Accent color' }).click(); await picker.waitFor();
+      await audit('toolbar-picker');
+      await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
       await bar.getByRole('button', { name: 'Shuffle colors' }).click();
-      await page.waitForFunction(old => [...document.querySelectorAll('[data-code]')].map(line => line.getAttribute('aria-label')).join() !== old, before);
+      await page.waitForFunction(old => [...document.querySelectorAll('[data-code]')].map(line => line.textContent).join() !== old, before);
     }
     await audit('finished');
     await bar.getByRole('button', { name: 'Copy CSS' }).click();
@@ -155,19 +180,14 @@ try {
     if (width > 760) assert.equal(await bar.isVisible(), false, 'The toolbar leaves when the site comes apart');
     await audit('end');
     await readable('end', '#code-title, [data-code] span, [aria-labelledby="code-title"] a:not(:first-child)', '#code-title, [data-code], [aria-labelledby="code-title"] a');
-    // Each line copies itself. The button copies them all, in the chosen format.
-    const accent = page.locator('[data-code="accent"]'), end = page.getByRole('region', { name: 'Then copy the code.' }), all = end.getByRole('button', { name: 'Copy all' });
-    const code = await lines(), whole = `:root {\n${code.map(line => `  ${line}\n`).join('')}}\n`;
-    await accent.click(); await page.waitForFunction(() => document.querySelector('[data-code="accent"]')!.textContent!.endsWith('Copied'));
-    assert.equal(await copiedText(), code[4]);
-    assert(await page.locator('[role="status"]').evaluateAll(notes => notes.every(note => !note.checkVisibility({ opacityProperty: true }))), 'What a screen reader says must not show');
-    await audit('line-copied');
-    await all.click(); await end.getByRole('button', { name: 'Copied', exact: true }).waitFor();
-    assert.equal(await copiedText(), whole);
-    await all.waitFor(); await page.getByRole('button', { name: 'Tailwind' }).click(); await all.click();
-    assert.match(await copiedText(), /^@theme \{\n  --color-text: /);
-    await all.waitFor(); await page.getByRole('button', { name: 'JSON' }).click(); await all.click();
-    assert.deepEqual(Object.values(JSON.parse(await copiedText()).colors), code.map(line => line.match(/#\w{6}/)![0]));
+    // The code is there to look at. Only its format changes, and the pill under the format ends up on the chosen one.
+    const end = page.getByRole('region', { name: 'Then copy the code.' }), code = await lines();
+    assert.deepEqual(await end.getByRole('button').allTextContents(), ['CSS', 'Tailwind', 'JSON']);
+    await end.getByRole('button', { name: 'JSON' }).click(); await page.waitForTimeout(600);
+    assert.deepEqual((await lines()).map(line => line.match(/#\w{6}/)![0]), code.map(line => line.match(/#\w{6}/)![0]));
+    assert.match((await lines())[0]!, /^"text": /);
+    const pill = await end.getByRole('group', { name: 'Format' }).evaluate(group => { const chosen = group.querySelector<HTMLElement>('[aria-pressed="true"]')!, style = getComputedStyle(group.querySelector('i')!); return [new DOMMatrix(style.transform).m41 - chosen.offsetLeft, parseFloat(style.width) - chosen.offsetWidth]; });
+    assert(pill.every(off => Math.abs(off) < 1), `The pill is off its label by ${pill}`);
     await audit('json');
     await scroll(0);
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Check, Copy, Shuffle } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import { between, clamp, createLayerScene, mix, settle, sheetRoles, smooth, toHex, toRGB, type Box } from "@/lib/layer-scene";
@@ -8,11 +8,14 @@ import { layerTour } from "@/lib/layer-tour";
 import { paletteCode, roles, type Palette, type Role, type SavedPalette } from "@/lib/palette";
 import CodePanel from "./CodePanel";
 import IconButton from "./IconButton";
+import type LayerColorPicker from "./LayerColorPicker";
 import styles from "./ExtensionPage.module.css";
 
 const names: Record<Role, string> = { text: "Text", background: "Background", primary: "Primary", secondary: "Secondary", accent: "Accent" };
 const rgb = (palette: Palette) => roles.map(role => toRGB(palette[role]));
 type Colors = ReturnType<typeof rgb>;
+/** The color picker loads when someone first reaches for a color, so the page stays light. */
+const loadPicker = () => import("./LayerColorPicker");
 /** The sheets that change, in the order they do. The text and the background stay, so the site keeps its place. */
 const changing: readonly Role[] = ["accent", "primary", "secondary"];
 /** The part of a palette change that one sheet takes, and how much later the next sheet starts. */
@@ -36,15 +39,17 @@ function show(node: HTMLElement | null, amount: number, shift = 0) {
 }
 
 /** A sample site that comes apart into its colors as you scroll, takes a new palette and lands back together. */
-export default function ColorLayers({ picks, header, children, end }: { /** The page opens with the first, goes through them all as you scroll, and ends with the last. */ picks: SavedPalette[]; header: ReactNode; children: ReactNode; end: ReactNode }) {
+export default function ColorLayers({ picks, more, header, children, end }: { /** The page opens with the first, goes through them all as you scroll, and ends with the last. */ picks: SavedPalette[]; /** What the toolbar on the finished site offers. */ more: SavedPalette[]; header: ReactNode; children: ReactNode; end: ReactNode }) {
   const [palette, setPalette] = useState(picks.at(-1)!);
   const [copied, setCopied] = useState<"" | "Copied" | "Couldn’t copy">("");
   const [still, setStill] = useState(false);
+  const [picking, setPicking] = useState<{ role: Role; anchor: HTMLElement; value: string } | null>(null);
+  const [Picker, setPicker] = useState<ComponentType<ComponentProps<typeof LayerColorPicker>> | null>(null);
   const track = useRef<HTMLElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const hero = useRef<HTMLDivElement>(null), finds = useRef<HTMLHeadingElement>(null), swap = useRef<HTMLHeadingElement>(null), same = useRef<HTMLHeadingElement>(null), bars = useRef<HTMLDivElement>(null);
-  const tags = useRef<(HTMLLabelElement | null)[]>([]), dock = useRef<HTMLDivElement>(null), lines = useRef<SVGSVGElement>(null);
+  const tags = useRef<(HTMLButtonElement | null)[]>([]), dock = useRef<HTMLDivElement>(null), lines = useRef<SVGSVGElement>(null);
   // Read by the drawing loop, which runs outside React.
-  const live = useRef({ palette: palette.colors, chosen: false, fly: false, wake: () => {} });
+  const live = useRef({ palette: palette.colors, shown: palette.colors, chosen: false, fly: false, held: false, wake: () => {} });
 
   const tour = layerTour(picks.length), panel = useRef<HTMLElement>(null);
   const settled = useCallback(() => live.current.wake(), []);
@@ -54,7 +59,33 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
     live.current.wake();
     setPalette(next);
   };
-  const edit = (role: Role, color: string) => choose({ id: "custom", name: "Your palette", colors: { ...live.current.palette, [role]: color } }, false);
+  /** The colors on the screen now. Until someone chooses one, those are the colors the scroll has reached. */
+  const current = () => live.current.chosen ? live.current.palette : live.current.shown;
+  const edit = (role: Role, color: string) => {
+    setPicking(open => open && { ...open, value: color });
+    choose({ id: "custom", name: "Your palette", colors: { ...current(), [role]: color } }, false);
+  };
+  const pick = (role: Role) => ({
+    "aria-haspopup": "dialog" as const,
+    "aria-expanded": picking?.role === role,
+    "data-picks": "",
+    onPointerEnter: loadPicker,
+    onFocus: loadPicker,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      const anchor = event.currentTarget, value = current()[role];
+      setPicking(open => open?.anchor === anchor ? null : { role, anchor, value });
+      loadPicker().then(loaded => setPicker(() => loaded.default));
+    },
+  });
+  // The sheets hold still while someone picks a color. Scrolling on closes the picker, because its label leaves.
+  useEffect(() => {
+    live.current.held = !!picking;
+    if (!picking) return;
+    const page = track.current!.closest("[data-app-ready]")!, from = page.scrollTop;
+    const moved = () => { if (Math.abs(page.scrollTop - from) > 60) setPicking(null); };
+    page.addEventListener("scroll", moved, { passive: true });
+    return () => page.removeEventListener("scroll", moved);
+  }, [picking?.anchor]);
   const shuffle = async () => {
     const { presetsForTheme } = await import("@/lib/palette-presets");
     const all = presetsForTheme("dark", true).filter(item => item.id.startsWith("sanzo-wada-") && item.id !== palette.id);
@@ -96,10 +127,10 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
       // After a rest, the finished site comes apart once more, this time into its code.
       const last = beside ? (travelled - travel) / ending : 0, parting = smooth(between(last, 0.1, 0.6)), age = calm.matches ? 9 : (now - started) / 1000;
       const opened = smooth(between(age, 0.35, 2)), landed = smooth(between(scroll, 0.66, 0.84)) * (1 - parting), apart = 1 - landed;
-      const { palette: goal, chosen, fly } = live.current;
+      const { palette: goal, chosen, fly, held } = live.current;
       let busy = age < 2.6;
       const ease = (value: number, to: number, speed: number) => { const next = value + (to - value) * speed; if (Math.abs(to - next) < 0.0008) return to; busy = true; return next; };
-      if (apart > 0) for (const i of [0, 1] as const) eased[i] = ease(eased[i], calm.matches ? 0 : pointer[i], 0.09);
+      if (apart > 0 && !held) for (const i of [0, 1] as const) eased[i] = ease(eased[i], calm.matches ? 0 : pointer[i], 0.09);
       if (measured !== `${node.clientWidth} ${view}`) measure();
 
       // Scrolling takes the sheets through the palettes. After you choose one yourself, the sheets go straight to it.
@@ -119,6 +150,7 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
       }
       const done = (role: number) => { const i = changing.indexOf(roles[role]!); return i < 0 ? 0 : turns[i]!; };
       const shown = colors.map((color, role) => done(role) > 0.5 ? next[role]! : color);
+      live.current.shown = Object.fromEntries(roles.map((role, i) => [role, toHex(shown[i]!)])) as Palette;
       const swaps = sheetRoles.map(role => { const i = roles.indexOf(role), turn = done(i); return { next: next[i]!, turn: calm.matches ? 0 : turn }; });
 
       // On a phone the stack sits in the space under the headline, then in the space between the caption and the row of colors.
@@ -140,15 +172,14 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
         // On a phone the labels wait for the headline to leave, then stand in a row under the sheets.
         const arrived = narrow ? between(scroll, 0.12 + k * 0.006, 0.15 + k * 0.006) : between(age, 1.4 + k * 0.08, 1.9 + k * 0.08);
         const amount = arrived * (1 - between(scroll, 0.65, 0.69)), width = tag.offsetWidth;
-        const x = narrow ? 10 + (labels.length - 1 - k) * width : clamp(spot.x - width / 2, 12, node.clientWidth - width - 12);
+        const x = narrow ? 8 + (labels.length - 1 - k) * (node.clientWidth - 8) / labels.length : clamp(spot.x - width / 2, 12, node.clientWidth - width - 12);
         const y = narrow ? view - 104 : high + (spot.y - high) * loosen - 20;
         tag.style.opacity = String(amount);
         tag.style.visibility = amount < 0.02 ? "hidden" : "visible";
         tag.style.transform = `translate(${x}px, ${y + (1 - amount) * 14}px)`;
-        const hex = toHex(shown[roles.indexOf(sheetRoles[k]!)]!), input = tag.querySelector("input")!;
+        const hex = live.current.shown[sheetRoles[k]!];
         tag.style.setProperty("--ink", hex);
         tag.querySelector("span")!.textContent = hex;
-        if (document.activeElement !== input) input.value = hex;
       });
       show(hero.current, 1 - between(scroll, 0.05, 0.11), -60 * between(scroll, 0.03, 0.12));
       show(finds.current, between(scroll, 0.11, 0.15) * (1 - between(scroll, 0.23, 0.26)), 30 * (1 - settle(between(scroll, 0.11, 0.17))));
@@ -169,7 +200,7 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
       if (beside && entered > 0) {
         const from = code.getBoundingClientRect();
         rows.forEach((row, i) => {
-          const spot = labels[labels.length - 1 - i]!, box = row.getBoundingClientRect(), x = box.right - from.left + 12, y = (box.top + box.bottom) / 2 - from.top, reach = spot.cornerX - x;
+          const spot = labels[labels.length - 1 - i]!, box = row.lastElementChild!.getBoundingClientRect(), x = box.right - from.left + 12, y = (box.top + box.bottom) / 2 - from.top, reach = spot.cornerX - x;
           leads[i]!.setAttribute("d", `M${x} ${y}H${x + reach * 0.35}L${spot.cornerX} ${spot.cornerY}`);
           leads[i]!.style.strokeDashoffset = String(1 - settle(between(last, 0.5 + i * 0.03, 0.72 + i * 0.03)));
         });
@@ -226,16 +257,13 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
           {(["primary", "secondary", "accent"] as const).map(role => <i key={role} style={{ background: pick.colors[role] }} />)}
         </button>)}</div>
         <h2 className={styles.caption} ref={same}>Same site.<br />New colors.</h2>
-        {sheetRoles.map((role, k) => <label className={styles.tag} key={role} ref={node => { tags.current[k] = node; }} data-role={role}>
+        {sheetRoles.map((role, k) => <button className={styles.tag} key={role} type="button" ref={node => { tags.current[k] = node; }} data-role={role} {...pick(role)}>
           <i />{names[role]}<span />
-          <input type="color" aria-label={`${names[role]} color`} onChange={event => edit(role, event.target.value)} />
-        </label>)}
+        </button>)}
         <div className={styles.dock} ref={dock} role="toolbar" aria-label="Site colors">
           <b>{palette.name}</b>
-          <div className={styles.swatches}>{roles.map(role => <label key={role} style={{ background: palette.colors[role] }}>
-            <input type="color" aria-label={`${names[role]} color`} value={palette.colors[role]} onChange={event => edit(role, event.target.value)} />
-          </label>)}</div>
-          <div className={styles.picks}>{picks.map(pick => <IconButton key={pick.id} className="icon-button" aria-label={`Use ${pick.name}`} aria-pressed={pick.id === palette.id} onClick={() => choose(pick)}>
+          <div className={styles.swatches}>{roles.map(role => <IconButton key={role} className="icon-button" aria-label={`${names[role]} color`} style={{ background: palette.colors[role] }} {...pick(role)} />)}</div>
+          <div className={styles.picks}>{more.map(pick => <IconButton key={pick.id} className="icon-button" aria-label={`Use ${pick.name}`} aria-pressed={pick.id === palette.id} onClick={() => choose(pick)}>
             {(["primary", "secondary", "accent"] as const).map(role => <i key={role} style={{ background: pick.colors[role] }} />)}
           </IconButton>)}</div>
           <IconButton className={`icon-button ${styles.tool}`} aria-label="Shuffle colors" onClick={shuffle}><Shuffle size={18} strokeWidth={1.5} /></IconButton>
@@ -244,6 +272,7 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
       </div>
     </section>
     <CodePanel section={panel} palette={palette.colors} onSettle={settled}>{end}</CodePanel>
+    {picking && Picker && <Picker anchor={picking.anchor} name={names[picking.role]} value={picking.value} onChange={color => edit(picking.role, color)} onClose={() => setPicking(null)} />}
     <span className={styles.said} role="status">{copied}</span>
   </div>;
 }
