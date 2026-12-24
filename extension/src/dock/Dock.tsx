@@ -355,7 +355,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
           {picking ? (
             <div className="notice picking" role="status">
               <p>Click an element on the page.</p>
-              <button className="toggle" autoFocus onClick={cancelPick}>Cancel</button>
+              <button className="toggle" ref={focusOnMount} onClick={cancelPick}>Cancel</button>
             </div>
           ) : notices}
           <div className="win-head" inert={picking}>
@@ -402,7 +402,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
             <div className="pip glass" role="toolbar" aria-label="Hexmix">
               {view === "strip" && <IconButton className="icon small" label="Previous palette" onClick={() => step(-1)}><ChevronLeft /></IconButton>}
               <Tip label="Show Hexmix" shortcut="Esc">
-                <button className="pip-dots" aria-label="Show Hexmix" autoFocus onClick={() => setCollapsed(false)}>
+                <button className="pip-dots" aria-label="Show Hexmix" ref={focusOnMount} onClick={() => setCollapsed(false)}>
                   {shownRoles.map((role) => <i key={role} style={{ background: onPage.palette[role] }} />)}
                 </button>
               </Tip>
@@ -566,13 +566,17 @@ function Grip({ place, onPlace }: { place: RailPlace; onPlace: (place: RailPlace
   );
 }
 
+/** Moves the keyboard to a control when it appears. Preact sets the autofocus attribute, which browsers follow only while a page loads. */
+const focusOnMount = (control: HTMLElement | null) => control?.focus();
+
 const layoutIcons: Record<Layout, ReactNode> = { window: <AppWindow />, rail: <PanelRight />, strip: <PanelBottom /> };
 
 function SettingsMenu({ layout, onChoose }: { layout: Layout; onChoose: (layout: Layout) => void }) {
+  const [current] = useState(layout);
   return (
     <div className="panel glass menu" role="menu" aria-label="Layout">
       {layouts.map((item) => (
-        <button key={item} className="menu-row" role="menuitemradio" aria-checked={item === layout} autoFocus={item === layout} onClick={() => onChoose(item)}>
+        <button key={item} className="menu-row" role="menuitemradio" aria-checked={item === layout} ref={item === current ? focusOnMount : undefined} onClick={() => onChoose(item)}>
           {layoutIcons[item]}<span>{layoutLabels[item]}</span>{item === layout && <span className="check"><Check /></span>}
         </button>
       ))}
@@ -666,7 +670,7 @@ function BrowsePanel({ look, saved, dark, variant, focusSearch, onPreview, onCom
           <button className="tab" role="tab" aria-selected={library === "presets"} onClick={() => { setLibrary("presets"); setLimit(pageSize); }}>All<span className="n">{presets.length}</span></button>
           <button className="tab" role="tab" aria-selected={library === "saved"} onClick={() => { setLibrary("saved"); setLimit(pageSize); }}>Saved<span className="n">{saved.length}</span></button>
         </div>
-        <input className="field search" type="search" aria-label="Search palettes" placeholder={`Search ${items.length} palettes`} value={filters.query} autoFocus={focusSearch} onChange={(e) => change("query", e.target.value)} />
+        <input className="field search" type="search" aria-label="Search palettes" placeholder={`Search ${items.length} palettes`} value={filters.query} ref={focusSearch ? focusOnMount : undefined} onChange={(e) => change("query", e.target.value)} />
       </div>
       <div className="filters">
         <div className="seg" role="group" aria-label="Theme">
