@@ -101,7 +101,17 @@ export function startViewCapture() {
     },
     restore: value => { pendingView = wholeView(value); restoring = true; applyView(pendingView as View); restoring = false; },
     validate: value => validView(wholeView(value)),
-    changes: { moving: ['scroll'], restoring: () => restoring },
+    changes: {
+      restoring: () => restoring,
+      // A page can move its own carousels as it opens, but it opens at the top. Being further down is someone's doing.
+      first: view => { const { document: _, ...own } = view.scroll as Record<string, Json>; return { ...view, scroll: own }; },
+      moved: (linked, view) => {
+        const { document: _, ...scroll } = (linked.scroll ?? {}) as Record<string, Json>, down = (view.scroll as Record<string, Json>).document;
+        if (down) scroll.document = down;
+        const { scroll: __, ...rest } = linked;
+        return Object.keys(scroll).length ? { ...rest, scroll } : rest;
+      },
+    },
   });
   const contentNodes = 'dialog h2, dialog p, #form-status, .nuvexa-form-result, .agent-status, #demo-description, #interval';
   const validContent = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string');

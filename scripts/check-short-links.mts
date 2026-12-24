@@ -64,6 +64,18 @@ try {
     await expanded(page, '#hfaq-q-2');
     await page.context().close();
 
+    // The page moves this carousel by itself as it opens. A scroll just before a click still counts.
+    const stories = await open('/nuvexa', width);
+    await stories.waitForTimeout(1500);
+    assert.equal(address(stories), '/nuvexa', 'Movement that a page starts itself stays out of its link');
+    await faq(stories, '[data-framer-name="Carousel Arrows"] button[aria-label="Next"]').click();
+    await linked(stories, 's=.');
+    await stories.waitForTimeout(1200);
+    const { scroll } = parseState(stateParameter(new URL(stories.url()))).views['/nuvexa|Page preview']['document.view'] as { scroll: Record<string, { top: number; left: number }> };
+    assert(scroll.document?.top > 0, 'The link keeps how far down the page is');
+    assert(scroll['#stories-carousel']?.left > 0, 'The link keeps the carousel position');
+    await stories.context().close();
+
     // The form that links had before they were shortened.
     const old = { v: 1, views: { '/avenlo': { 'Studio.Studio.panel': 'saved' }, '/avenlo|Page preview': { 'document.view': { expanded: ['#hfaq-q-1'], collapsed: ['#hfaq-q-2'], tabs: [], details: [], dialogs: [], current: [], classes: {}, hidden: {}, scroll: {} } } } };
     const before = await open(`/avenlo?colors=0c0a09-ffffff-ff6467-fbf9f5-db4f51&heading=System&body=System&state=${Buffer.from(JSON.stringify(old)).toString('base64url')}`, width);

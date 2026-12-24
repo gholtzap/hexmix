@@ -222,7 +222,7 @@ export function sharedState(): ViewState {
 }
 export function snapshotId() { return baselineId; }
 
-type Fields = Record<string, Json>;
+export type Fields = Record<string, Json>;
 const isFields = (value: unknown): value is Fields => !!value && typeof value === 'object' && !Array.isArray(value);
 /**
  * What's different in a view made of lists and records since `first`, with what the link had already
@@ -258,10 +258,12 @@ export function applyChanges(changes: Fields, first: Fields, opposites: Record<s
 type PreviewView = {
   read: () => unknown; restore: (value: unknown) => void; validate: (value: unknown) => boolean; private?: boolean; active?: () => boolean;
   /**
-   * Link only what changed. `restore` then gets the changes. `moving` names the fields that can change
-   * without anyone touching the page, and `restoring` says whether the view is being put back right now.
+   * Link only what changed. `restore` then gets the changes.
+   * - `first` is the view to compare with, from how the page looks at the first touch.
+   * - `moved` updates what the link says for a page that changed before anyone touched it.
+   * - `restoring` says whether the view is being put back right now.
    */
-  changes?: { moving: string[]; restoring: () => boolean };
+  changes?: { first: (view: Fields) => Fields; moved: (linked: Fields, view: Fields) => Fields; restoring: () => boolean };
 };
 const previewViews = new Map<string, PreviewView>();
 // What each page's views show before anyone touches it. Opening the page shows that again, so links leave it out.
@@ -284,13 +286,8 @@ export function registerSharedView(name: string, view: PreviewView) {
       let state: unknown = JSON.parse(JSON.stringify(item.read()));
       let initial = untouched.get(onThisPage(key));
       if (item.changes && isFields(state)) {
-        if (isFields(initial)) state = viewChanges(state, initial, linked.get(onThisPage(key)));
-        else {
-          // Nobody has touched the page yet, so the rest is still as the link says.
-          const said = readField(stateScope(), key), now = state;
-          const kept = Object.entries(isFields(said) ? said : {}).filter(([name]) => !item.changes!.moving.includes(name));
-          state = { ...Object.fromEntries(kept), ...viewChanges(Object.fromEntries(item.changes.moving.map(name => [name, now[name]])), {}) };
-        }
+        const said = readField(stateScope(), key);
+        state = isFields(initial) ? viewChanges(state, initial, linked.get(onThisPage(key))) : item.changes.moved(isFields(said) ? said : {}, state);
         initial = {};
       }
       if (item.private && isFields(state) && !Object.keys(state).length && readField(stateScope(), key) === undefined) continue;
@@ -303,7 +300,7 @@ export function registerSharedView(name: string, view: PreviewView) {
       if (untouched.has(onThisPage(key)) || item.private || item.changes?.restoring() || item.active && !item.active() || value !== undefined && !item.changes) continue;
       const state: unknown = JSON.parse(JSON.stringify(item.read()));
       if (!isJson(state)) continue;
-      untouched.set(onThisPage(key), state);
+      untouched.set(onThisPage(key), item.changes && isFields(state) ? item.changes.first(state) : state);
       if (isFields(value)) linked.set(onThisPage(key), value);
     }
   };
