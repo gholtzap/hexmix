@@ -20,6 +20,8 @@ const loadPicker = () => import("./LayerColorPicker");
 const changing: readonly Role[] = ["accent", "primary", "secondary"];
 /** The part of a palette change that one sheet takes, and how much later the next sheet starts. */
 const length = 0.66, stagger = 0.15;
+/** How far a label stands from the left corner of its sheet. */
+const labelGap = 14;
 
 /** Where the lines of a text are on the stage, however far the text has moved up or down, with some air around them. */
 function linesOf(node: HTMLElement, air = 16): Box[] {
@@ -103,19 +105,22 @@ export default function ColorLayers({ picks, more, header, children, end }: { /*
     const { changes, travel, ending, change, step: each, storyAt } = layerTour(picks.length), palettes = picks.map(pick => rgb(pick.colors));
     let colors: Colors = palettes[0]!, flight: { from: Colors; to: Colors; at: number } | undefined;
     const pointer: [number, number] = [0, 0], eased: [number, number] = [0, 0];
-    let frame = 0, started = 0, frames = 0, slow = false, active = true, visible = true, scene: Awaited<ReturnType<typeof createLayerScene>> | undefined;
+    let frame = 0, started = 0, frames = 0, waiting = false, slow = false, active = true, visible = true, scene: Awaited<ReturnType<typeof createLayerScene>> | undefined;
     // Measured again only when the window or the fonts change.
-    let texts: Box[] = [], codeTexts: Box[] = [], measured = "";
+    let texts: Box[] = [], codeTexts: Box[] = [], measured = "", labelWidth = 0;
     const code = panel.current!, rows = [...code.querySelectorAll<HTMLElement>("[data-code]")], leads = [...lines.current!.children] as SVGPathElement[];
     const measure = () => {
       const width = node.clientWidth, height = node.clientHeight;
       texts = [hero.current!, finds.current!, swap.current!].flatMap(text => linesOf(text));
+      const row = bars.current!, bottom = row.offsetTop + row.offsetHeight;
+      texts.push({ left: row.offsetLeft, top: bottom - [...row.children].reduce((sum, bar) => sum + (bar as HTMLElement).offsetHeight + 8, 8), right: row.offsetLeft + row.offsetWidth + 16, bottom });
+      labelWidth = Math.max(...tags.current.map(tag => tag!.offsetWidth)) + labelGap;
       codeTexts = [...linesOf(code.querySelector("h2")!), ...rows.map(row => ({ left: row.offsetLeft, top: row.offsetTop, right: row.offsetLeft + row.offsetWidth + 40, bottom: row.offsetTop + row.offsetHeight }))];
       measured = `${width} ${height}`;
     };
     const giveUp = () => { active = false; cancelAnimationFrame(frame); delete code.dataset.shown; setStill(true); };
     // A frame is drawn only when something has changed, so a page at rest uses no power.
-    const wake = () => { if (!frame && active && visible && scene) frame = requestAnimationFrame(step); };
+    const wake = () => { if (!frame && !waiting && active && visible && scene) frame = requestAnimationFrame(step); };
     const point = (event: PointerEvent) => { pointer[0] = event.clientX / innerWidth - 0.5; pointer[1] = event.clientY / innerHeight - 0.5; if (!calm.matches) wake(); };
 
     const step = (now: number) => {
@@ -156,15 +161,20 @@ export default function ColorLayers({ picks, more, header, children, end }: { /*
       // On a phone the stack sits in the space under the headline, then in the space between the caption and the row of colors.
       const under = hero.current!.offsetTop + hero.current!.offsetHeight, passed = smooth(between(scroll, 0.05, 0.14));
       const middle = mix(Math.max((under + view) / 2 - 8, under + node.clientWidth * 0.39 + 16), (250 + view - 110) / 2, passed) / view;
-      const labels = scene!.draw({ colors: calm.matches || (chosen && !flight) ? shown : colors, swaps, apart, landed, spread: opened * mix(1, 1.12, smooth(between(scroll, 0.1, 0.26))), pointer: eased, texts: parting > 0 ? codeTexts : texts, narrow, middle }, slow || trial ? 1 : 2);
+      const labels = scene!.draw({ colors: calm.matches || (chosen && !flight) ? shown : colors, swaps, apart, landed, spread: opened * mix(1, 1.12, smooth(between(scroll, 0.1, 0.26))), pointer: eased, texts: parting > 0 ? codeTexts : texts, labelWidth: parting > 0 ? 0 : labelWidth, narrow, middle }, slow || trial ? 1 : 2);
       // The second frame shows how fast this device draws. One without a graphics card skips the opening and draws fewer pixels.
       if (trial) {
-        scene!.finish();
-        if (++frames === 2 && performance.now() - began > 20) { slow = true; started = now - 9000; }
+        frames++;
+        waiting = true;
+        scene!.finish().then(() => {
+          waiting = false;
+          if (frames === 2 && performance.now() - began > 34) { slow = true; started = now - 9000; }
+          wake();
+        });
       }
 
       // The labels keep a gap between them, also when the stack is small.
-      const high = labels.reduce((sum, spot) => sum + spot.y, 0) / labels.length, apartBy = Math.max(1, Math.min(...labels.slice(1).map((spot, k) => labels[k]!.y - spot.y)));
+      const high = labels.reduce((sum, spot) => sum + spot.cornerY, 0) / labels.length, apartBy = Math.max(1, Math.min(...labels.slice(1).map((spot, k) => labels[k]!.cornerY - spot.cornerY)));
       const loosen = Math.max(1, 48 / apartBy);
       labels.forEach((spot, k) => {
         const tag = tags.current[k];
@@ -172,8 +182,8 @@ export default function ColorLayers({ picks, more, header, children, end }: { /*
         // On a phone the labels wait for the headline to leave, then stand in a row under the sheets.
         const arrived = narrow ? between(scroll, 0.12 + k * 0.006, 0.15 + k * 0.006) : between(age, 1.4 + k * 0.08, 1.9 + k * 0.08);
         const amount = arrived * (1 - between(scroll, 0.65, 0.69)), width = tag.offsetWidth;
-        const x = narrow ? 8 + (labels.length - 1 - k) * (node.clientWidth - 8) / labels.length : clamp(spot.x - width / 2, 12, node.clientWidth - width - 12);
-        const y = narrow ? view - 104 : high + (spot.y - high) * loosen - 20;
+        const x = narrow ? 8 + (labels.length - 1 - k) * (node.clientWidth - 8) / labels.length : Math.max(12, spot.cornerX - width - labelGap);
+        const y = narrow ? view - 104 : high + (spot.cornerY - high) * loosen - 20;
         tag.style.opacity = String(amount);
         tag.style.visibility = amount < 0.02 ? "hidden" : "visible";
         tag.style.transform = `translate(${x}px, ${y + (1 - amount) * 14}px)`;
@@ -252,7 +262,7 @@ export default function ColorLayers({ picks, more, header, children, end }: { /*
         </picture>}
         <div className={styles.hero} ref={hero}>{children}</div>
         <h2 className={styles.caption} ref={finds}>It finds the colors a site uses.</h2>
-        <h2 className={styles.caption} ref={swap}>You swap them.</h2>
+        <h2 className={styles.caption} ref={swap}>Swap in any palette.</h2>
         <div className={styles.bars} ref={bars} role="group" aria-label="Palettes">{picks.map(pick => <button key={pick.id} type="button" aria-label={`Use ${pick.name}`} onClick={() => choose(pick)}>
           {(["primary", "secondary", "accent"] as const).map(role => <i key={role} style={{ background: pick.colors[role] }} />)}
         </button>)}</div>

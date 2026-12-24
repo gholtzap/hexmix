@@ -93,8 +93,11 @@ sheet.rgb+=sheen*mix(1.,.55,printed)+grain*apart;
 o=mix(sheet,vec4(mix(color,vec3(1.),.12),1.),max(edge*.62,mark*.75))*inside;
 }`;
 
-function program(gl: WebGL2RenderingContext) {
-  const built = gl.createProgram();
+const pause = (time = 0) => new Promise<void>(done => setTimeout(done, time));
+
+/** Builds the drawing program. The graphics card may need a while, so the page stays free in the meantime. */
+async function program(gl: WebGL2RenderingContext) {
+  const parallel = gl.getExtension("KHR_parallel_shader_compile"), built = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER, sheetVertex], [gl.FRAGMENT_SHADER, sheetFragment]] as const) {
     const shader = gl.createShader(type)!;
     gl.shaderSource(shader, source);
@@ -103,6 +106,7 @@ function program(gl: WebGL2RenderingContext) {
   }
   gl.bindAttribLocation(built, 0, "p");
   gl.linkProgram(built);
+  while (parallel && !gl.isContextLost() && !gl.getProgramParameter(built, parallel.COMPLETION_STATUS_KHR)) await pause(8);
   if (!gl.getProgramParameter(built, gl.LINK_STATUS)) throw new Error(gl.getAttachedShaders(built)?.map(shader => gl.getShaderInfoLog(shader)).join("\n") || "The layers can't be drawn");
   return built;
 }
@@ -141,6 +145,8 @@ export type SceneState = {
   pointer: readonly [number, number];
   /** Lines of text that the sheets must stay clear of on a wide screen. */
   texts: readonly Box[];
+  /** The room each label needs beside the left corner of its sheet, or 0 when no labels show. */
+  labelWidth: number;
   narrow: boolean;
   /** On a narrow screen, how far down the middle of the stack sits, from 0 to 1. */
   middle: number;
@@ -166,8 +172,9 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (sharper) gl.texParameterf(gl.TEXTURE_2D, sharper.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    await pause();
   }
-  const sheet = program(gl), count = grid(gl, 40, 26);
+  const sheet = await program(gl), count = grid(gl, 40, 26);
   const at = Object.fromEntries(["m", "aspect", "bend", "margin", "A", "B", "c", "role", "apart", "solid", "screen", "light"].map(name => [name, gl.getUniformLocation(sheet, name)]));
   gl.useProgram(sheet);
   gl.uniform1i(at.A!, 0); gl.uniform1i(at.B!, 1); gl.uniform1f(at.aspect!, aspect);
@@ -180,29 +187,31 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
   const pose = (screen: number, x: number, y: number, size: number, apart: number, pointer: readonly [number, number]) =>
     chain(perspective(0.5, screen, 0.05, 20), move(x, y, -1 / Math.tan(0.25) / 2), rotateX((-1.02 + pointer[1] * 0.1) * apart), rotateZ((0.6 + pointer[0] * 0.12) * apart), scale(size));
   const widest = 1.12;
-  const checked = new WeakMap<readonly Box[], { width: number; height: number; give: number }>();
+  const checked = new WeakMap<readonly Box[], { width: number; height: number; labelWidth: number; give: number }>();
   /** Where the stack stands on a wide screen. `give` moves it out of the way of the text and makes it smaller. */
   const stand = (screen: number, give: number) => ({ x: screen * (0.215 + 0.08 * give), y: -0.05 - 0.05 * give, size: Math.min(0.74, screen / aspect * 0.5) * (1 - 0.2 * give) });
-  /** Finds the smallest step aside that keeps every sheet clear of the text, however the stack tilts. */
-  const giveWay = (texts: readonly Box[], width: number, height: number) => {
+  /** Finds the smallest step aside that keeps every sheet and its label clear of the text, however the stack tilts. */
+  const giveWay = (texts: readonly Box[], width: number, height: number, labelWidth: number) => {
     const known = checked.get(texts);
-    if (known?.width === width && known.height === height) return known.give;
+    if (known?.width === width && known.height === height && known.labelWidth === labelWidth) return known.give;
     const clear = (give: number) => {
       const { x, y, size } = stand(width / height, give);
       return tilts.every(tilt => sheetRoles.every((_, k) => {
         const sheet = chain(pose(width / height, x, y, size, 1, tilt), move(0, 0, (k - 2) * 0.19 * widest));
         const corners = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([across, down]) => { const [left, top] = project(sheet, [across * aspect * 0.51, down * 0.51, 0]); return [(left / 2 + 0.5) * width, (0.5 - top / 2) * height] as const; });
-        return texts.every(text => !touches(corners, text));
+        // The label stands left of the fourth corner.
+        const [edge, middle] = corners[3]!, start = edge - labelWidth, label = [[start, middle - 20], [edge, middle - 20], [edge, middle + 20], [start, middle + 20]] as const;
+        return (!labelWidth || start >= 12) && texts.every(text => !touches(corners, text) && !(labelWidth && touches(label, text)));
       }));
     };
     let give = 0;
     while (give < 2.4 && !clear(give)) give += 0.04;
-    checked.set(texts, { width, height, give });
+    checked.set(texts, { width, height, labelWidth, give });
     return give;
   };
 
-  /** Draws one frame. Returns where each sheet's label goes and where its left corner is, in pixels. */
-  const draw = ({ colors, apart, landed, spread, pointer, swaps, texts, narrow, middle }: SceneState, sharpness = 2) => {
+  /** Draws one frame. Returns where each sheet's left corner is, in pixels. */
+  const draw = ({ colors, apart, landed, spread, pointer, swaps, texts, labelWidth, narrow, middle }: SceneState, sharpness = 2) => {
     const boxWidth = canvas.clientWidth, boxHeight = canvas.clientHeight, density = Math.min(devicePixelRatio || 1, sharpness);
     const w = Math.round(boxWidth * density), h = Math.round(boxHeight * density);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -210,7 +219,7 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     // The site is as wide as it can be while leaving room for the headline, the labels and the toolbar.
-    const screen = w / h, fit = screen / aspect, stack = stand(screen, narrow ? 0 : giveWay(texts, boxWidth, boxHeight));
+    const screen = w / h, fit = screen / aspect, stack = stand(screen, narrow ? 0 : giveWay(texts, boxWidth, boxHeight, labelWidth));
     const whole = narrow ? fit * 0.92 : Math.min(0.76, fit * 0.82);
     const size = mix(narrow ? fit * 0.78 : stack.size, whole, landed);
     const x = narrow ? 0 : mix(stack.x, 0, landed);
@@ -243,9 +252,8 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
         if (turn > 0.24) film(place(-coming * 2.1, 0, coming * 0.1), next);
         if (turn > 0) gl.uniform3fv(at.c!, inks(colors));
       }
-      const [left, top] = project(place(0, 0, 0), [narrow ? -aspect / 2 : aspect / 2, -0.5, 0]);
       const [cornerX, cornerY] = project(place(0, 0, 0), [-aspect / 2, 0.5, 0]);
-      return { x: (left / 2 + 0.5) * boxWidth, y: (0.5 - top / 2) * boxHeight, cornerX: (cornerX / 2 + 0.5) * boxWidth, cornerY: (0.5 - cornerY / 2) * boxHeight };
+      return { cornerX: (cornerX / 2 + 0.5) * boxWidth, cornerY: (0.5 - cornerY / 2) * boxHeight };
     });
     // The whole site, in its exact colors, covers the sheets once they meet.
     const solid = 1 - between(apart, 0, 0.1);
@@ -256,8 +264,13 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     }
     return labels;
   };
-  /** Waits until everything asked for so far is really on the canvas. */
-  const finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  /** Resolves once everything asked for so far is really on the canvas. The page stays free while it waits. */
+  const finish = async () => {
+    const drawn = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    while (drawn && gl.clientWaitSync(drawn, 0, 0) === gl.TIMEOUT_EXPIRED) await pause(4);
+    gl.deleteSync(drawn);
+  };
   // Without a graphics card, the processor draws every pixel, which holds up the page.
   const names = gl.getExtension("WEBGL_debug_renderer_info"), software = /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
   return { draw, finish, software };

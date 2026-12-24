@@ -43,7 +43,7 @@
 .page .caption { position: absolute; z-index: 3; top: 120px; left: 40px; width: min(900px, 48vw); margin-left: -0.05em; font-size: clamp(56px, 7vw, 124px); opacity: 0; visibility: hidden; }
 
 /* The palettes the sheets go through. The one on screen now stands taller. */
-.bars { position: absolute; z-index: 3; bottom: 40px; left: 40px; display: flex; flex-direction: column; justify-content: end; gap: 8px; width: min(420px, 30vw); height: 40vh; opacity: 0; visibility: hidden; }
+.bars { position: absolute; z-index: 3; bottom: 40px; left: 40px; display: flex; flex-direction: column; justify-content: end; gap: 8px; width: min(380px, 28vw); height: 40vh; opacity: 0; visibility: hidden; }
 .bars button { display: flex; flex: 0 1 28px; min-height: 24px; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: none; cursor: pointer; transition: flex 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .bars button[aria-pressed="true"] { flex: 0 1 132px; }
 .bars button:hover { flex-basis: 44px; }
@@ -106,6 +106,8 @@
 @starting-style { .page .sheet[open] { transform: translateY(100%); } }
 .narrow { display: none !important; }
 
+/* Without the codes, the labels leave the sheets more room. */
+@media (max-width: 1160px) { .tag { padding-right: 16px; } .tag span { display: none; } }
 @media (max-width: 1360px) {
   .dock b { display: none; }
   .dock { padding-left: 14px; }
