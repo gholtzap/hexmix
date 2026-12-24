@@ -394,7 +394,7 @@ export function createImages(host: ImageHost) {
     return found;
   }
 
-  async function render(url: string, key: string, purpose: "element" | "css", surface?: Surface | null, gray = false): Promise<Result> {
+  async function render(url: string, key: string, purpose: "element" | "css", surface?: Surface | null, gray = false, brief = false): Promise<Result> {
     const found = await source(url);
     if (found.kind === "skip") return found;
     if (found.kind === "unreadable") return found;
@@ -404,7 +404,7 @@ export function createImages(host: ImageHost) {
       const text = await recolorSVG(found.text, { standalone: true, base: url, surface, gray });
       if (text === null) return { kind: "skip" };
       const out = await publish(new Blob([text], { type: "image/svg+xml" }));
-      return out ? { kind: "recolored", url: out, average: await svgAverage(out) } : { kind: "skip" };
+      return out ? { kind: "recolored", url: out, average: brief ? null : await svgAverage(out) } : { kind: "skip" };
     }
     if (found.graphic && found.animated) {
       // Recolored frame by frame where the browser can decode them; otherwise toned like a photo.
@@ -1055,7 +1055,7 @@ export function createImages(host: ImageHost) {
     }
     swappedNow.push(el);
     clearTimeout(swapTimer);
-    swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; if (active) host.swapped(list); }, 60);
+    swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; releaseBrief(); if (active) host.swapped(list); }, 60);
   }
 
   function showContent(el: HTMLImageElement, url: string, density: number) {
@@ -1263,6 +1263,61 @@ export function createImages(host: ImageHost) {
     photos = on;
   }
 
+  // ---------- Following a drag ----------
+
+  /** Copies made for one step of a drag, freed once nothing shows them. */
+  const briefs = new Set<string>();
+  let followRun: Promise<void> | null = null;
+  let followAgain = false;
+
+  function releaseBrief() {
+    for (const url of briefs) {
+      if (inUse(url)) continue;
+      briefs.delete(url);
+      made.delete(url);
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+    }
+  }
+
+  /**
+   * Redraws the images on screen for the palette as it is now. A drag asks for this many times a
+   * second; while one round is drawing, only the latest request is kept. Copies for a passing color
+   * aren't kept for later, and pictures elsewhere wait for the apply that ends the drag.
+   */
+  function follow() {
+    if (!active) return;
+    if (followRun) { followAgain = true; return; }
+    followRun = (async () => {
+      do {
+        followAgain = false;
+        const run = generation;
+        await Promise.all([...shown].map(([el, entry]) => followImage(el, entry, run).catch(() => {})));
+        releaseBrief();
+      } while (followAgain && active);
+    })().finally(() => { followRun = null; });
+  }
+
+  async function followImage(el: HTMLImageElement, entry: { from: string; url: string; density: number }, run: number) {
+    // Small enough to redraw many times a second.
+    if (!el.isConnected || el.naturalWidth * el.naturalHeight > 1_000_000) return;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height || box.bottom < 0 || box.right < 0 || box.top > innerHeight || box.left > innerWidth) return;
+    const found = await source(entry.from);
+    if (found.kind === "raster" && found.animated) return;
+    const key = `${host.key()}|plain`;
+    const done = await limit(() => render(entry.from, key, "element", pageContent.has(el) ? null : host.surfaceOf(el), grayed(el), true));
+    if (done.kind !== "recolored") return;
+    made.set(done.url, { from: entry.from, key, average: done.average });
+    briefs.add(done.url);
+    const image = new Image();
+    image.src = done.url;
+    try { await image.decode(); } catch { return; }
+    // An apply since then draws the picture itself.
+    if (run !== generation || !active || shown.get(el)?.from !== entry.from) return;
+    shown.set(el, { url: done.url, from: entry.from, image, density: entry.density });
+    showContent(el, done.url, entry.density);
+  }
+
   function reset() {
     active = false;
     generation++;
@@ -1372,7 +1427,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 

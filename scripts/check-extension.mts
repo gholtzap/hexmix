@@ -391,6 +391,41 @@ const thirdButtonPage = `<!doctype html><html lang="en"><head><title>Third</titl
 const fewColorsPage = `<!doctype html><html lang="en"><head><title>Few colors</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui;padding:24px"><h1>Field notes</h1><p>Plain text on a white page, with <a id="bluelink" href="#" style="color:#2563eb">a blue link</a> and <a id="faintlink" href="#" style="color:#6f4d6b">a muted one</a>.</p><a id="bluebutton" href="#" style="display:inline-block;background:#2563eb;color:#ffffff;padding:12px 32px">Read the notes</a><div id="graycard" style="margin-top:24px;background:#e4e4e7;width:320px;height:120px;padding:16px">A gray card.</div><div id="chart" style="display:flex;gap:4px;margin-top:24px;width:max-content">${'<i style="display:block;width:12px;height:12px;background:#2563eb"></i>'.repeat(12)}</div></body></html>`;
 const grayOnlyPage = `<!doctype html><html lang="en"><head><title>Gray only</title></head><body style="margin:0;background:#f4f4f5;color:#27272a;font:16px system-ui;padding:24px"><h1>Minutes</h1><p>Plain gray text on a gray page.</p><div style="background:#e4e4e7;padding:16px;width:320px">A gray card.</div></body></html>`;
 const neutralPage = `<!doctype html><html lang="en"><head><title>Gray</title><style>.mark { content: url("/img/logo.svg?day"); } .night .mark, .badge { content: url("/img/flat.png?night"); }</style></head><body style="background:#f4f4f5;color:#27272a;font:16px system-ui"><img id="logo" src="/img/logo.svg?neutral" width="100" height="40" alt="Logo"><p>Plain gray text.</p><img class="mark" id="mark" src="/img/white.png?mark" width="64" height="64" alt=""><img class="badge" src="/img/white.png?badge" width="16" height="16" alt=""></body></html>`;
+// A long page for dragging a color, with a drawing that replaces its shapes many times a second, as
+// animated characters do. After each frame is drawn, the page notes the color the newest shape had in it.
+const animatedPage = `<!doctype html><html lang="en"><head><title>Animated</title><style>:root{--brand:#2563eb}.go{background:var(--brand);color:#fff;border:0;padding:8px 24px}.row{border-bottom:1px solid #e4e4e7;color:#52525b}</style></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui;padding:24px"><h1>Lesson</h1><button class="go" id="go">Start</button> <span id="tag" style="background:#dbeafe;color:#1d4ed8">New</span> <img id="mark" alt="" width="40" height="40" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%232563eb'/%3E%3C/svg%3E"><svg id="character" width="80" height="80" viewBox="0 0 80 80"></svg><div id="rows"></div><script>
+document.getElementById('rows').innerHTML = '<div class="row"><b>Word</b> <span>meaning</span></div>'.repeat(2000);
+window.drawn = [];
+const character = document.getElementById('character');
+let last = 0;
+const draw = (time) => {
+  if (time - last > 80) {
+    last = time;
+    character.innerHTML = '<g><path d="M0 0h80v80H0z" fill="#2563eb"/></g>';
+    const shape = character.querySelector('path');
+    requestAnimationFrame(() => setTimeout(() => { if (shape.isConnected) window.drawn.push(getComputedStyle(shape).fill); }));
+  }
+  requestAnimationFrame(draw);
+};
+requestAnimationFrame(draw);
+// A whole drawing arriving at once, whose shapes get their colors a frame later, as animation players do.
+window.arrive = () => new Promise((resolve) => {
+  const cast = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  cast.setAttribute('viewBox', '0 0 80 80'); cast.setAttribute('width', '80'); cast.setAttribute('height', '80');
+  cast.innerHTML = '<path d="M0 0h80v80H0z" fill="#2563eb"/>'.repeat(1500) + '<path class="later" d="M0 0h80v80H0z"/>'.repeat(20);
+  document.querySelector('h1').after(cast);
+  const seen = new Set();
+  let frames = 0;
+  const look = () => {
+    if (frames === 1) cast.querySelectorAll('.later').forEach((el) => el.setAttribute('fill', '#2563eb'));
+    setTimeout(() => {
+      cast.querySelectorAll('path').forEach((el) => seen.add(getComputedStyle(el).fill));
+      ++frames < 40 ? requestAnimationFrame(look) : (cast.remove(), resolve([...seen]));
+    });
+  };
+  requestAnimationFrame(look);
+});
+</script></body></html>`;
 const frame = `<!doctype html><body style="margin:0"><style>body { background: #fff; color: #18181b; } .fbtn { background: #2563eb; color: #fff; padding: 8px; }</style><div class="fbtn" id="fbtn">In a frame</div></body>`;
 // The site on 127.0.0.1, a CDN on localhost that allows cross-origin reads, and one on
 // blocked.localhost that doesn't (and also serves a cross-origin frame).
@@ -471,6 +506,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     if (req.url === '/neutral') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(neutralPage); }
     if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(frame); }
     if (req.url === '/fewcolors') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fewColorsPage); }
+    if (req.url === '/animated') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(animatedPage); }
     if (req.url === '/grayonly') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(grayOnlyPage); }
     if (req.url === '/blank') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(blank); }
     if (kind === 'blocked') { res.writeHead(200, {'content-type': 'text/css'}); return res.end(blockedCSS); }
@@ -1844,6 +1880,103 @@ try {
     await gray.screenshot({path: `${out}/gray-only.png`});
     await dockOf(gray).getByRole('button', {name: 'Restore original colors and close'}).click();
     await gray.close();
+  }
+
+  {
+    const stored = await (await serviceWorker(context)).evaluate(() => chrome.storage.local.get(null));
+    const lesson = await context.newPage();
+    lesson.on('pageerror', e => errors.push(e.message));
+    await lesson.goto(`${site.url}/animated`);
+    await openDock(context, lesson);
+    const dock = dockOf(lesson);
+    await lesson.waitForFunction(() => getComputedStyle(document.getElementById('go')!).backgroundColor !== 'rgb(37, 99, 235)');
+    await lesson.waitForTimeout(600);
+
+    // Shapes a drawing adds are recolored before they're drawn, so its own colors never flash.
+    await lesson.evaluate(() => { (window as any).drawn = []; });
+    await lesson.waitForTimeout(1000);
+    const drawn: string[] = await lesson.evaluate(() => (window as any).drawn);
+    assert(drawn.length > 4, `The drawing keeps moving: ${drawn.length} frames`);
+    assert.deepEqual(drawn.filter(fill => fill === 'rgb(37, 99, 235)'), [], 'An animated drawing never shows its own colors');
+
+    const arrived: string[] = await lesson.evaluate(() => (window as any).arrive());
+    assert(!arrived.includes('rgb(37, 99, 235)'), `A drawing that arrives at once never shows its own colors: ${arrived}`);
+
+    // The page keeps up with a color as it's dragged.
+    await dock.getByRole('button', {name: 'Primary color'}).click();
+    const hue = (await dock.getByRole('slider', {name: 'Hue'}).boundingBox())!;
+    const at = (part: number) => lesson.mouse.move(hue.x + hue.width * part, hue.y + hue.height / 2);
+    await at(0.1);
+    await lesson.mouse.down();
+    await at(0.12);
+    await lesson.waitForTimeout(700);
+    await lesson.evaluate(() => {
+      const seen = ((window as any).seen = new Set<string>());
+      const gaps: number[] = ((window as any).gaps = []);
+      let last = performance.now();
+      const look = (time: number) => {
+        seen.add(getComputedStyle(document.getElementById('go')!).backgroundColor);
+        gaps.push(time - last);
+        last = time;
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    const steps = 60;
+    for (let i = 1; i <= steps; i++) { await at(0.12 + (0.6 * i) / steps); await lesson.waitForTimeout(16); }
+    const followed: number = await lesson.evaluate(() => (window as any).seen.size);
+    assert(followed >= steps / 2, `The page follows a drag: ${followed} colors shown for ${steps} steps`);
+    // Redoing the whole page for each step holds up one frame in ten for 100 ms here, which the hand feels as lag.
+    const gap: number = await lesson.evaluate(() => { const gaps = (window as any).gaps.sort((a: number, b: number) => a - b); return gaps[Math.floor(gaps.length * 0.9)]; });
+    assert(gap <= 60, `A drag doesn't hold up the page: ${Math.round(gap)} ms between frames`);
+    const swatch = async () => toHex(await dock.getByRole('button', {name: 'Primary color'}).evaluate(el => getComputedStyle(el).backgroundColor));
+    // Pictures follow too, before the drag ends.
+    await lesson.waitForTimeout(150);
+    near(await color(lesson, '#go'), await swatch(), 'A button follows the drag', 6);
+    near(await pixelOf(lesson, '#mark', 0.5, 0.5), await swatch(), 'A picture follows the drag', 6);
+    await lesson.screenshot({path: `${out}/drag.png`});
+    await lesson.mouse.up();
+    await lesson.waitForTimeout(800);
+
+    // Once it ends, the page is exactly as if the color had been chosen in one step.
+    const colors = () => lesson.evaluate(() => [...document.querySelectorAll('body, body *:not(script)')].filter(el => !el.closest('hexmix-dock, #character')).map(el => {
+      const style = getComputedStyle(el);
+      return `${el.localName} ${style.color} ${style.backgroundColor} ${style.borderBottomColor}`;
+    }));
+    const dragged = await colors();
+    await dock.getByRole('button', {name: 'Undo'}).click();
+    await lesson.waitForTimeout(600);
+    assert.notDeepEqual(await colors(), dragged, 'Undo takes back the whole drag');
+    await dock.getByRole('button', {name: 'Redo'}).click();
+    await lesson.waitForTimeout(600);
+    assert.deepEqual(await colors(), dragged, 'A drag ends in the same colors as choosing its last one');
+    await lesson.keyboard.press('Escape');
+
+    // The buttons stay put as the palette's name changes, so a second click on Shuffle is on Shuffle.
+    for (const width of [1440, 900, 600, 390]) {
+      await lesson.setViewportSize({width, height: 800});
+      await dock.getByRole('button', {name: /^Browse palettes/}).focus();
+      const places = new Set<number>();
+      const names = new Set<string>();
+      for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', ' ', 'ArrowRight']) {
+        // Space presses the focused button, so Shuffle is clicked instead.
+        if (key === ' ') await dock.getByRole('button', {name: 'Shuffle colors'}).click();
+        else await lesson.keyboard.press(key);
+        await lesson.waitForTimeout(100);
+        places.add(Math.round((await dock.getByRole('button', {name: 'Shuffle colors'}).boundingBox())!.x));
+        names.add((await dock.getByRole('button', {name: /^Browse palettes/}).getAttribute('aria-label'))!);
+        await dock.getByRole('button', {name: /^Browse palettes/}).focus();
+      }
+      assert(names.size > 3 && names.has('Browse palettes, current: Custom palette'), `Names change at ${width}px: ${[...names]}`);
+      assert.equal(places.size, 1, `Shuffle stays put at ${width}px: ${[...places]}`);
+    }
+    await dock.getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dock.waitFor({state: 'detached'});
+    assert.equal(await color(lesson, '#go'), '#2563eb', 'Original colors after a drag');
+    assert.equal(await lesson.locator('[data-hexmix-ui]').count(), 0, 'Nothing is left on the page');
+    await lesson.close();
+    // The next page opens with the last palette used, so it's put back.
+    await (await serviceWorker(context)).evaluate(stored => chrome.storage.local.set(stored), stored);
   }
 
   // The dock's interface, on a plain page, at mobile and desktop sizes.

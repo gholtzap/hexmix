@@ -27,9 +27,11 @@ button { font: inherit; color: inherit; background: none; border: 0; margin: 0; 
 button:disabled { cursor: default; color: var(--faint); }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.name { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; font-weight: 500; white-space: nowrap; max-width: 220px; }
+.name { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; font-weight: 500; white-space: nowrap; }
+/* One width for every name, so the buttons beside it stay put as palettes change. */
+.strip .name { width: 220px; }
 .name span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.name .count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.name .count { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .name:hover, .name[aria-expanded="true"] { background: var(--hover); }
 .swatches { display: flex; gap: 6px; padding: 0 4px; }
 .swatch { position: relative; width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); }
@@ -265,7 +267,7 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
 @media (max-width: 640px) {
   .history, .tuck { display: none; }
   .name .count { display: none; }
-  .name { max-width: 120px; }
+  .strip .name { width: 120px; }
 }
 @media (max-width: 460px) {
   .stack { bottom: 8px; width: calc(100vw - 16px); }
@@ -280,7 +282,7 @@ kbd { font: inherit; font-size: 12px; height: 18px; min-width: 18px; padding: 0 
   .swatch { width: 100%; height: 24px; border-radius: 6px; }
   .swatch[data-locked]::after { left: 6px; right: 6px; bottom: -6px; }
   .icon { width: 30px; height: 36px; }
-  .name { min-width: 0; max-width: 76px; padding: 0 6px; }
+  .strip .name { width: 76px; min-width: 0; padding: 0 6px; }
   .search { width: auto; flex: 1; }
   .browse-bar { flex-wrap: wrap; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
