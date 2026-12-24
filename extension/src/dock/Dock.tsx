@@ -1,5 +1,5 @@
 import { AppWindow, BookmarkPlus, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, GripHorizontal, List, PanelBottom, PanelRight, Plus, SlidersHorizontal, Download, Eraser, ExternalLink, Eye, FilterX, Image as ImageIcon, LockKeyhole, Pipette, Redo2, Share, Shuffle, Trash2, Type, UnlockKeyhole, Undo2, X } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import { contrast, foregroundForSurface, isDarkPalette, matchesPalette, paletteExport, paletteExportFormats, paletteQuery, randomPalette, restorePalettes, roles, samePalette, type Palette, type Role, type SavedPalette } from "../../../src/lib/palette.ts";
 import { presets, presetForTheme } from "../../../src/lib/palette-presets.ts";
 import { fontPairs, fonts, type FontName } from "../../../src/lib/fonts.ts";
@@ -9,6 +9,7 @@ import { sameFonts, siteKey, type SiteLook } from "../look.ts";
 import { layoutLabels, layouts, readLayout, readRail, type Layout, type RailPlace, type Start } from "../layout.ts";
 import { createApplier, type FrameCommands, type PageStatus } from "./applier.ts";
 import { hexToHsv, hsvToHex, mixHex, nearbyShades, readHex, type HSV } from "./color-math.ts";
+import { DockMotion } from "./motion.ts";
 import { current, initialState, shown, transition, type Panel, type State } from "./model.ts";
 
 const labels: Record<Role, string> = { text: "Text", background: "Background", primary: "Primary", secondary: "Secondary", accent: "Accent" };
@@ -397,6 +398,14 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
   return (
     <View.Provider value={view}>
       <div ref={root} className={`root ${view}`} data-side={view === "rail" ? rail.side : undefined} hidden={hidden} onKeyDown={onKeyDown} onKeyUp={(e) => e.stopPropagation()}>
+        <DockMotion
+          root={() => root.current}
+          panel={panel.kind === "none" ? "" : panel.kind === "edit" ? panel.role : panel.kind}
+          trigger={() => triggers.current[panel.kind === "edit" ? panel.role : panel.kind]}
+          collapsed={collapsed}
+          hidden={hidden}
+          layout={view}
+        >
         <div className="stack" style={stackStyle}>
           {collapsed ? (
             <div className="pip glass" role="toolbar" aria-label="Hexmix">
@@ -458,6 +467,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
             </>
           )}
         </div>
+        </DockMotion>
       </div>
     </View.Provider>
   );
@@ -763,8 +773,8 @@ function EditPanel({ role, look, locked, picks, anchor, floating, onLock, onPrev
   // Follows changes made elsewhere (undo, shuffle) unless they are this editor's own.
   useEffect(() => { if (value !== hsvToHex(hsv)) setHsv(hexToHsv(value)); setDraft(value); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Sits above its swatch, kept inside the window.
-  useEffect(() => {
+  // Sits above its swatch, kept inside the window. Placed before it is painted, so it can open from there.
+  useLayoutEffect(() => {
     const place = () => {
       const wrap = panel.current?.parentElement;
       if (!anchor || !wrap || !panel.current) return;

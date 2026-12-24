@@ -570,6 +570,7 @@ async function audit(target: Page, state: string) {
     for (const colorScheme of ['light', 'dark'] as const) {
       await target.emulateMedia({colorScheme});
       await target.waitForTimeout(150);
+      await target.locator('hexmix-dock').evaluate(host => Promise.allSettled(host.shadowRoot!.getAnimations().map(animation => animation.finished)));
       // The page's checks can't see into the dock's shadow root, so its fit is checked here.
       const overflow = await target.locator('hexmix-dock').evaluate(host => [...host.shadowRoot!.querySelectorAll('.glass, .panel, .dock button')].filter(el => { const r = el.getBoundingClientRect(); return r.width && (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight); }).map(el => el.getAttribute('aria-label') ?? el.className));
       assert.deepEqual(overflow, [], `Dock fits ${viewport.width}px (${state})`);
@@ -1941,6 +1942,8 @@ try {
 
     // The page keeps up with a color as it's dragged.
     await dock.getByRole('button', {name: 'Primary color'}).click();
+    // The slider is pressed where it ends up, once its panel has opened.
+    await dock.evaluate(host => Promise.allSettled(host.shadowRoot!.getAnimations().map(animation => animation.finished)));
     const hue = (await dock.getByRole('slider', {name: 'Hue'}).boundingBox())!;
     const at = (part: number) => lesson.mouse.move(hue.x + hue.width * part, hue.y + hue.height / 2);
     await at(0.1);
@@ -2049,6 +2052,37 @@ try {
   await audit(plain, 'hidden');
   await plain.keyboard.press('Escape');
   await plainDock.getByRole('button', {name: 'Fonts'}).waitFor();
+  // Each color travels between its swatch and its dot, and turning back midway carries on from where it is.
+  const travel = (first: string, second: string) => plainDock.evaluate(async (host, [first, second]) => {
+    const shadow = host.shadowRoot!, press = async (selector: string) => { (shadow.querySelector(selector) as HTMLElement).click(); await new Promise(done => setTimeout(done)); };
+    const places = () => [...shadow.querySelectorAll('.swatches .swatch:not(.slot), .pip-dots i')].map(el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; });
+    const hold = (at: number) => shadow.getAnimations().forEach(animation => { animation.pause(); animation.currentTime = at; });
+    const apart = (a: number[][], b: number[][]) => Math.max(...a.flatMap((place, i) => place.map((n, k) => Math.abs(n - b[i][k]))));
+    shadow.getAnimations().forEach(animation => animation.finish());
+    const start = places();
+    await press(first); hold(0);
+    const leaving = apart(start, places());
+    hold(90);
+    const midway = places();
+    await press(second); hold(0);
+    const turning = apart(midway, places());
+    shadow.getAnimations().forEach(animation => animation.finish());
+    return {leaving, turning, ending: apart(start, places()), moved: apart(start, midway)};
+  }, [first, second]);
+  const travelled = await travel('.tuck', '.pip-dots');
+  assert(travelled.moved > 20 && travelled.leaving < 1 && travelled.turning < 1 && travelled.ending < 1, `Colors move between the bar and its dots without jumping: ${JSON.stringify(travelled)}`);
+  // With reduced motion everything changes at once, and a closed panel leaves nothing behind.
+  await plain.emulateMedia({reducedMotion: 'reduce'});
+  const calm = await plainDock.evaluate(async host => {
+    const shadow = host.shadowRoot!, moving = [];
+    for (const selector of ['.tuck', '.pip-dots', '.name', '.name']) { (shadow.querySelector(selector) as HTMLElement).click(); await new Promise(done => setTimeout(done, 30)); moving.push(shadow.getAnimations().length); }
+    return {moving, panels: shadow.querySelectorAll('.panel').length};
+  });
+  assert.deepEqual(calm, {moving: [0, 0, 0, 0], panels: 0}, 'Reduced motion turns movement off');
+  await plain.emulateMedia({reducedMotion: 'no-preference'});
+  await plainDock.getByRole('button', {name: 'Fonts'}).click();
+  await plain.keyboard.press('Escape');
+  await plain.waitForFunction(() => !document.querySelector('hexmix-dock')!.shadowRoot!.querySelector('.panel'));
   await plain.keyboard.press('Escape');
   await plainDock.getByRole('button', {name: 'Show Hexmix'}).click();
   // On a wide page the bar offers the palettes next to the current one.
