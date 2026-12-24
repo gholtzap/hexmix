@@ -11,7 +11,7 @@ const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
+const policy = { ...shared, fonts: [...shared.fonts, 'Geist', 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 64, 72, 100.8, 167.04], typeRules: [],
   exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
@@ -124,6 +124,28 @@ try {
     await root.evaluate(node => { node.scrollTop = node.scrollHeight; });
     await audit('end');
     await scroll(0);
+
+    // A phone can't add the extension, so its button offers to send the link to a computer. A computer goes to the store.
+    const main = actions.first();
+    const handled = () => main.evaluate(node => { let stopped = false; addEventListener('click', event => { stopped = event.defaultPrevented; event.preventDefault(); }, { once: true }); (node as HTMLElement).click(); return stopped; });
+    if (name === 'phone') {
+      const sheet = page.getByRole('dialog', { name: 'Install it on your computer' });
+      const share = (outcome: string) => page.evaluate(outcome => { (navigator as any).share = outcome === 'missing' ? undefined : async (data: ShareData) => { (window as any).shared = data.url; if (outcome === 'cancel') throw new DOMException('', 'AbortError'); }; }, outcome);
+      await main.click(); await sheet.waitFor();
+      await audit('share');
+      assert.equal(context.pages().length, 1, 'The store must not open on a phone');
+      await share('cancel'); await sheet.getByRole('button', { name: 'Share the link' }).click();
+      assert.equal(await page.evaluate(() => (window as any).shared), extensionURL);
+      assert.equal(await sheet.isVisible(), true, 'Leaving the share menu returns to the panel');
+      await share('missing'); await sheet.getByRole('button', { name: 'Share the link' }).click();
+      await sheet.getByRole('button', { name: 'Link copied' }).waitFor();
+      assert.equal(await page.evaluate(() => (window as any).copiedText), extensionURL);
+      await sheet.getByRole('button', { name: 'Not now' }).click(); await sheet.waitFor({ state: 'detached' });
+      assert.equal(await main.evaluate(node => node === document.activeElement), true, 'Closing returns to the button');
+      await main.click(); await page.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+      await main.click(); await page.mouse.click(195, 40); await sheet.waitFor({ state: 'detached' });
+      await main.click(); await share('sent'); await sheet.getByRole('button', { name: 'Share the link' }).click(); await sheet.waitFor({ state: 'detached' });
+    } else assert.equal(await handled(), false, 'A computer opens the store');
 
     // The sample sites open the palette tool.
     await page.getByRole('link', { name: 'Try sample sites' }).first().click();

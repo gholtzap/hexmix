@@ -5,6 +5,7 @@ import { defaultDarkPalette } from "@/lib/palette";
 import { presetForTheme, presets } from "@/lib/palette-presets";
 import { previewHref } from "@/lib/preview-catalog";
 import ColorLayers from "./ColorLayers";
+import InstallLink from "./InstallLink";
 import styles from "./ExtensionPage.module.css";
 
 const samples = previewHref("/", defaultDarkPalette, "System", "System", []);
@@ -13,7 +14,7 @@ const picks = [215, 259, 284, 291, 344, 250].map(number => presetForTheme(preset
 
 export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   for (const weight of [400, 500]) preload(`/fonts/geist-latin-${weight}.woff2`, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
-  const add = (className: string) => <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer">{canAdd ? "Add to Chrome" : "Install the Chrome extension"}</a>;
+  const add = (className: string) => canAdd ? <a className={className} href={extensionURL} target="_blank" rel="noopener noreferrer">Add to Chrome</a> : <InstallLink className={className} />;
   const browse = (className: string) => <Link className={className} href={samples} prefetch={false}>Try sample sites</Link>;
   const actions = <div className={styles.actions} data-actions>{add(styles.main!)}{browse(styles.quiet!)}</div>;
   const header = <header className={styles.header}>
