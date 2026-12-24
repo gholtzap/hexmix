@@ -24,6 +24,7 @@ try{
   const context=await browser.newContext({viewport:{width,height:width===390?844:900},permissions:['clipboard-read','clipboard-write']});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource: the server responded with a status of 503/.test(message.text()))errors.push(message.text());});
   for(const view of views){
    await page.goto(`${base}/dashboard-previews/workspace/index.html?view=${view}`);await page.locator('[data-app-ready]').waitFor();
+   assert.deepEqual(await page.evaluate(async()=>{const sheet=new DOMParser().parseFromString(await (await fetch('assets/icons.svg')).text(),'image/svg+xml');return [...document.querySelectorAll('use')].map(use=>use.getAttribute('href')!.split('#')[1]).filter(id=>!sheet.getElementById(id));}),[],`${view} icons must be in the icon sheet`);
    if(view==='chat'||view==='work')assert.equal(await page.locator('.side-title').innerText(),'Pebble');
    await audit(page,view,'default',width,'dark');await page.screenshot({path:`${out}/${view}-${width}.png`});
    const media=page.locator('.space-template-art img, img.plug-logo').first();

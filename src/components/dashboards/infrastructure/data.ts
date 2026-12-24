@@ -14,7 +14,8 @@ export interface Project {
   v0?: boolean;
 }
 export function projectRepository(project: Project) { return project.repository || `design-studio/${project.name}`; }
-export const projectGradients = Array.from({length:14},(_,index)=>`/dashboard-previews/infrastructure/gradients/gradient-${String(index+1).padStart(2,'0')}.png`);
+// Saved links can hold the older .png addresses, so those files stay.
+export const projectGradients = Array.from({length:14},(_,index)=>`/dashboard-previews/infrastructure/gradients/gradient-${String(index+1).padStart(2,'0')}.webp`);
 export const projects: Project[] = [
   {name:'acme-web',domain:'acme-web.example.com',commit:'Connect Git Repository',time:'28m ago',gradient:projectGradients[8],score:17,connected:false,production:true},
   {name:'atlas-commerce',domain:'atlas.example.com',commit:'Update the product collection page (#10)',time:'1d ago',gradient:projectGradients[1],score:50,connected:true,production:true},
