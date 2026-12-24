@@ -17,6 +17,8 @@ const hex = values => `#${values.slice(0, 3).map(value => Math.round(value).toSt
 const over = (front, back) => front.slice(0, 3).map((value, index) => value * front[3] + back[index] * (1 - front[3]));
 let timer;
 let pendingSince = 0;
+/** The queued check is the one that uncovers the page, so later changes don't postpone it. */
+let uncovering = false;
 const inlineColors = new WeakMap();
 const writtenStyles = new WeakMap();
 // The check never reads how a background is sized or placed, so changing that needs no new check.
@@ -232,9 +234,28 @@ function checkRetyped() {
     if (root.scrollHeight !== checkedHeight || elements.some(element => element.isConnected && element.textContent!.trim() && element.getBoundingClientRect().height !== checked.get(element)))
         queueCorrection(0);
 }
+/**
+ * Whether text on the first screen is still invisible, waiting for the page to bring it in. Framer
+ * keeps such text at an opacity of 0.001. Closed menus and hover labels are at 0 or 0.01.
+ */
+function opening() {
+    return [...document.querySelectorAll<HTMLElement>('[style*="opacity"]')].some(node => {
+        const opacity = Number(node.style.opacity);
+        if (!(opacity > 0 && opacity < 0.01) || !node.textContent.trim())
+            return false;
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+    });
+}
 function queueCorrection(delay, resetReady = false) {
     if (resetReady)
         root.dataset.contrastReady = 'false';
+    // A page that keeps moving as it opens would stay covered. What changes after this check gets its own.
+    if (timer && uncovering)
+        return;
+    uncovering = !root.dataset.previewShown && root.dataset.copyReady === 'true' && !opening();
+    if (uncovering)
+        delay = 0;
     const now = performance.now();
     if (!pendingSince)
         pendingSince = now;
