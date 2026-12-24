@@ -9,6 +9,8 @@ const sentinel = "#010203";
 
 /** Parses any CSS color into sRGB. Returns null for values the browser rejects. */
 export function parseColor(value: string): RGBA | null {
+  const known = cache.get(value);
+  if (known !== undefined) return known;
   const key = value.trim().toLowerCase();
   if (cache.has(key)) return cache.get(key)!;
   let result: RGBA | null = null;
@@ -32,7 +34,9 @@ export function parseColor(value: string): RGBA | null {
   return result;
 }
 
-export const hex = ({ r, g, b }: RGBA) => "#" + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+const byte = Array.from({ length: 256 }, (_, v) => v.toString(16).padStart(2, "0"));
+const digits = (v: number) => byte[(v = Math.round(v))] ?? v.toString(16).padStart(2, "0");
+export const hex = ({ r, g, b }: RGBA) => "#" + digits(r) + digits(g) + digits(b);
 
 export function format(color: RGBA) {
   return color.a >= 0.999 ? hex(color) : `rgb(${Math.round(color.r)} ${Math.round(color.g)} ${Math.round(color.b)} / ${+color.a.toFixed(3)})`;
@@ -42,7 +46,7 @@ const toLinear = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055
 const fromLinear = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
 
 export function toOklab({ r, g, b }: RGBA) {
-  const [R, G, B] = [r, g, b].map(toLinear);
+  const R = toLinear(r), G = toLinear(g), B = toLinear(b);
   const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
   const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
   const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);

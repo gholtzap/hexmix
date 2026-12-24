@@ -22,7 +22,9 @@ type Root = Document | ShadowRoot;
 // Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
 const singleProps = ["background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "text-decoration-color", "column-rule-color", "-webkit-text-stroke-color", "caret-color", "text-emphasis-color"];
 const svgProps = ["fill", "stroke", "stop-color", "flood-color", "lighting-color"];
+const inkProps = [...singleProps, ...svgProps];
 const layeredProps = ["background-image", "box-shadow", "text-shadow", "list-style-image", "border-image-source"];
+const boxProps = [...singleProps, ...layeredProps];
 const elementProps = [...singleProps, ...svgProps, ...layeredProps];
 const colorShorthands = ["background", "border", "border-top", "border-right", "border-bottom", "border-left", "border-block", "border-inline", "border-color", "border-image", "outline", "text-decoration", "column-rule", "list-style", "text-emphasis", "-webkit-text-stroke"];
 const colorProperty = /color|background|border|shadow|fill|stroke|outline|caret|decoration|emphasis|column-rule|filter|list-style|^content$|^--/;
@@ -61,6 +63,8 @@ let applied = false;
 let picking: (() => void) | null = null;
 let model: { bg: OKLCH; bgKey: string; text: OKLCH; clusters: Cluster[]; target: Record<Role, RGBA>; panels: Set<string>; large: Set<string> } | null = null;
 const mapped = new Map<string, RGBA>();
+/** What mapColor makes of a computed color, by the color as the browser writes it. */
+const mappedText = new Map<string, string>();
 const produced = new Map<string, string>();
 /** Colors moved off their palette color to stay visible where they're drawn, and the page color each came from. */
 const nudged = new Map<string, string>();
@@ -275,7 +279,8 @@ function record(color: RGBA | null, area: number, text = 0) {
 }
 
 function walkRules(list: CSSRuleList, fn: (style: CSSStyleDeclaration, rule: CSSRule) => void) {
-  for (const rule of Array.from(list)) {
+  for (let i = 0; i < list.length; i++) {
+    const rule = list[i];
     if ("style" in rule && rule.style instanceof CSSStyleDeclaration) fn(rule.style, rule);
     if (rule instanceof CSSImportRule) {
       try { if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, fn); } catch { /* cross-origin import */ }
@@ -283,20 +288,32 @@ function walkRules(list: CSSRuleList, fn: (style: CSSStyleDeclaration, rule: CSS
   }
 }
 
+const shorthands = new Map<string, string[]>();
+/** The color shorthands a property is part of. */
+function shorthandsOf(prop: string) {
+  let found = shorthands.get(prop);
+  if (!found) shorthands.set(prop, (found = colorShorthands.filter((shorthand) => prop.startsWith(`${shorthand}-`) || (shorthand.startsWith("border-") && prop.startsWith("border-") && prop.endsWith(shorthand.slice(6))))));
+  return found;
+}
+
+const holdsColor = new Map<string, boolean>();
 function eachDeclaration(style: CSSStyleDeclaration, fn: (prop: string, value: string) => void) {
   const unresolved: string[] = [];
   for (let i = 0; i < style.length; i++) {
     const prop = style[i];
-    if (!colorProperty.test(prop)) continue;
+    let colored = holdsColor.get(prop);
+    if (colored === undefined) holdsColor.set(prop, (colored = colorProperty.test(prop)));
+    if (!colored) continue;
     const value = style.getPropertyValue(prop);
     if (value) fn(prop, value);
     else unresolved.push(prop);
   }
+  if (!unresolved.length) return;
   // A shorthand with a variable in it, like a background fading to white around a var() position,
   // leaves its parts empty until it's drawn. Its own text holds the colors.
+  const parts = new Set(unresolved.flatMap(shorthandsOf));
   for (const shorthand of colorShorthands) {
-    const part = (prop: string) => prop.startsWith(`${shorthand}-`) || (shorthand.startsWith("border-") && prop.startsWith("border-") && prop.endsWith(shorthand.slice(6)));
-    if (!unresolved.some(part)) continue;
+    if (!parts.has(shorthand)) continue;
     const value = style.getPropertyValue(shorthand);
     if (value) fn(shorthand, value);
   }
@@ -315,8 +332,22 @@ function shadowOf(el: Element): ShadowRoot | null {
   }
 }
 
+/** The roots found at the start of a pass that runs without a break, so nothing can add one. */
+let passRoots: Root[] | null = null;
+/** The computed content of ::before and ::after layers read in that pass. Reading one makes the browser work out the whole layer. */
+let passContent: Record<Layer, Map<Element, string>> | null = null;
+function contentOf(el: Element, layer: Layer) {
+  let content = passContent?.[layer].get(el);
+  if (content === undefined) {
+    content = getComputedStyle(el, layer).content;
+    passContent?.[layer].set(el, content);
+  }
+  return content;
+}
+
 /** The document and every shadow root inside it. */
 function roots(): Root[] {
+  if (passRoots) return passRoots;
   const found: Root[] = [document];
   for (let i = 0; i < found.length; i++) {
     for (const el of Array.from(found[i].querySelectorAll("*"))) {
@@ -541,23 +572,31 @@ const textOf = (el: Element) => {
 function generatedText(el: Element) {
   if (!(el instanceof HTMLElement)) return "";
   let text = "";
-  for (const layer of ["::before", "::after"]) {
+  for (const layer of ["::before", "::after"] as const) {
+    const quoted = contentOf(el, layer).match(/^"((?:[^"\\]|\\.)*)"$/)?.[1].trim();
+    if (!quoted) continue;
     const style = getComputedStyle(el, layer);
     if (style.display === "none" || style.visibility === "hidden") continue;
-    const quoted = style.content.match(/^"((?:[^"\\]|\\.)*)"$/);
-    if (quoted?.[1].trim()) text += " " + quoted[1].trim();
+    text += " " + quoted;
   }
   return text.trim();
 }
-const hasText = (el: Element) => !!textOf(el);
+const hasText = (el: Element) => {
+  if (el instanceof HTMLSlotElement) return !!textOf(el);
+  for (let node = el.firstChild; node; node = node.nextSibling) {
+    if (node.nodeType === Node.TEXT_NODE && /\S/.test((node as Text).data) && !(node as Text).assignedSlot) return true;
+  }
+  return !!generatedText(el);
+};
 
 const shaping = (el: Element) => el instanceof SVGElement && !!el.closest("mask, clipPath");
 
 function pageElements(): Element[] {
   const elements: Element[] = [];
   const walk = (root: Root) => {
+    const outside = new Set(root.querySelectorAll("head, head *, [data-hexmix-ui], [data-hexmix-ui] *"));
     for (const el of Array.from(root.querySelectorAll("*"))) {
-      if (el.closest("[data-hexmix-ui], head")) continue;
+      if (outside.has(el)) continue;
       elements.push(el);
       const shadow = shadowOf(el);
       if (shadow) walk(shadow);
@@ -581,12 +620,10 @@ async function scan() {
   pictures = [];
   const sheets = await readableSheets();
   rgbVariables = new Set();
-  for (const sheet of sheets) {
-    walkRules(sheet.cssRules, (style) => { for (const use of style.cssText.matchAll(/rgba?\(\s*var\(\s*(--[\w-]+)/g)) rgbVariables.add(use[1]); });
-  }
-  for (const sheet of sheets) {
-    walkRules(sheet.cssRules, (style) => eachDeclaration(style, (prop, value) => { visit(value, prop, (color) => (record(color, 1), null)); }));
-  }
+  const styles: CSSStyleDeclaration[] = [];
+  for (const sheet of sheets) walkRules(sheet.cssRules, (style) => styles.push(style));
+  for (const style of styles) for (const use of style.cssText.matchAll(/rgba?\(\s*var\(\s*(--[\w-]+)/g)) rgbVariables.add(use[1]);
+  for (const style of styles) eachDeclaration(style, (prop, value) => { visit(value, prop, (color) => (record(color, 1), null)); });
   const html = getComputedStyle(document.documentElement), body = document.body && getComputedStyle(document.body);
   const scheme = html.colorScheme;
   originalDark = scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
@@ -597,13 +634,14 @@ async function scan() {
   if (canvas) record(canvas, pageArea);
   const opaque = (color: RGBA | null) => (color && color.a > 0.5 ? color : null);
   surface = canvas ?? opaque(parseColor(body?.backgroundColor ?? "")) ?? opaque(parseColor(html.backgroundColor));
-  for (const el of pageElements().slice(0, elementLimit)) {
+  passContent = { "::before": new Map(), "::after": new Map() };
+  try { for (const el of pageElements().slice(0, elementLimit)) {
     const style = getComputedStyle(el);
     const colors: Record<string, string> = {};
-    for (const prop of elementProps) colors[prop] = style.getPropertyValue(prop);
+    for (const prop of el instanceof SVGElement ? elementProps : boxProps) colors[prop] = style.getPropertyValue(prop);
     const original: Original = { colors };
     for (const layer of ["::before", "::after"] as const) {
-      const shade = tint(getComputedStyle(el, layer));
+      const shade = tint(el, layer);
       if (shade) (original.layers ??= {})[layer] = shade;
     }
     originals.set(el, original);
@@ -641,15 +679,16 @@ async function scan() {
       record(parseColor(style.fill), area * 0.3);
       if (style.stroke !== "none") record(parseColor(style.stroke), area * 0.1);
     }
-    if (hasText(el)) {
+    const text = textOf(el);
+    if (text) {
       const size = parseFloat(style.fontSize);
       const fg = parseColor(style.color), bg = effectiveBackground(el);
       // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
       // element shown only through its contents has no box of its own, but its text shows.
-      if (area || style.display === "contents") record(fg, 0, textOf(el).length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
+      if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
       if (fg && bg) original.textContrast = contrast(hex(fg), hex(bg));
     }
-  }
+  } } finally { passContent = null; }
 }
 
 // ---------- Building the color model ----------
@@ -721,6 +760,7 @@ function buildModel() {
   const panels = new Set(entries.filter((s) => { const lch = toOklch(s.color); return !neutral(s) && lch.l >= 0.85 && lch.c <= 0.07 && (large.has(hex(s.color)) || outline(s)); }).map((s) => hex(s.color)));
   model = { bg: toOklch(bg.color), bgKey: hex(bg.color), text: toOklch(text.color), clusters, target, panels, large };
   mapped.clear();
+  mappedText.clear();
   produced.clear();
   nudged.clear();
 }
@@ -884,6 +924,7 @@ const images = createImages({
   setInline,
   removeInline,
   layerRule,
+  contentOf,
   blocked(origin) {
     if (imageBlocked.has(origin)) return;
     imageBlocked.add(origin);
@@ -1115,16 +1156,17 @@ function setInline(el: Element, prop: string, value: string) {
   if (!inlineEdits.has(el)) inlineEdits.set(el, el.getAttribute("style"));
   const page = pageDeclaration(el, prop);
   style.setProperty(prop, value, "important");
-  const key = `${prop}:${style.getPropertyValue(prop)}`;
+  const kept = style.getPropertyValue(prop), key = `${prop}:${kept}`;
   if (!wroteOver.has(key)) wroteOver.set(key, new Set());
   wroteOver.get(key)!.add(page);
   if (!ownInline.has(el)) ownInline.set(el, new Map());
-  ownInline.get(el)!.set(prop, style.getPropertyValue(prop));
+  ownInline.get(el)!.set(prop, kept);
   written.set(el, el.getAttribute("style"));
 }
 
 /** The page's own inline declaration of a property, as value and priority. */
 function pageDeclaration(el: Element, prop: string) {
+  if (!inlineEdits.get(el)) return "";
   const scratch = document.createElement("i");
   scratch.setAttribute("style", inlineEdits.get(el) ?? "");
   const value = scratch.style.getPropertyValue(prop);
@@ -1255,13 +1297,28 @@ function fixColors(el: Element) {
   const original = originals.get(el);
   const svg = el instanceof SVGElement;
   fixBlend(el, computed);
-  for (const prop of singleProps.concat(svg ? svgProps : [])) {
-    if (prop.startsWith("border") && parseFloat(computed.getPropertyValue(prop.replace("color", "width"))) === 0) continue;
+  // A write makes the browser work the element's style out again at the next read, so writes wait
+  // until everything is read. Only the text color goes first: the other colors can be taken from it.
+  const writes: [string, string][] = [];
+  const borderless = computed.borderWidth === "0px";
+  // Reading a computed value is most of the work here, so what the page had, which is known, rules properties out first.
+  for (const prop of svg ? inkProps : singleProps) {
+    const border = prop.startsWith("border");
+    if (border && borderless) continue;
+    const had = original && parseColor(original.colors[prop]);
+    if (original && (!had || had.a === 0)) continue;
+    if (border && parseFloat(computed.getPropertyValue(prop.replace("color", "width"))) === 0) continue;
     if (prop === "outline-color" && computed.outlineStyle === "none") continue;
     const now = parseColor(computed.getPropertyValue(prop));
     if (!now || now.a === 0) continue;
-    const before = original ? parseColor(original.colors[prop]) : produced.has(hex(now)) ? null : now;
+    const before = original ? had : produced.has(hex(now)) ? null : now;
     if (!before || before.a === 0) continue;
+    const plain = original && !svg && !/^(border|outline)/.test(prop);
+    if (plain) {
+      let to = mappedText.get(original.colors[prop]);
+      if (to === undefined) mappedText.set(original.colors[prop], (to = hex(mapColor(before))));
+      if (to === hex(now)) continue;
+    }
     let expected = mapColor(before);
     // A shape, like a logo drawn inline, stays visible on what it's drawn on. On a photo, it keeps
     // the color it was designed for, as text there does.
@@ -1276,9 +1333,12 @@ function fixColors(el: Element) {
       // So does the outline of a see-through box on a photo, like a button's.
       expected = before;
     }
-    if (hex(expected) !== hex(now)) setInline(el, prop, format(expected));
+    if (hex(expected) === hex(now)) continue;
+    if (prop === "color") setInline(el, prop, format(expected));
+    else writes.push([prop, format(expected)]);
   }
   for (const prop of layeredProps) {
+    if (original && (!original.colors[prop] || original.colors[prop] === "none")) continue;
     const now = computed.getPropertyValue(prop);
     const nowColors = colorsIn(now);
     // A picture alone counts too: an element added later may use a rule whose picture wasn't downloaded yet.
@@ -1286,12 +1346,13 @@ function fixColors(el: Element) {
     const before = original ? original.colors[prop] : nowColors.some((c) => produced.has(c.slice(0, 7))) ? null : now;
     if (!before || before === "none") continue;
     const expected = visit(before, prop, mapColor);
-    if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) setInline(el, prop, expected);
+    if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) writes.push([prop, expected]);
   }
+  for (const [prop, value] of writes) setInline(el, prop, value);
   keepScrim(el, original);
   keepLayerScrims(el, original);
   // A box a canvas fills keeps its color, like the canvas does.
-  if (original && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
+  if (original && (parseColor(original.colors["background-color"])?.a ?? 0) > 0.5 && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
   }
   keepButton(el, original);
@@ -1517,8 +1578,10 @@ function keepScrim(el: Element, original: Original | undefined) {
 }
 
 /** A see-through background drawn by a ::before or ::after box: a gradient or a partly see-through color. */
-function tint(style: CSSStyleDeclaration): Shade | null {
-  if (style.content === "none" || style.display === "none") return null;
+function tint(el: Element, layer: Layer): Shade | null {
+  if (contentOf(el, layer) === "none") return null;
+  const style = getComputedStyle(el, layer);
+  if (style.display === "none") return null;
   const color = parseColor(style.backgroundColor), image = style.backgroundImage;
   const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
   return tinted ? { color: style.backgroundColor, image } : null;
@@ -1556,7 +1619,10 @@ function layerRule(el: Element, layer: Layer, body: string) {
     (root instanceof Document ? root.head ?? root.documentElement : root).append(sheet);
     layerSheets.set(root, sheet);
   }
-  sheet.textContent += `[data-hexmix-layer="${id}"]${layer}{${body}}`;
+  const rule = `[data-hexmix-layer="${id}"]${layer}{${body}}`;
+  // Rewriting the text would make the browser read every earlier rule again.
+  if (sheet.sheet) sheet.sheet.insertRule(rule, sheet.sheet.cssRules.length);
+  else sheet.textContent += rule;
 }
 
 /**
@@ -1843,19 +1909,24 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
   buildModel();
   const sheets = await readableSheets();
   const elements = pageElements();
-  withoutTransitions(() => {
+  // With nothing moving, pictures are where they'll be; measured before anything is written, they cost no layout.
+  const settled = !inTransition().length;
+  if (settled) placePictures();
+  passRoots = roots();
+  passContent = { "::before": new Map(), "::after": new Map() };
+  try { withoutTransitions(() => {
     undo(true);
-    placePictures();
+    if (!settled) placePictures();
     images.begin();
     registered = propertyRules(sheets);
     writeDefaults(registered);
     for (const sheet of sheets) rewriteSheet(sheet);
     for (const el of elements.slice(0, elementLimit)) fixElement(el);
     images.considerIcons();
-  });
+    themeSignature = signature();
+  }); } finally { passRoots = passContent = null; }
   fixLater(elements.slice(elementLimit));
   applied = true;
-  themeSignature = signature();
   observe();
   return status();
 }
@@ -1928,6 +1999,7 @@ function follow(next: Palette) {
     palette = next;
     model.target = targetsOf(next);
     mapped.clear();
+    mappedText.clear();
     const changed = new Set<string>();
     for (const [key, last] of now) {
       const color = hex(mapColor(parseColor(key)!));
