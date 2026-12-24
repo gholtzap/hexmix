@@ -35,6 +35,8 @@ export type ImageHost = {
    * address. With `layer`, it looks under the element's own background.
    */
   pictureUnder(el: Element, layer?: boolean): string | null;
+  /** The computed content of an element's ::before or ::after layer. */
+  contentOf(el: Element, layer: "::before" | "::after"): string;
   /** Adds a rule for one of an element's ::before or ::after layers. */
   layerRule(el: Element, layer: "::before" | "::after", body: string): void;
 };
@@ -155,6 +157,8 @@ export function createImages(host: ImageHost) {
   const filtered = new Set<Element>();
   const sprites = new Map<Document | ShadowRoot, { holder: SVGSVGElement; prefixes: Map<string, string> }>();
   const filters = new Map<Document | ShadowRoot, SVGSVGElement>();
+  /** What each root's filters were last written as; writing them again makes the browser redraw everything using them. */
+  const filterText = new WeakMap<SVGSVGElement, string>();
   /** Flat colors that silhouette filters draw, per root. */
   const fills = new Map<Document | ShadowRoot, Set<string>>();
   /** Elements being handled, with the pass that handles them; a pass from before a reset doesn't hold up the next one. */
@@ -993,8 +997,9 @@ export function createImages(host: ImageHost) {
   async function backgroundOnPhoto(el: Element) {
     // The element's own background, then its ::before and ::after, like a wordmark beside a logo.
     for (const layer of [null, "::before", "::after"] as const) {
+      const content = layer && host.contentOf(el, layer);
+      if (content === "none" || content === "normal") continue;
       const style = getComputedStyle(el, layer);
-      if (layer && (style.content === "none" || style.content === "normal")) continue;
       const shown = onlyURL(style.backgroundImage);
       if (!shown) continue;
       const original = fromOf(shown) ?? shown;
@@ -1245,7 +1250,10 @@ export function createImages(host: ImageHost) {
       (root instanceof Document ? root.body ?? root.documentElement : root).append(svg);
       filters.set(root, svg);
     }
-    svg.innerHTML = filterMarkup(host.tones()) + [...(fills.get(root) ?? [])].map(fillMarkup).join("");
+    const text = filterMarkup(host.tones()) + [...(fills.get(root) ?? [])].map(fillMarkup).join("");
+    if (filterText.get(svg) === text) return;
+    filterText.set(svg, text);
+    svg.innerHTML = text;
   }
 
   // ---------- Lifecycle ----------
