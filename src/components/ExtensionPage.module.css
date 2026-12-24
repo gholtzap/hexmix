@@ -26,7 +26,12 @@
 .quiet { min-height: 44px; font-size: 16px; color: #c9c9c6; border-radius: 8px; }
 .quiet:hover { color: #fff; }
 
-.track { height: 640dvh; }
+.track { height: calc(100dvh + var(--travel)); }
+@media (min-width: 900px) and (min-height: 640px) {
+  .tour { display: grid; }
+  .track { grid-area: 1 / 1; height: calc(100dvh + var(--travel) + var(--ending)); }
+  .track[data-still] { height: auto; }
+}
 .stage { position: sticky; top: 0; height: 100dvh; overflow: hidden; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.5s; }
 .stage canvas[data-ready] { opacity: 1; }
@@ -53,6 +58,8 @@
 .tag:focus-within, .swatches label:focus-within { outline: 2px solid #f6f6f4; outline-offset: 3px; }
 .tag input, .swatches input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
+/* Each line of code at the end of the page leads to its sheet. */
+.leads { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2; stroke-dasharray: 1; opacity: 0; pointer-events: none; }
 .dock { position: absolute; z-index: 4; bottom: 28px; left: 50%; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 10px 0 20px; border-radius: 16px; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff24, 0 24px 60px -12px #000; font-size: 14px; line-height: 20px; letter-spacing: 0; white-space: nowrap; visibility: hidden; transform: translate(-50%, 140px); }
 .dock b { width: 116px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .swatches, .picks { display: flex; gap: 8px; }
@@ -73,8 +80,9 @@
 
 /* Without WebGL, one picture stands in for the moving layers. */
 .track[data-still] { height: auto; }
-.track[data-still] :is(canvas, .caption, .bars, .tag, .dock) { display: none; }
-.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center; }
+.track[data-still] :is(canvas, .leads, .caption, .bars, .tag, .dock) { display: none; }
+/* The picture has its own column, right of the longest line of the headline. */
+.still { position: absolute; top: 88px; right: 0; width: min(46%, 100% - 480px); height: calc(100% - 88px); object-fit: contain; object-position: right center; }
 
 .page .sheet { position: fixed; inset: auto 0 0; width: 100%; max-width: 560px; max-height: 100dvh; margin: 0 auto; padding: 0; overflow-y: auto; border: 0; border-radius: 28px 28px 0 0; background: #1b1b1f; box-shadow: 0 0 0 1px #ffffff1f; color: #f6f6f4; transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .page .sheet::backdrop { background: #000a; }
@@ -86,12 +94,12 @@
 @starting-style { .page .sheet[open] { transform: translateY(100%); } }
 .narrow { display: none !important; }
 
-@media (max-width: 1080px) {
+@media (max-width: 1360px) {
   .dock b { display: none; }
   .dock { padding-left: 14px; }
 }
 @media (max-width: 760px) {
-  .still { top: 300px; height: calc(100% - 300px); object-fit: contain; object-position: center; }
+  .still { top: 300px; width: 100%; height: calc(100% - 300px); object-fit: contain; object-position: center; }
   .links { gap: 8px; }
   .wide { display: none !important; }
   .narrow { display: inline-flex !important; }
@@ -106,7 +114,6 @@
   .bars { top: 196px; right: 20px; bottom: auto; left: 20px; flex-direction: row; gap: 6px; width: auto; height: 44px; }
   .bars button { flex: 1 1 0; min-height: 0; border-radius: 10px; }
   .bars button:is(:hover, [aria-pressed="true"], [aria-pressed="true"]:hover) { flex: 2.6 1 0; }
-  .bars button:nth-child(n + 5) { display: none; }
   .tag { flex-direction: column; justify-content: center; gap: 8px; width: calc((100% - 20px) / 5); height: 76px; padding: 0; border-radius: 12px; background: none; box-shadow: none; font-size: 12px; line-height: 16px; letter-spacing: 0; color: #c9c9c6; }
   .tag:hover { background: none; }
   .tag i { width: 36px; height: 36px; }
@@ -114,8 +121,9 @@
   .dock { bottom: 20px; gap: 12px; height: 56px; padding: 0 8px 0 12px; }
   .swatches, .dock .tool:nth-last-child(2) { display: none; }
   .picks { padding-left: 0; border-left: 0; }
-  .picks button { width: 42px; }
-  .picks button:last-child { display: none; }
+  .picks button { width: 36px; }
+  /* The first tooltip starts at its button, so it stays on the screen. */
+  .picks button:first-child > :global(.control-tooltip) { left: 0; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) { .main, .stage canvas, .page .sheet, .bars button { transition: none; } }
 @media (max-width: 420px) {

@@ -3,6 +3,8 @@ import { contrast, foregroundForSurface, roles, type Palette, type Role } from "
 type RGB = [number, number, number];
 type Matrix = Float32Array<ArrayBuffer>;
 type Point = [number, number, number];
+/** An area of the screen, in pixels. */
+export type Box = { left: number; top: number; right: number; bottom: number };
 
 /** The sheets from the bottom of the stack to the top. */
 export const sheetRoles: readonly Role[] = ["background", "secondary", "primary", "accent", "text"];
@@ -38,6 +40,17 @@ const project = (m: Matrix, [x, y, z]: Point) => {
   const w = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
   return [(m[0]! * x + m[4]! * y + m[8]! * z + m[12]!) / w, (m[1]! * x + m[5]! * y + m[9]! * z + m[13]!) / w] as const;
 };
+
+/** Whether a sheet, given by its corners in order, reaches into a box. */
+function touches(corners: readonly (readonly [number, number])[], box: Box) {
+  const others = [[box.left, box.top], [box.right, box.top], [box.right, box.bottom], [box.left, box.bottom]] as const;
+  const sides = corners.map(([x, y], i) => { const [nextX, nextY] = corners[(i + 1) % corners.length]!; return [y - nextY, nextX - x] as const; });
+  // Two shapes without dents are apart when a straight line fits between them, along one of their sides.
+  return ![[1, 0] as const, [0, 1] as const, ...sides].some(([a, b]) => {
+    const one = corners.map(([x, y]) => x * a + y * b), other = others.map(([x, y]) => x * a + y * b);
+    return Math.max(...one) < Math.min(...other) || Math.max(...other) < Math.min(...one);
+  });
+}
 
 // A sheet is drawn slightly larger than the site, so its cut edge stays smooth.
 const MARGIN = 0.01;
@@ -126,8 +139,8 @@ export type SceneState = {
   /** For each sheet, the color it leaves for, and how far along the change is, from 0 to 1. */
   swaps: readonly { next: RGB; turn: number }[];
   pointer: readonly [number, number];
-  /** For each sheet, how far it is lifted. */
-  lifts: readonly number[];
+  /** Lines of text that the sheets must stay clear of on a wide screen. */
+  texts: readonly Box[];
   narrow: boolean;
   /** On a narrow screen, how far down the middle of the stack sits, from 0 to 1. */
   middle: number;
@@ -162,8 +175,34 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0, 0, 0, 0);
 
-  /** Draws one frame. Returns where each sheet's label goes, in pixels. */
-  const draw = ({ colors, apart, landed, spread, pointer, swaps, lifts, narrow, middle }: SceneState, sharpness = 2) => {
+  // The steepest the sheets get as the pointer moves.
+  const tilts = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]] as const;
+  const pose = (screen: number, x: number, y: number, size: number, apart: number, pointer: readonly [number, number]) =>
+    chain(perspective(0.5, screen, 0.05, 20), move(x, y, -1 / Math.tan(0.25) / 2), rotateX((-1.02 + pointer[1] * 0.1) * apart), rotateZ((0.6 + pointer[0] * 0.12) * apart), scale(size));
+  const widest = 1.12;
+  const checked = new WeakMap<readonly Box[], { width: number; height: number; give: number }>();
+  /** Where the stack stands on a wide screen. `give` moves it out of the way of the text and makes it smaller. */
+  const stand = (screen: number, give: number) => ({ x: screen * (0.215 + 0.08 * give), y: -0.05 - 0.05 * give, size: Math.min(0.74, screen / aspect * 0.5) * (1 - 0.2 * give) });
+  /** Finds the smallest step aside that keeps every sheet clear of the text, however the stack tilts. */
+  const giveWay = (texts: readonly Box[], width: number, height: number) => {
+    const known = checked.get(texts);
+    if (known?.width === width && known.height === height) return known.give;
+    const clear = (give: number) => {
+      const { x, y, size } = stand(width / height, give);
+      return tilts.every(tilt => sheetRoles.every((_, k) => {
+        const sheet = chain(pose(width / height, x, y, size, 1, tilt), move(0, 0, (k - 2) * 0.19 * widest));
+        const corners = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([across, down]) => { const [left, top] = project(sheet, [across * aspect * 0.51, down * 0.51, 0]); return [(left / 2 + 0.5) * width, (0.5 - top / 2) * height] as const; });
+        return texts.every(text => !touches(corners, text));
+      }));
+    };
+    let give = 0;
+    while (give < 2.4 && !clear(give)) give += 0.04;
+    checked.set(texts, { width, height, give });
+    return give;
+  };
+
+  /** Draws one frame. Returns where each sheet's label goes and where its left corner is, in pixels. */
+  const draw = ({ colors, apart, landed, spread, pointer, swaps, texts, narrow, middle }: SceneState, sharpness = 2) => {
     const boxWidth = canvas.clientWidth, boxHeight = canvas.clientHeight, density = Math.min(devicePixelRatio || 1, sharpness);
     const w = Math.round(boxWidth * density), h = Math.round(boxHeight * density);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -171,14 +210,12 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     // The site is as wide as it can be while leaving room for the headline, the labels and the toolbar.
-    const screen = w / h, fit = screen / aspect, angle = 0.5;
+    const screen = w / h, fit = screen / aspect, stack = stand(screen, narrow ? 0 : giveWay(texts, boxWidth, boxHeight));
     const whole = narrow ? fit * 0.92 : Math.min(0.76, fit * 0.82);
-    const stacked = narrow ? fit * 0.78 : Math.min(0.74, fit * 0.5);
-    const first = narrow ? whole * 0.92 : Math.min(0.86, fit * 0.62);
-    const size = mix(mix(first, stacked, apart), whole, landed);
-    const x = narrow ? 0 : mix(mix(screen * 0.2, screen * 0.215, apart), 0, landed);
-    const y = narrow ? mix(0.5 - middle, -0.02, landed) : mix(-0.05, 0, landed);
-    const base = chain(perspective(angle, screen, 0.05, 20), move(x, y, -1 / Math.tan(angle / 2) / 2), rotateX((-1.02 + pointer[1] * 0.1) * apart), rotateZ((0.6 + pointer[0] * 0.12) * apart), scale(size));
+    const size = mix(narrow ? fit * 0.78 : stack.size, whole, landed);
+    const x = narrow ? 0 : mix(stack.x, 0, landed);
+    const y = narrow ? mix(0.5 - middle, -0.02, landed) : mix(stack.y, 0, landed);
+    const base = pose(screen, x, y, size, apart, pointer);
     const gap = (narrow ? 0.17 : 0.19) * spread * apart, separate = between(apart, 0, 0.25);
 
     const paint = (role: number, m: Matrix, { margin = MARGIN, bend = 0, solid = 1 } = {}) => {
@@ -191,7 +228,7 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
     gl.uniform2f(at.light!, pointer[0], pointer[1]);
 
     const labels = sheetRoles.map((role, k) => {
-      const index = roles.indexOf(role), { next, turn } = swaps[k]!, height = (k - 2) * gap + lifts[k]! * 0.05 * apart;
+      const index = roles.indexOf(role), { next, turn } = swaps[k]!, height = (k - 2) * gap;
       const place = (x: number, y: number, z: number) => chain(base, move(x * apart, y * apart, height + z * apart));
       const film = (m: Matrix, color?: RGB) => {
         if (color) gl.uniform3fv(at.c!, inks(colors.map((old, i) => i === index ? color : old)));
@@ -202,12 +239,13 @@ export async function createLayerScene(canvas: HTMLCanvasElement, source: string
       if (apart > 0.002 || !k) {
         // The old sheet is pulled away along its text. The new one follows from the other side, where the palettes are, so neither passes behind the headline.
         const leaving = between(turn, 0, 0.62) ** 2, coming = 1 - settle(between(turn, 0.24, 1));
-        if (leaving < 1) film(place(leaving * 2.3 + lifts[k]! * 0.05, 0, leaving * 0.12));
+        if (leaving < 1) film(place(leaving * 2.3, 0, leaving * 0.12));
         if (turn > 0.24) film(place(-coming * 2.1, 0, coming * 0.1), next);
         if (turn > 0) gl.uniform3fv(at.c!, inks(colors));
       }
       const [left, top] = project(place(0, 0, 0), [narrow ? -aspect / 2 : aspect / 2, -0.5, 0]);
-      return { x: (left / 2 + 0.5) * boxWidth, y: (0.5 - top / 2) * boxHeight };
+      const [cornerX, cornerY] = project(place(0, 0, 0), [-aspect / 2, 0.5, 0]);
+      return { x: (left / 2 + 0.5) * boxWidth, y: (0.5 - top / 2) * boxHeight, cornerX: (cornerX / 2 + 0.5) * boxWidth, cornerY: (0.5 - cornerY / 2) * boxHeight };
     });
     // The whole site, in its exact colors, covers the sheets once they meet.
     const solid = 1 - between(apart, 0, 0.1);

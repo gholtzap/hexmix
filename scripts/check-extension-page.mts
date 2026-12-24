@@ -1,18 +1,34 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { chromium, devices } from 'playwright';
+import { chromium, devices, type Page } from 'playwright';
 import sharp from 'sharp';
 import { expectUI } from 'lintapple/playwright';
 import { extensionURL } from '../src/lib/extension.ts';
-import { defaultDarkPalette, readPalette } from '../src/lib/palette.ts';
+import { layerTour } from '../src/lib/layer-tour.ts';
+import { defaultDarkPalette, readPalette, roles } from '../src/lib/palette.ts';
 
 const base = process.env.APP_URL || 'http://127.0.0.1:3000';
 const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 46, 54, 80.64, 100.8], typeRules: [],
-  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
+const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 41.76, 46, 54, 100.8], typeRules: [],
+  exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, label, [data-actions] a), section:has(canvas) + section :is(h2, [data-code] > span, a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
+const tour = layerTour(6);
+/** Scrolls to a part of the story, from 0 to 1, or to the very end of the page. */
+const scrollTo = (page: Page, part: number | 'end') => page.locator('[data-app-ready]').evaluate((node, travelled) => { node.scrollTop = travelled === null ? node.scrollHeight : travelled / 100 * node.clientHeight; }, part === 'end' ? null : tour.travelledAt(part));
+/** Fails when a sheet reaches the big text. Everywhere else behind it, the page is one flat color. */
+const clearOfText = async (page: Page, state: string) => {
+  const boxes = await page.locator('h1, h2').evaluateAll(all => all.filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })).flatMap(node => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].map(({ x, y, width, height }) => ({ x, y, width, height })); }));
+  assert(boxes.length > 0, state);
+  const hide = await page.addStyleTag({ content: 'h1, h2, header { visibility: hidden !important }' });
+  const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  await hide.evaluate(node => (node as HTMLElement).remove());
+  for (const box of boxes) for (let y = Math.max(0, Math.ceil(box.y)); y < Math.min(info.height, box.y + box.height); y++) for (let x = Math.max(0, Math.ceil(box.x)); x < Math.min(info.width, box.x + box.width); x++) {
+    const i = (y * info.width + x) * 3;
+    assert(Math.max(data[i]!, data[i + 1]!, data[i + 2]!) < 20, `${state}: a sheet is behind the text at ${x}, ${y}`);
+  }
+};
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
 let lowest = Infinity;
@@ -40,14 +56,14 @@ try {
     const scripts: string[] = [];
     page.on('response', async response => { if (response.request().resourceType() === 'script') scripts.push(await response.text().catch(() => '')); });
     /** Measures the brightest part of the picture behind each line of text. */
-    const readable = async (state: string) => {
-      const lines = await page.evaluate(narrow => [...document.querySelectorAll<HTMLElement>('section:has(canvas) :is(header a, h1, h2, p, [data-role], [data-actions] a:last-child)')].filter(node => node.checkVisibility({ visibilityProperty: true }) && (narrow || !node.dataset.role)).flatMap(node => {
+    const readable = async (state: string, texts = 'section:has(canvas) :is(header a, h1, h2, p, [data-role], [data-actions] a:last-child)', hidden = `section:has(canvas) :is(header, h1, h2, p, ${narrow ? '[data-role], ' : ''}[data-actions])`) => {
+      const lines = await page.evaluate(([texts, narrow]) => [...document.querySelectorAll<HTMLElement>(texts)].filter(node => node.checkVisibility({ visibilityProperty: true }) && (narrow || !node.dataset.role)).flatMap(node => {
         const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), boxes: DOMRect[] = [];
         while (words.nextNode()) { const range = document.createRange(); range.selectNodeContents(words.currentNode); boxes.push(...range.getClientRects()); }
         const large = parseFloat(getComputedStyle(node).fontSize) >= 24;
         return boxes.filter(box => box.width > 1 && box.height > 1).map(box => ({ text: node.textContent!.slice(0, 24), color: getComputedStyle(node).color, need: large ? 3 : 4.5, box: { x: box.x, y: box.y, width: box.width, height: box.height } }));
-      }), narrow);
-      const hide = await page.addStyleTag({ content: `section:has(canvas) :is(header, h1, h2, p, ${narrow ? '[data-role], ' : ''}[data-actions]) { opacity: 0 !important }` });
+      }), [texts, narrow] as const);
+      const hide = await page.addStyleTag({ content: `${hidden} { opacity: 0 !important }` });
       const picture = sharp(await page.screenshot());
       const { data, info } = await picture.removeAlpha().raw().toBuffer({ resolveWithObject: true });
       await hide.evaluate(node => (node as HTMLElement).remove());
@@ -87,7 +103,7 @@ try {
 
     // The layers draw, and a label changes its color.
     await page.locator('canvas[data-ready]').waitFor();
-    const scroll = (part: number) => root.evaluate((node, part) => { node.scrollTop = part * (node.querySelector('section')!.offsetHeight - node.clientHeight); }, part);
+    const scroll = (part: number | 'end') => scrollTo(page, part);
     const primary = page.locator('[data-role="primary"]');
     const labels = () => page.waitForFunction(() => getComputedStyle(document.querySelector('[data-role="background"]')!).opacity === '1');
     if (narrow) { await page.waitForTimeout(2200); assert.equal(await primary.isVisible(), false, 'The labels wait for the headline to leave'); }
@@ -105,13 +121,13 @@ try {
     assert.equal(drawn, 0, 'The layers must not redraw while nothing changes');
     await audit('start');
     await readable('start');
-    for (const part of [0.2, 0.37, 0.42, 0.53, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
+    for (const part of [0.2, 0.32, 0.4, 0.52, 1]) { await scroll(part); await page.waitForTimeout(500); await readable(`at ${part}`); }
     await scroll(narrow ? 0.2 : 0); await labels();
     if (narrow) await audit('labels');
     await primary.locator('input').fill('#00ffaa');
     await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
-    /** The lines of code that the bands at the end of the page show. */
-    const lines = () => page.locator('[data-code]').evaluateAll(bands => bands.map(band => band.getAttribute('aria-label')!.replace('Copy ', '')));
+    /** The lines of code at the end of the page, in the order they are copied in. */
+    const lines = () => page.locator('[data-code]').evaluateAll((all, roles) => roles.map(role => all.find(line => line.getAttribute('data-code') === role)!.getAttribute('aria-label')!.replace('Copy ', '')), [...roles]);
     const copiedText = () => page.evaluate(() => (window as any).copiedText as string);
     assert.equal((await lines())[2], '--color-primary: #00ffaa;');
 
@@ -125,22 +141,24 @@ try {
     await bar.getByRole('button', { name: /^Use / }).first().click();
     assert.equal(await bar.getByRole('button', { pressed: true }).count(), 1);
     if (width > 760) {
-      const before = (await lines()).join();
+      const shown = () => page.locator('[data-code]').evaluateAll(all => all.map(line => line.getAttribute('aria-label')).join()), before = await shown();
       await bar.getByRole('button', { name: 'Shuffle colors' }).click();
-      await page.waitForFunction(old => [...document.querySelectorAll('[data-code]')].map(band => band.getAttribute('aria-label')!.replace('Copy ', '')).join() !== old, before);
+      await page.waitForFunction(old => [...document.querySelectorAll('[data-code]')].map(line => line.getAttribute('aria-label')).join() !== old, before);
     }
     await audit('finished');
     await bar.getByRole('button', { name: 'Copy CSS' }).click();
     await bar.getByRole('button', { name: 'Copied' }).waitFor();
     assert.equal(await copiedText(), `:root {\n${(await lines()).map(line => `  ${line}\n`).join('')}}\n`);
     await page.mouse.move(1, 1);
-    await page.locator('#code-title').scrollIntoViewIfNeeded();
-    await root.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await scroll('end');
+    await page.waitForTimeout(500);
+    if (width > 760) assert.equal(await bar.isVisible(), false, 'The toolbar leaves when the site comes apart');
     await audit('end');
-    // Each band copies its line. The button copies them all, in the chosen format.
-    const band = page.locator('[data-code="accent"]'), end = page.getByRole('region', { name: 'Then copy the code.' }), all = end.getByRole('button', { name: 'Copy all' });
+    await readable('end', '#code-title, [data-code] span, [aria-labelledby="code-title"] a:not(:first-child)', '#code-title, [data-code], [aria-labelledby="code-title"] a');
+    // Each line copies itself. The button copies them all, in the chosen format.
+    const accent = page.locator('[data-code="accent"]'), end = page.getByRole('region', { name: 'Then copy the code.' }), all = end.getByRole('button', { name: 'Copy all' });
     const code = await lines(), whole = `:root {\n${code.map(line => `  ${line}\n`).join('')}}\n`;
-    await band.click(); await page.waitForFunction(() => document.querySelector('[data-code="accent"]')!.parentElement!.textContent!.endsWith('Copied'));
+    await accent.click(); await page.waitForFunction(() => document.querySelector('[data-code="accent"]')!.textContent!.endsWith('Copied'));
     assert.equal(await copiedText(), code[4]);
     assert(await page.locator('[role="status"]').evaluateAll(notes => notes.every(note => !note.checkVisibility({ opacityProperty: true }))), 'What a screen reader says must not show');
     await audit('line-copied');
@@ -204,17 +222,31 @@ try {
 
   assert.equal(await still.locator('[data-code]').count(), 5);
 
-  // Left alone, the bands go through the other palettes. A visitor's pointer stops them.
-  const tour = await browser.newPage({ userAgent: chrome });
-  await tour.goto(base);
-  const line = () => tour.locator('[data-code="primary"]').getAttribute('aria-label');
-  await tour.locator('#code-title').evaluate(node => { const page = node.closest('[data-app-ready]')!; page.scrollTop = page.scrollHeight; });
-  const opening = await line();
-  await tour.waitForFunction(old => document.querySelector('[data-code="primary"]')!.getAttribute('aria-label') !== old, opening);
-  await tour.locator('[data-code="primary"]').hover();
-  const held = await line();
-  await tour.waitForTimeout(4000);
-  assert.equal(await line(), held, 'The bands must stop when someone points at them');
+  // Pointing at a label changes nothing but the label.
+  const places = () => still.locator('[data-role]').evaluateAll(all => all.map(label => (label as HTMLElement).style.transform).join());
+  const resting = await places();
+  await still.locator('[data-role="primary"]').hover(); await still.waitForTimeout(500);
+  assert.equal(await places(), resting, 'A sheet must not move when someone points at its label');
+
+  // The sheets stay clear of the big text on every wide screen, wherever the pointer is.
+  await Promise.all([[900, 700], [1024, 768], [1280, 640], [1280, 720], [1440, 700], [1440, 900], [1920, 1080], [2560, 1300]].map(async ([width, height]) => {
+    const page = await browser.newPage({ viewport: { width: width!, height: height! }, userAgent: chrome });
+    await page.goto(base);
+    await page.locator('canvas[data-ready]').waitFor();
+    await page.waitForTimeout(2800);
+    for (const part of [0, 0.2, 0.3, 0.33, 'end'] as const) {
+      await scrollTo(page, part);
+      for (const [x, y] of [[2, 2], [width! - 2, height! - 2]] as const) { await page.mouse.move(x, y); await page.waitForTimeout(700); await clearOfText(page, `${width}×${height} at ${part}`); }
+    }
+    await page.close();
+  }));
+
+  // The keyboard reaches the code from the top of the page, and the page follows.
+  const keys = await browser.newPage({ userAgent: chrome });
+  await keys.goto(base);
+  await keys.locator('canvas[data-ready]').waitFor();
+  await keys.getByRole('button', { name: 'CSS', exact: true }).focus();
+  await keys.locator('[data-shown] #code-title').waitFor();
 
   // A browser that can't draw the layers gets one picture, and the rest of the page.
   const plain = await browser.newPage({ userAgent: chrome });
@@ -223,6 +255,7 @@ try {
   await plain.locator('img[alt*="pulled apart"]').waitFor();
   assert.equal(await plain.locator('canvas').isVisible(), false);
   assert.equal(await plain.getByRole('toolbar').count(), 0);
+  for (const [width, height] of [[1280, 720], [1440, 900], [900, 700]] as const) { await plain.setViewportSize({ width, height }); await clearOfText(plain, `the still picture at ${width}×${height}`); }
   await plain.locator('#code-title').scrollIntoViewIfNeeded();
   await plain.screenshot({ path: `${output}/without-webgl.png` });
   assert.deepEqual(errors, []);
