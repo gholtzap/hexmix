@@ -10,8 +10,8 @@ import InstallLink from "./InstallLink";
 import styles from "./ExtensionPage.module.css";
 
 const samples = previewHref("/", defaultDarkPalette, "System", "System", []);
-/** Vivid palettes that stay clear on a dark site. The page scrolls through the first three. */
-const picks = [215, 284, 259, 291, 344, 250].map(number => presetForTheme(presets.find(preset => preset.id === `sanzo-wada-${number}`)!, true));
+/** Vivid palettes that stay clear on a dark site. The page scrolls through them all and ends with the last. */
+const picks = [215, 284, 291, 344, 250, 259].map(number => presetForTheme(presets.find(preset => preset.id === `sanzo-wada-${number}`)!, true));
 
 export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   for (const font of ["familjen-grotesk-latin", "geist-latin-400", "geist-latin-500"]) preload(`/fonts/${font}.woff2`, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
