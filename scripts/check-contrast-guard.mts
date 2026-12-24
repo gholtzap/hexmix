@@ -21,6 +21,15 @@ try {
   assert.equal(reports.at(-1).text.find(item=>item.label==='Chip label')?.background,'#e98878');
   assert.equal(await frame.locator('#overlap').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(12, 10, 9)');
   assert.equal(await frame.locator('#readable-artwork').getAttribute('data-preview-text-surface'),null);
+  // Typed text in a checked element needs no new check, unless it moves the page or fills an empty element.
+  const typed=async(id,texts)=>source.evaluate(async({id,texts})=>{let checks=0;const seen=new MutationObserver(records=>{checks+=records.filter(record=>record.oldValue===null).length;});seen.observe(document.documentElement,{attributes:true,attributeOldValue:true,attributeFilter:['data-preview-measuring']});for(const text of texts){document.getElementById(id).replaceChildren(text);await new Promise(done=>setTimeout(done,60));}await new Promise(done=>setTimeout(done,1200));seen.disconnect();return checks;},{id,texts});
+  await source.evaluate(()=>{const empty=document.createElement('p');empty.id='typed';empty.style.cssText='color:black;background:black';document.getElementById('fixed-inline').after(empty);});
+  await page.waitForTimeout(1200);
+  assert.equal(await typed('fixed-inline',['Fixed inline tex','Fixed inline te','Fixed inline text']),0,'retyping one line checked the page again');
+  assert.notEqual(await typed('fixed-inline',['Longer text '.repeat(60)]),0,'text that grew the page was not checked');
+  assert.notEqual(await typed('typed',['Filled in']),0,'text in an empty element was not checked');
+  await typed('fixed-inline',['Fixed inline text']);
+  await check('typed text');
   for(const [role,value] of [['Text','ffffff'],['Background','ffffff'],['Text','203247']] as const) {
    await page.getByRole('button',{name:`${role} color`,exact:true}).click();
    await page.getByRole('textbox',{name:'Hex',exact:true}).fill(value);
