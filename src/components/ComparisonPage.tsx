@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLinkState } from "@/hooks/useLinkState";
 import { createSharedLink } from "@/lib/shared-link";
+import { setStateParameter, stateParameter } from "../../browser/public/share-state";
 import { oneOf } from "@/lib/link-state";
 import Link from 'next/link';
 import { comparisonHref, readComparison, type Comparison } from '@/lib/comparison';
@@ -80,8 +81,8 @@ export default function ComparisonPage() {
     if (!ready) return;
     const href = new URL(comparisonHref(value), window.location.origin);
     const current = new URL(window.location.href);
-    if (current.hash.startsWith('#state=')) href.hash = current.hash;
-    for (const key of ['state', 'snapshot']) if (current.searchParams.has(key)) href.searchParams.set(key, current.searchParams.get(key)!);
+    setStateParameter(href, stateParameter(current));
+    const snapshot = current.searchParams.get('snapshot'); if (snapshot) href.searchParams.set('snapshot', snapshot);
     window.history.replaceState(window.history.state, '', href);
   }, [value, ready]);
   useEffect(() => {

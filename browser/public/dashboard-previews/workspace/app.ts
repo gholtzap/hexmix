@@ -1,5 +1,5 @@
 import { linkPreviewData, registerSharedDialog, rememberSharedDialog, restoreSharedDialog } from './shared.js';
-import { stateWindow } from '../../share-state.ts';
+import { stateWindow, tabState } from '../../share-state.ts';
 import { startTask, contextDialog } from './context.js';
 import { icon, esc, dialog, menu, toast, navigate } from './ui.js';
 import { chatPage, searchChats, openProjects } from './chat.js';
@@ -25,12 +25,12 @@ function pathFor(view) { return '/dashboards/ai-chatbot' + (view === 'chat' ? ''
 function updatePath(view) { if (window.parent === window) {
     const url = new URL(location.href);
     url.searchParams.set('view', view);
-    history.pushState({}, '', url);
+    history.pushState(tabState(), '', url);
 }
 else {
     const url = new URL(window.parent.location.href);
     url.pathname = pathFor(view);
-    window.parent.history.pushState({}, '', url);
+    window.parent.history.pushState(tabState(), '', url);
 } }
 function profileName() {
     if (sharedProfile !== null) return sharedProfile;

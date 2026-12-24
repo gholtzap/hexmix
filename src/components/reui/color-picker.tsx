@@ -2658,7 +2658,7 @@ export function ColorPickerFields({
 }: ColorPickerFieldsProps) {
   const context = useColorPickerContext("ColorPickerFields")
   const [formatState, setFormatState] = useLinkState<ColorPickerFormat>(
-    `picker:${context.shareKey}.format`, defaultFormat ?? context.format, { validate: value => formats.includes(value as ColorPickerFormat) }
+    `picker:${context.shareKey}.format`, defaultFormat ?? context.format, { varies: true, validate: value => formats.includes(value as ColorPickerFormat) }
   )
   const shown = formatProp ?? formatState
   const fields = FORMAT_FIELDS[shown]

@@ -26,4 +26,14 @@ export const sitePreviews = {
 } as const;
 
 export const dashboardPaths={chatbot:'/dashboards/ai-chatbot',infra:'/dashboards/infra-dashboard'} as const;
+export const dashboardPalettes={
+  chatbot:{ text: "#ededed", background: "#0f0f0f", primary: "#ffffff", secondary: "#212121", accent: "#afafaf" },
+  infra:{text:'#ededed',background:'#000000',primary:'#ededed',secondary:'#1f1f1f',accent:'#a1a1a1'},
+} as const;
+/** The palette a page opens with. Its links leave these colors out. */
+export function pagePalette(path:string){
+  if(path.startsWith(dashboardPaths.chatbot))return dashboardPalettes.chatbot;
+  if(path.startsWith(dashboardPaths.infra))return dashboardPalettes.infra;
+  return Object.values(sitePreviews).find(site=>site.slug===path.split('/')[1])?.colors;
+}
 export function siteIdForSlug(slug:string){return (Object.keys(sitePreviews) as (keyof typeof sitePreviews)[]).find(id=>sitePreviews[id].slug===slug);}

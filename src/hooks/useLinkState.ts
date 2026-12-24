@@ -4,7 +4,7 @@ import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { isJson, matchesShape, readField, privateField, registerRedactor, stateScope, stateWindow, writeField } from '../../browser/public/share-state';
 
-type Options = { validate?: (value: unknown) => boolean; sample?: unknown; private?: boolean; scope?: string; redact?: (value: unknown) => unknown };
+type Options = { validate?: (value: unknown) => boolean; sample?: unknown; private?: boolean; /** Keep it in the browser tab and out of the link. */ tab?: boolean; /** Another visitor could start with a different value, so the link always names this one. */ varies?: boolean; scope?: string; redact?: (value: unknown) => unknown };
 
 // The key is a stable URL field name. Keep it when a component moves or is renamed.
 export function useLinkState<T>(key: string, initial: T | (() => T), options: Options = {}): [T, Dispatch<SetStateAction<T>>] {
@@ -36,8 +36,9 @@ export function useLinkState<T>(key: string, initial: T | (() => T), options: Op
   const update = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     const result = typeof next === 'function' ? (next as (previous: T) => T)(latest.current) : next;
     latest.current = result; setValue(result);
-    const json: unknown = JSON.parse(JSON.stringify(result) ?? 'null');
-    if (isJson(json)) writeField(scope, key, json, config.current.private);
+    const plain = (item: T): unknown => JSON.parse(JSON.stringify(item) ?? 'null');
+    const json = plain(result), initial = config.current.varies ? undefined : plain(defaults.current!.value);
+    if (isJson(json) && (initial === undefined || isJson(initial))) writeField(scope, key, json, { keep: config.current.private ? 'page' : config.current.tab ? 'tab' : 'link', initial });
   }, [scope, key]);
   return [value, update];
 }

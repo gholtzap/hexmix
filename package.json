@@ -23,6 +23,7 @@
     "test:comparison:interactions": "node scripts/check-comparison-interactions.mts",
     "test:contrast": "node scripts/check-surface-contrast.mts",
     "test:panel-motion": "node scripts/check-panel-motion.mts",
+    "test:short-links": "node scripts/check-short-links.mts",
     "test:site-switcher": "node scripts/check-site-switcher.mts",
     "test:preview-routes": "node scripts/check-preview-routes.mts",
     "test:preview-problems": "node scripts/check-preview-problems.mts",

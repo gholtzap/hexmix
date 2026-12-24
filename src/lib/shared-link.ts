@@ -1,4 +1,4 @@
-import { sharedState, stateWindow, encodeState, type ViewState } from '../../browser/public/share-state.ts';
+import { sharedState, stateWindow, encodeState, setStateParameter, type ViewState } from '../../browser/public/share-state.ts';
 
 export type SharedSnapshot = { v: 1; href: string; state: ViewState };
 
@@ -22,10 +22,8 @@ export async function createSharedLink(url: URL, extra?: (state: ViewState) => v
   const state = sharedState(); extra?.(state);
   if (host.hexmixSharedPalettes) state.views.shared = { palettes: host.hexmixSharedPalettes };
   const fromSnapshot = url.searchParams.has('snapshot');
-  url.searchParams.delete('state'); url.searchParams.delete('snapshot');
-  if (url.hash.startsWith('#state=')) url.hash = '';
-  const encoded = encodeState(state);
-  const direct = new URL(url); direct.searchParams.set('state', encoded);
+  url.searchParams.delete('snapshot'); setStateParameter(url, null);
+  const direct = new URL(url); if (Object.keys(state.views).length) direct.searchParams.set('s', encodeState(state));
   const hasPrivateData = fromSnapshot || Object.entries(host.hexmixPrivateViews ?? {}).some(([scope, fields]) => !!state.views[scope] && Object.values(fields).some(value => value !== null && value !== '' && (typeof value !== 'object' || Object.keys(value).length > 0))) || !!state.views.shared;
   if (direct.href.length <= 2000 && !hasPrivateData) return direct.href;
   const response = await fetch('/api/shares', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, href: url.pathname + url.search + url.hash, state } satisfies SharedSnapshot) });

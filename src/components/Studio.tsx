@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { usePreviewToolbarClearance } from '@/hooks/usePreviewToolbarClearance';
 import { useLinkState } from "@/hooks/useLinkState";
-import { readField, sharedState, stateScope, stateWindow, type ViewState } from "../../browser/public/share-state";
+import { readField, sharedState, stateScope, stateWindow, tabState, type ViewState } from "../../browser/public/share-state";
 import { captureSharedViews, createSharedLink } from "@/lib/shared-link";
 import { oneOf } from "@/lib/link-state";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -49,7 +49,7 @@ import PreviewThumbnail from "./PreviewThumbnail";
 import ColorToolbarFallback from "./ColorToolbarFallback";
 import SiteSwitcher from "./DeferredSiteSwitcher";
 import { useDeferredComponent } from "@/hooks/useDeferredComponent";
-import {previewCatalog,previewHref} from "@/lib/preview-catalog";
+import {previewCatalog,previewHref,setFont,setTheme} from "@/lib/preview-catalog";
 import {
   surfaceForegrounds,
   isPalette,
@@ -161,9 +161,9 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     window.addEventListener('pointerdown', capture, true); window.addEventListener('keydown', capture, true);
     return () => { window.removeEventListener('pointerdown', capture, true); window.removeEventListener('keydown', capture, true); };
   }, []);
-  const [history, setHistory] = useLinkState<Palette[]>("Studio.Studio.history", () => [readPalette(query?.toString() ?? "") ?? defaultPalette], { validate: value => Array.isArray(value) && value.length > 0 && value.every(isPalette) });
-  const [index, setIndex] = useLinkState("Studio.Studio.index", 0, { validate: value => Number.isSafeInteger(value) && Number(value) >= 0 });
-  const [fontSteps, setFontSteps] = useLinkState<FontStep[]>("Studio.Studio.fontSteps", [], { validate: value => Array.isArray(value) && value.every(isFontStep) });
+  const [history, setHistory] = useLinkState<Palette[]>("Studio.Studio.history", () => [readPalette(query?.toString() ?? "") ?? defaultPalette], { tab: true, validate: value => Array.isArray(value) && value.length > 0 && value.every(isPalette) });
+  const [index, setIndex] = useLinkState("Studio.Studio.index", 0, { tab: true, validate: value => Number.isSafeInteger(value) && Number(value) >= 0 });
+  const [fontSteps, setFontSteps] = useLinkState<FontStep[]>("Studio.Studio.fontSteps", [], { tab: true, validate: value => Array.isArray(value) && value.every(isFontStep) });
   const [previewPalette, setPreviewPalette] = useState<Palette | null>(null);
   const { Component: ColorToolbar, error: colorLoadError, loading: colorLoading, request: requestColorToolbar } = useDeferredComponent(loadColorToolbar);
   const [colorToolbarMounted, setColorToolbarMounted] = useState(false);
@@ -186,7 +186,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   const [collapsed, setCollapsed] = useLinkState("Studio.Studio.collapsed", false);
   const [notice, setNotice] = useState("");
   const [exportOpen, setExportOpen] = useLinkState("Studio.Studio.exportOpen", false);
-  const [pasteUndo, setPasteUndo] = useLinkState<Theme | null>("Studio.pasteUndo", null, { validate: value => {
+  const [pasteUndo, setPasteUndo] = useLinkState<Theme | null>("Studio.pasteUndo", null, { tab: true, validate: value => {
     if (value === null) return true;
     if (!value || typeof value !== "object" || !("colors" in value) || !isPalette(value.colors) || !("fonts" in value) || !value.fonts || typeof value.fonts !== "object") return false;
     const pair = value.fonts as Record<string, unknown>;
@@ -266,8 +266,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
   useEffect(() => {
     if (!storageReady || rolesReadyPath !== window.location.pathname) return;
     const url = new URL(window.location.href);
-    url.searchParams.set("colors", new URLSearchParams(paletteQuery(palette)).get("colors")!);
-    url.searchParams.set("heading", heading); url.searchParams.set("body", body);
+    setTheme(url, palette, heading, body);
     setElementRoles(url.searchParams, elementRoles);
     window.history.replaceState(window.history.state, "", url);
   }, [children, storageReady, palette, heading, body, elementRoles, rolesReadyPath]);
@@ -433,9 +432,9 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         url.searchParams.set("colors", new URLSearchParams(paletteQuery(event.data.palette)).get("colors")!);
         for (const key of ["heading", "body"] as const) if (typeof event.data[key] === "string" && Object.hasOwn(fonts, event.data[key])) {
           if (key === "heading") setHeading(event.data[key] as FontName); else setBody(event.data[key] as FontName);
-          url.searchParams.set(key, event.data[key]);
+          setFont(url.searchParams, key, event.data[key]);
         }
-        window.history.replaceState(null, "", url);
+        window.history.replaceState(tabState(), "", url);
         return;
       }
       if (event.source !== frame.current?.contentWindow || event.origin !== new URL(preview, window.location.origin).origin) return;
@@ -630,8 +629,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
     const host = stateWindow();
     const url = new URL(host.location.href);
     if (host === window) {
-      url.searchParams.set("colors", new URLSearchParams(paletteQuery(palette)).get("colors")!);
-      url.searchParams.set("heading", heading); url.searchParams.set("body", body);
+      setTheme(url, palette, heading, body);
       setElementRoles(url.searchParams, elementRoles);
     }
     try {

@@ -1,7 +1,20 @@
-import {paletteQuery,type Palette} from "./palette.ts";
+import {paletteQuery,samePalette,type Palette} from "./palette.ts";
 import type {FontName} from "./fonts.ts";
 import {setElementRoles,type ElementRole} from "./element-roles.ts";
-import { sitePreviews,dashboardPaths } from "./previews.ts";
+import { setStateParameter, stateForPage } from "../../browser/public/share-state.ts";
+import { sitePreviews,dashboardPaths,pagePalette } from "./previews.ts";
+
+/** Puts a font in a link, unless it's the one a page has without being told. */
+export function setFont(query: URLSearchParams, key: 'heading' | 'body', font: string) {
+  if (font === 'System') query.delete(key); else query.set(key, font);
+}
+/** Puts colors and fonts in a link, unless they're the ones its page opens with. */
+export function setTheme(url: URL, palette: Palette, heading: string, body: string) {
+  const own = pagePalette(url.pathname);
+  if (own && samePalette(palette, own)) url.searchParams.delete('colors');
+  else for (const [key, value] of new URLSearchParams(paletteQuery(palette))) url.searchParams.set(key, value);
+  setFont(url.searchParams, 'heading', heading); setFont(url.searchParams, 'body', body);
+}
 
 export const previewCatalog = [
   { id: "workspace", path: dashboardPaths.chatbot, name: "AI Chatbot", category: "Dashboards" },
@@ -10,15 +23,15 @@ export const previewCatalog = [
 ];
 
 export function previewHref(path:string,palette:Palette,heading:FontName,body:FontName,elementRoles:ElementRole[]=[]){
-  const query=new URLSearchParams(paletteQuery(palette));
-  query.set('heading',heading);query.set('body',body);
-  setElementRoles(query,elementRoles);
+  const url=new URL(path,'https://hexmix.invalid');
+  setTheme(url,palette,heading,body);
+  setElementRoles(url.searchParams,elementRoles);
   if (typeof window !== 'undefined') {
-    const current = new URLSearchParams(window.location.search);
-    for (const key of ['state', 'snapshot']) if (current.has(key)) query.set(key, current.get(key)!);
+    const current = new URL(window.location.href), snapshot = current.searchParams.get('snapshot');
+    if (snapshot) url.searchParams.set('snapshot', snapshot);
+    setStateParameter(url, stateForPage(current, path));
   }
-  const hash = typeof window !== 'undefined' && window.location.hash.startsWith('#state=') ? window.location.hash : '';
-  return `${path}?${query}${hash}`;
+  return url.pathname + url.search + url.hash;
 }
 
 const prefetched = new Set<string>();
