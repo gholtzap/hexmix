@@ -71,3 +71,13 @@ try{
   await writeFile(`${output}/actions.json`,JSON.stringify({actions,errors},null,2));
 }
 console.log(`${actions.length} route/action groups passed.`);
+// Browsers keep pictures and fonts, and reuse helper scripts only briefly. A missing file is an error, not a sample site page.
+for(const [path,status,rule] of [
+ ['/_astro/media-45b9c5e879e5d5.webp',200,'max-age=3600'],['/fonts/inter-latin.woff2',200,'max-age=3600'],['/dashboard-previews/workspace/assets/icons.svg',200,'max-age=3600'],
+ ['/color-bridge.js',200,'max-age=0, stale-while-revalidate=600'],['/fonts/fonts.css',200,'max-age=0, stale-while-revalidate=600'],['/dashboard-previews/workspace/app.js',200,'max-age=0, stale-while-revalidate=600'],
+ ['/missing.png',404,'no-store'],['/_astro/missing.webp',404,''],['/assets/missing.svg',404,''],['/dashboard-previews/workspace/assets/missing.svg',404,''],
+] as const){
+ const response=await fetch(base+path);
+ if(response.status!==status||!(response.headers.get('cache-control')??'').includes(rule))throw new Error(`${path}: ${response.status} ${response.headers.get('cache-control')}`);
+}
+console.log('Browser caching rules passed.');

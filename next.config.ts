@@ -1,5 +1,22 @@
 import type { NextConfig } from "next";
 import { homeRewrites } from "./src/lib/extension";
+
+// Without these, browsers ask about every file again on each visit: about 90 trips to open Avenlo a second time.
+// Pictures and fonts follow the rule Tervix's and Nuvexa's files have in scripts/lib/preview-cache.mts.
+const keepFiles = "public, max-age=3600, stale-while-revalidate=86400";
+// Scripts and styles must match the page that loads them, so a kept copy is used for ten minutes at most, while a new one is fetched.
+const keepHelpers = "public, max-age=0, stale-while-revalidate=600";
+const cacheHeaders = process.env.NODE_ENV !== "production" ? [] : [
+  ...[
+    "/:folder(_astro|external|fonts|layers|scenes|dashboard-previews|preview-captures|extension-demo)/:file(.*\\.(?:avif|gif|jpg|json|mp4|png|svg|webp|woff2))",
+    // The remaining folders under /assets are rewritten to Nuvexa's files, which set their own rule.
+    "/assets/:file((?!framerusercontent|fonts\\.gstatic).*\\.(?:avif|gif|jpg|png|svg|webp|woff2))",
+    "/:file([^/]+\\.(?:png|svg|webp))",
+  ].map(source => ({ source, headers: [{ key: "Cache-Control", value: keepFiles }] })),
+  ...["/:file([^/]+\\.(?:css|js))", "/vendor/:file(.*\\.js)", "/dashboard-previews/:file(.*\\.(?:css|js))", "/fonts/fonts.css"]
+    .map(source => ({ source, headers: [{ key: "Cache-Control", value: keepHelpers }] })),
+];
+
 const config: NextConfig = {
   devIndicators: false,
   outputFileTracingIncludes: {
@@ -18,8 +35,12 @@ const config: NextConfig = {
     { source: "/render-assets/nuvexa/:path*", destination: "/api/preview/nuvexa/:path*" },
     { source: "/assets/framerusercontent.com/:path*", destination: "/api/preview/nuvexa/assets/framerusercontent.com/:path*" },
     { source: "/assets/fonts.gstatic.com/:path*", destination: "/api/preview/nuvexa/assets/fonts.gstatic.com/:path*" },
-  ] }; },
+  ],
+  // These folders hold only files. Without this, a missing one opens as a sample site page that browsers would keep as the file.
+  afterFiles: [{ source: "/:folder(_astro|assets|external|fonts|layers|scenes|vendor|dashboard-previews|preview-captures|extension-demo)/:file(.*\\.[a-z0-9]+)", destination: "/404" }],
+  }; },
   async headers() { return [
+    ...cacheHeaders,
     ...["preview-contrast.js", "palette-contrast.js", "font-catalog.js", "fonts/:path*"].map(file => ({ source: `/${file}`, headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] })),
     // These editor pages are static and read their query in the browser, so a page prefetched from the site menu still matches after the query changes.
     ...["/:site(avenlo|tervix|orvian|nuvexa)", "/dashboards/:path*"].map(source => ({ source, headers: [{ key: "No-Vary-Search", value: "params" }] })),
