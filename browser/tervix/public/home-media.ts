@@ -12,7 +12,7 @@ function localLink(value) {
     let path = url.pathname;
     const editorLink = url.port === '3000' && path.startsWith('/tervix');
     if (editorLink)
-        path = path.slice('/tervix'.length) || '/';
+        path = path.slice('/tervix'.length);
     if (url.origin !== location.origin) {
         const host = url.hostname.toLowerCase();
         if (host.startsWith('docs.'))

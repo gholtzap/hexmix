@@ -81,3 +81,16 @@ for(const [path,status,rule] of [
  if(response.status!==status||!(response.headers.get('cache-control')??'').includes(rule))throw new Error(`${path}: ${response.status} ${response.headers.get('cache-control')}`);
 }
 console.log('Browser caching rules passed.');
+
+// Once a sample has settled, nothing may keep rewriting its links: two scripts correcting each other do so on every frame.
+const linkBrowser=await chromium.launch();
+try{
+ await Promise.all(['avenlo','tervix','orvian','nuvexa'].map(async site=>{
+  const page=await linkBrowser.newPage({viewport:{width:1440,height:900}});await page.goto(`${base}/${site}`);
+  await page.locator('iframe[data-preview-ready=true]').waitFor();await page.waitForTimeout(3000);
+  const frame=page.frames().find(item=>item.parentFrame())!;
+  const writes=await frame.evaluate(()=>new Promise<number>(done=>{let count=0;new MutationObserver(records=>{count+=records.length;}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['href']});setTimeout(()=>done(count),1000);}));
+  if(writes)throw new Error(`${site}: links were rewritten ${writes} times in one second`);
+ }));
+}finally{await linkBrowser.close();}
+console.log('Links stay unchanged on settled pages.');

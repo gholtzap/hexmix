@@ -19,7 +19,9 @@
         while (pathname === prefix || pathname.startsWith(`${prefix}/`))
             pathname = pathname.slice(prefix.length) || '/';
         if (url.hash && (url.pathname === currentPath || url.pathname === location.pathname) && document.getElementById(decodeURIComponent(url.hash.slice(1)))) {
-            link.setAttribute('href', url.hash);
+            // Writing the same address again would wake the observer below on every frame.
+            if (raw !== url.hash)
+                link.setAttribute('href', url.hash);
             return null;
         }
         const label = (link.innerText || link.getAttribute('aria-label') || '').trim().toLowerCase();
