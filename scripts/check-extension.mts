@@ -2026,8 +2026,12 @@ try {
       assert(names.size > 3 && names.has('Browse palettes, current: Custom palette'), `Names change at ${width}px: ${[...names]}`);
       assert.equal(places.size, 1, `Shuffle stays put at ${width}px: ${[...places]}`);
     }
+    // Closing while palettes are still being applied doesn't let a waiting one onto the page.
+    await dock.getByRole('button', {name: /^Browse palettes/}).focus();
+    for (let i = 0; i < 4; i++) await lesson.keyboard.press('ArrowRight');
     await dock.getByRole('button', {name: 'Restore original colors and close'}).click();
     await dock.waitFor({state: 'detached'});
+    await lesson.waitForTimeout(500);
     assert.equal(await color(lesson, '#go'), '#2563eb', 'Original colors after a drag');
     assert.equal(await lesson.locator('[data-hexmix-ui]').count(), 0, 'Nothing is left on the page');
     await lesson.close();

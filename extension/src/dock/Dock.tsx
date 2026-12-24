@@ -199,9 +199,7 @@ export function Dock({ env, start, onClose }: { env: Env; start: Start; onClose:
 
   async function close() {
     void env.engine.mark(null);
-    await env.engine.setFonts(null);
-    await env.engine.reset();
-    env.frames([["setFonts", [null]], ["reset", []]]);
+    await applier.close();
     onClose();
   }
 
