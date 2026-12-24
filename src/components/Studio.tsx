@@ -330,7 +330,8 @@ export default function Studio({ children, preview = "/preview/index.html", defa
       return;
     }
     const root = frame.current?.contentDocument?.documentElement;
-    if (!root || (waitForPreview && root.dataset.editorReady !== "true")) return;
+    // Until the preview arrives, the frame holds a blank page. Its load event brings us back here.
+    if (!root || root.ownerDocument.URL === "about:blank" || (waitForPreview && root.dataset.editorReady !== "true")) return;
     if (!root.ownerDocument.querySelector('script[data-preview-contrast]')) {
       const script = root.ownerDocument.createElement("script");
       script.type = "module";

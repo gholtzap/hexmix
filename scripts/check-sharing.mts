@@ -31,6 +31,13 @@ const fresh=async(href:string,width:number,theme:string):Promise<[BrowserContext
  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(href);await ready(page);return[context,page];
 };
 try{
+ {
+  // A preview that arrives late must not leave the editor working on the frame's blank page.
+  const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/preview/index.html',async route=>{await new Promise(done=>setTimeout(done,1500));await route.continue();});
+  await page.goto(`${base}/editor`);await page.locator('iframe').contentFrame().locator('html[data-contrast-ready="true"]').waitFor();await page.close();
+  assert.deepEqual(errors,[]);
+ }
  for(const width of[390,1440])for(const theme of['light','dark']){
   const [context,page]=await fresh(`${base}/?colors=${palette(theme==='dark')}`,width,theme);
   await page.getByRole('button',{name:'Dashboards',exact:true}).click();const home=page.url();assert.equal(await page.locator('.home-preview-card').count(),2);await page.reload();await ready(page);assert.equal(await page.locator('.home-preview-card').count(),2,'Reload must keep the Dashboard category');
