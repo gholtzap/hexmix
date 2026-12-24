@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Shuffle } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import { between, clamp, createLayerScene, mix, settle, sheetRoles, smooth, toHex, toRGB } from "@/lib/layer-scene";
-import { paletteCSS, roles, type Palette, type Role, type SavedPalette } from "@/lib/palette";
+import { paletteCode, roles, type Palette, type Role, type SavedPalette } from "@/lib/palette";
+import CodeBands from "./CodeBands";
 import IconButton from "./IconButton";
 import styles from "./ExtensionPage.module.css";
 
@@ -46,10 +47,9 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
     const all = presetsForTheme("dark", true).filter(item => item.id.startsWith("sanzo-wada-") && item.id !== palette.id);
     choose(all[Math.floor(Math.random() * all.length)]!);
   };
-  // Copies exactly the code shown at the end of the page.
-  const code = [...paletteCSS(palette.colors).split("\n").slice(0, roles.length + 1), "}"];
+  // Copies the same code as the end of the page.
   const copy = async () => {
-    setCopied(await copyText(`${code.join("\n")}\n`) ? "Copied" : "Couldn’t copy");
+    setCopied(await copyText(paletteCode("css", palette.colors)) ? "Copied" : "Couldn’t copy");
     setTimeout(() => setCopied(""), 1600);
   };
 
@@ -202,13 +202,7 @@ export default function ColorLayers({ picks, header, children, end }: { /** The 
         </div>
       </div>
     </section>
-    <section className={styles.end} aria-labelledby="code-title">
-      <h2 id="code-title">Then copy the code.</h2>
-      <div className={styles.code}>
-        <pre>{code.map((line, i) => { const role = roles[i - 1]; return <span key={i} data-color={role} style={role && { "--ink": palette.colors[role] } as CSSProperties}>{line}{"\n"}</span>; })}</pre>
-        <div>{end}</div>
-      </div>
-    </section>
-    <span className="sr-only" role="status">{copied}</span>
+    <CodeBands palette={palette} picks={picks}>{end}</CodeBands>
+    <span className={styles.said} role="status">{copied}</span>
   </>;
 }

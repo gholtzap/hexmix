@@ -20,12 +20,11 @@ export default function ExtensionPage({ canAdd }: { canAdd: boolean }) {
   const actions = <div className={styles.actions} data-actions>{add(styles.main!)}{browse(styles.quiet!)}</div>;
   return <div className={styles.page} data-app-ready>
     <main>
-      <ColorLayers picks={picks} header={<HomeHeader className={styles.over} />} end={actions}>
+      <ColorLayers picks={picks} header={<HomeHeader className={styles.over} />} end={<>{actions}<Link className={styles.privacy} href="/privacy">Extension privacy</Link></>}>
         <h1 id="extension-title">Change the colors of any website.</h1>
         <p>Hexmix is a free Chrome extension for designers and developers.<span className={styles.wide}> See a new palette on the real page before you touch the code.</span></p>
         {actions}
       </ColorLayers>
     </main>
-    <footer className={styles.footer}><Link href="/privacy">Extension privacy</Link></footer>
   </div>;
 }

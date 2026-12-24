@@ -11,7 +11,7 @@ const output = 'artifacts/extension-page';
 await mkdir(output, { recursive: true });
 const shared = JSON.parse(await readFile('ui-policy.json', 'utf8'));
 // This page has its own typeface and display sizes that grow with the window. The other rules are the shared ones.
-const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 42, 46, 54, 64, 72, 100.8, 167.04], typeRules: [],
+const policy = { ...shared, fonts: [...shared.fonts, 'ui-monospace', 'SF Mono', 'Menlo'], fontSizes: [12, 14, 15, 16, 17, 18, 20, 24, 46, 54, 80.64, 100.8], typeRules: [],
   exceptions: [...shared.exceptions, { selector: 'section:has(canvas) :is(header a, header a span, h1, h2, p, p span, label, [data-actions] a)', rules: ['text-contrast'], reason: 'This text is over a moving picture, which the checker cannot read. The readable check below measures the picture behind each line. The wide labels have their own dark background.' }] };
 const browser = await chromium.launch({ channel: 'chromium' });
 const reports = [], errors = [];
@@ -110,7 +110,10 @@ try {
     if (narrow) await audit('labels');
     await primary.locator('input').fill('#00ffaa');
     await page.waitForFunction(() => document.querySelector('[data-role="primary"] span')!.textContent === '#00ffaa');
-    assert.match(await page.locator('pre').innerText(), /--color-primary: #00ffaa;/);
+    /** The lines of code that the bands at the end of the page show. */
+    const lines = () => page.locator('[data-code]').evaluateAll(bands => bands.map(band => band.getAttribute('aria-label')!.replace('Copy ', '')));
+    const copiedText = () => page.evaluate(() => (window as any).copiedText as string);
+    assert.equal((await lines())[2], '--color-primary: #00ffaa;');
 
     // The toolbar arrives with the finished site. Its controls change the colors and copy exactly the code on the page.
     const bar = page.getByRole('toolbar', { name: 'Site colors' });
@@ -122,18 +125,32 @@ try {
     await bar.getByRole('button', { name: /^Use / }).first().click();
     assert.equal(await bar.getByRole('button', { pressed: true }).count(), 1);
     if (width > 760) {
-      const before = await page.locator('pre').innerText();
+      const before = (await lines()).join();
       await bar.getByRole('button', { name: 'Shuffle colors' }).click();
-      await page.waitForFunction(old => document.querySelector('pre')!.innerText !== old, before);
+      await page.waitForFunction(old => [...document.querySelectorAll('[data-code]')].map(band => band.getAttribute('aria-label')!.replace('Copy ', '')).join() !== old, before);
     }
     await audit('finished');
     await bar.getByRole('button', { name: 'Copy CSS' }).click();
     await bar.getByRole('button', { name: 'Copied' }).waitFor();
-    assert.equal((await page.evaluate(() => (window as any).copiedText as string)).trim(), (await page.locator('pre').evaluate(node => node.textContent!)).trim());
+    assert.equal(await copiedText(), `:root {\n${(await lines()).map(line => `  ${line}\n`).join('')}}\n`);
     await page.mouse.move(1, 1);
     await page.locator('#code-title').scrollIntoViewIfNeeded();
     await root.evaluate(node => { node.scrollTop = node.scrollHeight; });
     await audit('end');
+    // Each band copies its line. The button copies them all, in the chosen format.
+    const band = page.locator('[data-code="accent"]'), end = page.getByRole('region', { name: 'Then copy the code.' }), all = end.getByRole('button', { name: 'Copy all' });
+    const code = await lines(), whole = `:root {\n${code.map(line => `  ${line}\n`).join('')}}\n`;
+    await band.click(); await page.waitForFunction(() => document.querySelector('[data-code="accent"]')!.parentElement!.textContent!.endsWith('Copied'));
+    assert.equal(await copiedText(), code[4]);
+    assert(await page.locator('[role="status"]').evaluateAll(notes => notes.every(note => !note.checkVisibility({ opacityProperty: true }))), 'What a screen reader says must not show');
+    await audit('line-copied');
+    await all.click(); await end.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+    assert.equal(await copiedText(), whole);
+    await all.waitFor(); await page.getByRole('button', { name: 'Tailwind' }).click(); await all.click();
+    assert.match(await copiedText(), /^@theme \{\n  --color-text: /);
+    await all.waitFor(); await page.getByRole('button', { name: 'JSON' }).click(); await all.click();
+    assert.deepEqual(Object.values(JSON.parse(await copiedText()).colors), code.map(line => line.match(/#\w{6}/)![0]));
+    await audit('json');
     await scroll(0);
 
     // A phone can't add the extension, so its button offers to send the link to a computer. A computer goes to the store.
@@ -184,6 +201,20 @@ try {
   const first = await spot();
   await still.mouse.move(900, 500); await still.waitForTimeout(600);
   assert.equal(await spot(), first);
+
+  assert.equal(await still.locator('[data-code]').count(), 5);
+
+  // Left alone, the bands go through the other palettes. A visitor's pointer stops them.
+  const tour = await browser.newPage({ userAgent: chrome });
+  await tour.goto(base);
+  const line = () => tour.locator('[data-code="primary"]').getAttribute('aria-label');
+  await tour.locator('#code-title').evaluate(node => { const page = node.closest('[data-app-ready]')!; page.scrollTop = page.scrollHeight; });
+  const opening = await line();
+  await tour.waitForFunction(old => document.querySelector('[data-code="primary"]')!.getAttribute('aria-label') !== old, opening);
+  await tour.locator('[data-code="primary"]').hover();
+  const held = await line();
+  await tour.waitForTimeout(4000);
+  assert.equal(await line(), held, 'The bands must stop when someone points at them');
 
   // A browser that can't draw the layers gets one picture, and the rest of the page.
   const plain = await browser.newPage({ userAgent: chrome });
