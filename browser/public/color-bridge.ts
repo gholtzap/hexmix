@@ -454,7 +454,8 @@
             tile.style.backgroundImage = `url("${gradient(mediaId(tile))}")`;
         }
         for (const image of document.querySelectorAll<HTMLImageElement>(".logos img, .quote__logo img, .hcrm__logo, .hsec__badges img, .footer__badges img")) {
-            image.alt = "";
+            if (image.getAttribute("alt") !== "")
+                image.alt = "";
             if (image.closest<HTMLElement>(".hsec__badges, .footer__badges")) {
                 const url = gradient(mediaId(image));
                 if (image.getAttribute("src") !== url)

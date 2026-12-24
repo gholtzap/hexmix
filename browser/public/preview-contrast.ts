@@ -19,7 +19,8 @@ let timer;
 let pendingSince = 0;
 const inlineColors = new WeakMap();
 const writtenStyles = new WeakMap();
-const colorStyle = node => [...node.style].filter(property => /color|background|opacity|filter|display|visibility|fill|stroke|^--/.test(property)).sort().map(property => `${property}:${node.style.getPropertyValue(property)}`).join(';');
+// The check never reads how a background is sized or placed, so changing that needs no new check.
+const colorStyle = node => [...node.style].filter(property => /color|background|opacity|filter|display|visibility|fill|stroke|^--/.test(property) && !/^background-(size|position|repeat)/.test(property)).sort().map(property => `${property}:${node.style.getPropertyValue(property)}`).join(';');
 function correctText() {
     root.dataset.previewMeasuring = '';
     for (const node of document.querySelectorAll<HTMLElement>('[data-preview-foreground],[data-preview-text-surface],[data-preview-placeholder],[data-preview-text-opacity]')) {
@@ -225,7 +226,8 @@ function checkRetyped() {
     const elements = [...retyped];
     retyped.clear();
     if (timer) return;
-    if (root.scrollHeight !== checkedHeight || elements.some(element => element.isConnected && element.getBoundingClientRect().height !== checked.get(element)))
+    // An emptied element has nothing to read. A typed headline passes through this between phrases.
+    if (root.scrollHeight !== checkedHeight || elements.some(element => element.isConnected && element.textContent!.trim() && element.getBoundingClientRect().height !== checked.get(element)))
         queueCorrection(0);
 }
 function queueCorrection(delay, resetReady = false) {
