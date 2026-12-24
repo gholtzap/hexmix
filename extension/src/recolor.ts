@@ -968,15 +968,58 @@ function rewriteSheet(sheet: CSSStyleSheet) {
       if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
     });
   });
+  const rules = sheet.cssRules;
+  seenRules.set(sheet, { length: rules.length, first: rules[0], last: rules[rules.length - 1] });
 }
 
-/** Reads the pictures of skipped rules that match the page now. */
-function recheckSkipped() {
+/** Each sheet's rules when it was last rewritten: how many, and the first and last. */
+let seenRules = new WeakMap<CSSStyleSheet, { length: number; first?: CSSRule; last?: CSSRule }>();
+
+/**
+ * Whether a sheet has rules that aren't rewritten yet. Scripts insert rules without changing any
+ * element, so nothing announces them. The quick look notices rules added or removed; the thorough
+ * one also finds rules swapped for as many others.
+ */
+function hasNewRules(sheet: CSSStyleSheet, thorough: boolean) {
+  if (replacements.has(sheet) || blocked.has(sheet) || (sheet.ownerNode as Element | null)?.hasAttribute?.("data-hexmix-ui")) return false;
+  const seen = seenRules.get(sheet);
+  let rules: CSSRuleList;
+  try { rules = sheet.cssRules; } catch {
+    // Read once more, so it is fetched or listed as blocked.
+    if (!seen) seenRules.set(sheet, { length: 0 });
+    return !seen;
+  }
+  if (!seen || seen.length !== rules.length || seen.first !== rules[0] || seen.last !== rules[rules.length - 1]) return true;
+  return thorough && anyUnread(rules);
+}
+
+/** Whether any rule in a list, or nested in it, isn't rewritten yet. */
+function anyUnread(rules: CSSRuleList): boolean {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as CSSStyleRule & { styleSheet?: CSSStyleSheet | null };
+    if (rule.style instanceof CSSStyleDeclaration && !processed.has(rule.style)) return true;
+    try {
+      const inner = rule.styleSheet?.cssRules ?? rule.cssRules;
+      if (inner?.length && anyUnread(inner)) return true;
+    } catch { /* cross-origin import */ }
+  }
+  return false;
+}
+
+/** Takes the skipped rules that match the page now off the list. */
+function takeWanted() {
+  const wanted: typeof skippedURLs = [];
   for (let i = skippedURLs.length - 1; i >= 0; i--) {
     const entry = skippedURLs[i];
     wantedRules.delete(entry.rule);
-    if (!ruleWanted(entry.rule, entry.sheet)) continue;
-    skippedURLs.splice(i, 1);
+    if (ruleWanted(entry.rule, entry.sheet)) wanted.push(...skippedURLs.splice(i, 1));
+  }
+  return wanted;
+}
+
+/** Reads the pictures of rules that were skipped and match now. */
+function readWanted(entries: typeof skippedURLs) {
+  for (const entry of entries) {
     urlPending = false;
     const next = withURLs(entry.base, true, () => visit(entry.value, entry.prop, mapColor));
     if (urlPending) cssPending.push({ ...entry, selector: entry.rule.selectorText });
@@ -1056,6 +1099,7 @@ function writeDefaults(registered: CSSPropertyRule[]) {
     canvas ? `  html { background-color: ${format(mapColor(canvas))}; }` : "",
     `}`,
     propertyOverrides(registered),
+    stillRule,
   ].join("\n");
   defaults ??= Object.assign(document.createElement("style"), { textContent: "" });
   defaults.dataset.hexmixUi = "";
@@ -1067,6 +1111,7 @@ function writeDefaults(registered: CSSPropertyRule[]) {
 function setInline(el: Element, prop: string, value: string) {
   const style = (el as HTMLElement).style;
   if (!style) return;
+  beforeWrite?.();
   if (!inlineEdits.has(el)) inlineEdits.set(el, el.getAttribute("style"));
   const page = pageDeclaration(el, prop);
   style.setProperty(prop, value, "important");
@@ -1130,6 +1175,13 @@ function colorDeclarations(styleText: string | null) {
   const scratch = document.createElement("i");
   scratch.setAttribute("style", styleText ?? "");
   return Array.from(scratch.style).filter((prop) => colorProperty.test(prop)).map((prop) => `${prop}:${scratch.style.getPropertyValue(prop)}`).sort().join(";");
+}
+
+/** Whether two style attributes set the same colors. Most pages that animate change only a transform or a size. */
+function sameColors(a: string | null, b: string | null) {
+  const quick = (text: string | null) => (text && /url\(|["'\\]|\/\*/.test(text) ? null : (text ?? "").split(";").map((part) => part.trim()).filter((part) => colorProperty.test(part)).join(";"));
+  const first = quick(a);
+  return (first !== null && first === quick(b)) || colorDeclarations(a) === colorDeclarations(b);
 }
 
 /**
@@ -1693,6 +1745,36 @@ function withoutTransitions(task: () => void) {
   try { task(); } finally { void document.body?.offsetHeight; freezes.forEach((f) => f.remove()); }
 }
 
+/** Called before the next inline write. */
+let beforeWrite: (() => void) | null = null;
+/** Elements with a transition under way. */
+const inTransition = () => document.getAnimations().flatMap((a) => (a instanceof CSSTransition && a.effect instanceof KeyframeEffect && a.effect.target ? [a.effect.target] : []));
+const stillAttribute = "data-hexmix-still";
+const stillRule = `${["", " "].flatMap((gap) => ["", "::before", "::after"].map((layer) => `[${stillAttribute}]${gap}${freezeSelector}${layer}`)).join(",")}{transition:none!important}`;
+
+/**
+ * withoutTransitions for a check that rarely changes anything and only writes inline styles.
+ * Freezing makes the browser work out every element's style twice, so with no transition under way it
+ * waits for the first write, and with transitions only inside `within`, just that part is frozen.
+ */
+function checkWithoutTransitions(within: Element[], task: () => void) {
+  const moving = inTransition();
+  if (!moving.length) {
+    let freezes: HTMLStyleElement[] = [];
+    beforeWrite = () => { beforeWrite = null; freezes = freezeRoots(); };
+    try { task(); } finally {
+      beforeWrite = null;
+      if (freezes.length) { void document.body?.offsetHeight; freezes.forEach((f) => f.remove()); }
+    }
+    return;
+  }
+  const alone = defaults?.isConnected && moving.every((el) => within.some((box) => box.contains(el))) &&
+    within.every((box) => box.getRootNode() === document && ![box, ...Array.from(box.querySelectorAll("*"))].some(shadowOf));
+  if (!alone) return withoutTransitions(task);
+  for (const box of within) box.setAttribute(stillAttribute, "");
+  try { task(); } finally { void document.body?.offsetHeight; for (const box of within) box.removeAttribute(stillAttribute); }
+}
+
 function undo(keepReplacements: boolean) {
   endFollow();
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
@@ -1897,13 +1979,20 @@ function recheckState(event: Event) {
   if (!applied) return;
   const target = event.composedPath().find((node): node is Element => node instanceof Element && node.matches(interactive));
   if (!target) return;
-  requestAnimationFrame(() => {
-    if (!applied || !target.isConnected) return;
-    withoutTransitions(() => {
-      for (const el of [target, ...target.querySelectorAll("*")]) if (hasText(el)) fixContrast(el, originals.get(el)?.textContrast);
+  stateChanged.add(target);
+  // Moving from one button to the next changes both; they are checked together.
+  stateFrame ||= requestAnimationFrame(() => {
+    stateFrame = 0;
+    const targets = [...stateChanged].filter((el) => el.isConnected);
+    stateChanged.clear();
+    if (!applied || !targets.length) return;
+    checkWithoutTransitions(targets, () => {
+      for (const target of targets) for (const el of [target, ...target.querySelectorAll("*")]) if (hasText(el)) fixContrast(el, originals.get(el)?.textContrast);
     });
   });
 }
+const stateChanged = new Set<Element>();
+let stateFrame = 0;
 for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) addEventListener(type, recheckState, true);
 
 /** Starts over from the original page: after the user allows more sites, or when the page switches theme. */
@@ -1941,11 +2030,13 @@ function resetNow() {
   generation++;
   observer?.disconnect();
   observer = null;
+  clearInterval(ruleTimer);
   xlinkWatcher?.disconnect();
   xlinkWatched = new WeakSet();
   themeObserver?.disconnect();
   themeObserver = null;
   observed = new WeakSet();
+  watchedRoots = [];
   withoutTransitions(() => undo(false));
   stats = null;
   applied = false;
@@ -1973,6 +2064,15 @@ function forgetLater() {
   }, 5000);
 }
 
+let ruleTimer = 0;
+/** The document and shadow roots being watched. */
+let watchedRoots: Root[] = [];
+/** Whether the extension made this change itself, by adding or removing its own elements. */
+function ownChange(r: MutationRecord) {
+  const own = (node: Node) => node instanceof Element && node.matches("[data-hexmix-ui], [data-hexmix-sheet]");
+  return [...r.addedNodes, ...r.removedNodes].every(own) || !!(r.target as Element).closest?.("[data-hexmix-ui]");
+}
+
 // New content from single-page apps: rewrite new rules and fix new elements, including inside new shadow roots.
 function observe() {
   if (!observer) {
@@ -1981,6 +2081,10 @@ function observe() {
     /** Shapes whose colors aren't yet fitted to what they're drawn on. */
     let roughly = new Set<Element>();
     let reclassed = false;
+    /** Set when a class changed: scripts often insert the rules for it at the same time. */
+    let styled = false;
+    /** Set when anything changed. */
+    let stirred = false;
     let timer = 0;
     const flush = async () => {
       timer = 0;
@@ -1992,7 +2096,10 @@ function observe() {
       reclassed = false;
       if (!applied) return;
       const sheets = await readableSheets();
-      withoutTransitions(() => {
+      const wanted = recheck && skippedURLs.length ? takeWanted() : [];
+      // Most changes, like a ticking clock's text or a class for a menu, leave nothing to recolor.
+      const work = elements.size || changed.size || rough.size || wanted.length || (recheck && images.drawsFromCSS()) || sheets.some((sheet) => hasNewRules(sheet, true));
+      if (work) withoutTransitions(() => {
         for (const sheet of sheets) rewriteSheet(sheet);
         for (const el of rough) for (const prop of svgProps) removeInline(el, prop);
         for (const root of elements) {
@@ -2003,7 +2110,8 @@ function observe() {
           }
         }
         for (const el of changed) if (el.isConnected) restyle(el);
-        if (recheck && skippedURLs.length) recheckSkipped();
+        // Rules skipped just now, for elements that weren't fixed yet, are looked at too.
+        readWanted(wanted.concat(recheck && skippedURLs.length ? takeWanted() : []));
         if (recheck) images.recheckContent();
       });
       endFollow();
@@ -2051,13 +2159,33 @@ function observe() {
       timer = window.setTimeout(() => rescan(), 50);
     });
     for (const el of [document.documentElement, document.body]) if (el) themeObserver.observe(el, { attributes: true });
-    observer = new MutationObserver((records) => {
+    // Rules inserted by script, and shadow roots attached to elements already on the page, change
+    // no element. A quick look finds nearly all of them; a full one finds the rest, every two seconds
+    // while the page is changing and every ten while it's still.
+    let looks = 0, undefinedCount = 0;
+    ruleTimer = window.setInterval(() => {
+      if (!applied || timer || document.hidden) return;
+      const thorough = ++looks % (stirred ? 8 : 40) === 0;
+      if (thorough) stirred = false;
+      const count = document.querySelectorAll(":not(:defined)").length, upgraded = count < undefinedCount;
+      undefinedCount = count;
+      const classed = styled;
+      styled = false;
+      if ((thorough || upgraded) && roots().some((root) => !observed.has(root))) return schedule(0);
+      watchedRoots = watchedRoots.filter((root) => root instanceof Document || root.host.isConnected);
+      if (watchedRoots.some((root) => [...root.styleSheets, ...root.adoptedStyleSheets].some((sheet) => hasNewRules(sheet, thorough || classed)))) schedule(0);
+    }, 250);
+    observer = new MutationObserver((all) => {
+      const records = all.filter((r) => r.type === "attributes" || !ownChange(r));
+      if (!records.length) return;
+      stirred = true;
       for (const r of records) {
         if (r.type !== "attributes") continue;
         const el = r.target as Element;
         if (el.closest("[data-hexmix-ui]")) continue;
         // A new class can make a skipped rule match, or give an image another CSS picture.
         if (r.attributeName === "class") {
+          styled = true;
           reclassed ||= skippedURLs.length > 0 || images.drawsFromCSS();
           continue;
         }
@@ -2067,7 +2195,7 @@ function observe() {
         }
         if (r.attributeName === "style") {
           const now = el.getAttribute("style");
-          if (now === written.get(el) || colorDeclarations(now) === colorDeclarations(r.oldValue)) continue;
+          if (now === written.get(el) || sameColors(now, r.oldValue)) continue;
         }
         restyled.add(el);
       }
@@ -2105,6 +2233,7 @@ function observeRoots() {
   for (const root of roots()) {
     if (observed.has(root)) continue;
     observed.add(root);
+    watchedRoots.push(root);
     observer!.observe(root instanceof Document ? root.documentElement : root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["style", "class", "fill", "stroke", "color", "bgcolor", ...imageAttributes.filter((a) => !a.includes(":"))] });
   }
 }
