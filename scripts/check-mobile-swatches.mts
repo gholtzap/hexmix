@@ -5,6 +5,7 @@ import {expect} from 'playwright/test';
 import {checkPage} from 'lintapple';
 import policy from '../ui-policy.json' with {type:'json'};
 import {initialPalette,defaultDarkPalette,paletteQuery,roles} from '../src/lib/palette.ts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL??'http://127.0.0.1:3381';
 const out='artifacts/mobile-swatches';await mkdir(out,{recursive:true});
 const browser=await chromium.launch(),reports=[];
@@ -26,7 +27,7 @@ try {
    await page.getByRole('button',{name:'Close color picker',exact:true}).click();
   }
   await page.getByRole('button',{name:'Text color',exact:true}).click();await page.getByRole('textbox',{name:'Hex',exact:true}).fill('243841');await page.getByRole('textbox',{name:'Hex',exact:true}).press('Enter');await page.getByRole('button',{name:'Close color picker',exact:true}).click();
-  await expect.poll(()=>new URL(page.url()).searchParams.get('colors')?.split('-')[0]).toBe('243841');
+  await expect.poll(()=>linkColors(page.url())?.split('-')[0]).toBe('243841');
   await page.mouse.move(0,0);const ui=await checkPage(page,policy);reports.push({width,theme,ui});assert.deepEqual(ui.findings,[]);
   await page.screenshot({path:`${out}/${width}-${theme}.png`});await page.close();
  }

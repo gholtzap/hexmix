@@ -2,7 +2,7 @@ import {shareCodeIn} from './shared-link.ts';
 import {parseSnapshot} from './shared-snapshot.ts';
 import {fonts,type FontName} from './fonts.ts';
 import {pagePalette} from './previews.ts';
-import {roles,paletteCSS,type Palette} from './palette.ts';
+import {readPalette,roles,paletteCSS,type Palette} from './palette.ts';
 import {readElementRoles,maxElementRolesLength,type ElementRole} from './element-roles.ts';
 
 export type Theme = {colors:Palette;fonts:{heading:FontName;body:FontName};elements:ElementRole[]};
@@ -41,7 +41,7 @@ export function parseTheme(input:string):ThemeImport {
  if(/^https?:\/\//i.test(text)){
   let url:URL;try{url=new URL(text);}catch{throw new Error(inputError);}
   const colors=url.searchParams.get('colors'),own=pagePalette(url.pathname);if(!colors&&!own)throw new Error('The link has no palette.');
-  const imported=colors?list(colors.split('-')):{colors:{...own!}};
+  const linked=readPalette(url.search);const imported=colors?linked?{colors:{...linked}}:list(colors.split('-')):{colors:{...own!}};
   const h=url.searchParams.get('heading'),b=url.searchParams.get('body'),e=url.searchParams.get('elements');
   let assignments:unknown;try{assignments=e===null?undefined:JSON.parse(e);}catch{throw new Error('The element settings are not valid.');}
   return {...imported,fonts:importFonts({heading:h||'System',body:b||'System'}),elements:elements(assignments)};

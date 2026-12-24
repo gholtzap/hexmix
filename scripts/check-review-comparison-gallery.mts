@@ -4,6 +4,7 @@ import {expectUI} from 'lintapple/playwright';
 import {checkPage} from 'lintapple';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL || 'http://127.0.0.1:3419';
 const phase=process.env.REVIEW_PHASE || 'after';
 const output='artifacts/real-reviews/comparison-gallery/'+phase;
@@ -23,8 +24,8 @@ async function check(page,audit,width,theme) {
  const href=await link.getAttribute('href');
  await link.click();await page.locator('[data-app-ready]').waitFor();
  await audit('gallery');
- assert.equal(new URL(href,base).searchParams.get('colors'),'ffffff-101820-00a896-2f4858-f9c80e');
- assert.equal(new URL(page.url()).searchParams.get('colors'),'ffffff-101820-00a896-2f4858-f9c80e');
+ assert.equal(linkColors(new URL(href,base)),'ffffff-101820-00a896-2f4858-f9c80e');
+ assert.equal(linkColors(page.url()),'ffffff-101820-00a896-2f4858-f9c80e');
 
 }
 try {

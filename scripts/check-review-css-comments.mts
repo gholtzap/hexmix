@@ -4,6 +4,7 @@ import {expectUI} from 'lintapple/playwright';
 import {checkPage} from 'lintapple';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL || 'http://127.0.0.1:3419';
 const phase=process.env.REVIEW_PHASE || 'after';
 const output='artifacts/real-reviews/css-comments/'+phase;
@@ -19,7 +20,7 @@ async function check(page,audit,width,theme) {
  await clickToolbarAction(page,'Paste palette or theme');
  await page.getByRole('status').filter({hasText:'Theme pasted.'}).waitFor();
  await audit('pasted-css');
- assert.equal(new URL(page.url()).searchParams.get('colors'),'111111-eeeeee-aabbcc-ddeeff-112233');
+ assert.equal(linkColors(page.url()),'111111-eeeeee-aabbcc-ddeeff-112233');
 
 }
 try {

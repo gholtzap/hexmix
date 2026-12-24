@@ -4,6 +4,7 @@ import {expectUI} from 'lintapple/playwright';
 import {checkPage} from 'lintapple';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {clickToolbarAction} from './lib/studio-toolbar.mts';
+import { linkColors } from './lib/link-colors.mts';
 const base=process.env.APP_URL || 'http://127.0.0.1:3419';
 const phase=process.env.REVIEW_PHASE || 'after';
 const output='artifacts/real-reviews/paste-order/'+phase;
@@ -20,10 +21,10 @@ async function check(page,audit,width,theme) {
  const paste=async text=>{await page.evaluate(text=>navigator.clipboard.writeText(text),text);await page.locator('body').evaluate(node=>{node.tabIndex=-1;node.focus();});await page.keyboard.press('ControlOrMeta+V');};
  await paste(base+'/s/'+'a'.repeat(32));await started;
  await paste('#111111 #ffffff #00a896 #b8e0d2 #f9c80e');
- await page.waitForFunction(()=>new URLSearchParams(location.search).get('colors')?.startsWith('111111'));
+ await page.waitForURL(url=>!!linkColors(url)?.startsWith('111111'));
  const received=page.waitForResponse('**/api/shares/'+'a'.repeat(32));release();await received;await page.waitForTimeout(250);
  await audit('latest-paste');
- assert.equal(new URL(page.url()).searchParams.get('colors'),'111111-ffffff-00a896-b8e0d2-f9c80e');
+ assert.equal(linkColors(page.url()),'111111-ffffff-00a896-b8e0d2-f9c80e');
 
 }
 try {

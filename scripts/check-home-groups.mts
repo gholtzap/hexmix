@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { expectUI } from 'lintapple/playwright';
 import { previewCatalog } from '../src/lib/preview-catalog.ts';
+import { linkColors } from './lib/link-colors.mts';
 
 const base = process.env.APP_URL || 'http://127.0.0.1:3000';
 const output = 'artifacts/home-groups';
@@ -32,7 +33,7 @@ try {
         for (const preview of expected) {
           const href = new URL(await region.getByRole('link', { name: preview.name, exact: true }).getAttribute('href'), base);
           assert.equal(href.pathname, preview.path);
-          assert.equal(href.searchParams.get('colors'), colors);
+          assert.equal(linkColors(href), colors);
           assert.equal(href.searchParams.get('heading'), 'Arial');
           assert.equal(href.searchParams.get('body'), 'Verdana');
         }
