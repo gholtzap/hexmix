@@ -69,6 +69,7 @@ import {
   type Role,
 } from "@/lib/palette";
 import { chosenFont, fonts, type FontName } from "@/lib/fonts";
+import { panelMotion } from "@/lib/panel-motion";
 import { isElementSelection, isElementRole, maxElementRoles, maxElementRolesLength, readElementRoles, setElementRoles, type ElementRole, type ElementSelection } from "@/lib/element-roles";
 
 const loadColorToolbar = () => import("./ColorToolbar");
@@ -743,7 +744,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         <SiteSwitcher palette={palette} heading={heading} body={body} elementRoles={elementRoles} onOpen={()=>{setPanel(null);setActiveColor(null);setPreviewPalette(null);setSelection(null);setInspecting(false);}}/>
       </div>}
       {selection && frame.current && (
-        <div className="element-panel" role="dialog" aria-label={`Colors for ${selection.label}`} style={elementPanelPosition(selection, frame.current)}>
+        <div ref={panelMotion} className="element-panel" role="dialog" aria-label={`Colors for ${selection.label}`} style={elementPanelPosition(selection, frame.current)}>
           <button type="button" className="element-swatch-field" aria-label="Use old color" disabled={!selectedRole} onClick={restoreElement}>
             <span>Old</span>
             <span className="element-swatch"><span className="element-swatch-fill" style={elementSwatchStyle(selection, selection.oldColor)} /></span>
@@ -758,11 +759,11 @@ export default function Studio({ children, preview = "/preview/index.html", defa
           </DropdownMenu>
         </div>
       )}
-      {inspecting && !selection && !showCapture && !children && <div className="inspector-hint" role="status">
+      {inspecting && !selection && !showCapture && !children && <div ref={panelMotion} className="inspector-hint" role="status">
         <span>Select any text or shape to change its color.</span>
         <IconButton className="icon-button" aria-label="Done editing" onClick={toggleInspector}><Check size={16} /></IconButton>
       </div>}
-      {roleMap && !showCapture && !children && <div className="role-map-key" role="region" aria-label="Color map">
+      {roleMap && !showCapture && !children && <div ref={panelMotion} className="role-map-key" role="region" aria-label="Color map">
         <div className="role-map-title"><span>Color map</span><IconButton className="icon-button" aria-label="Hide color map" onClick={() => setRoleMap(false)}><X size={16} /></IconButton></div>
         <div className="role-map-roles">{roles.map(role => <span key={role}><i aria-hidden="true" style={{ backgroundColor: palette[role] }} />{role[0].toUpperCase() + role.slice(1)}</span>)}</div>
         <p>Select an outline to edit.</p>
@@ -778,7 +779,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
       ) : (
         <div className="toolbar-anchor" ref={setToolbarElement}>
           {panel === "fonts" && (
-            <section className="toolbar-panel font-panel" aria-label="Fonts">
+            <section ref={panelMotion} className="toolbar-panel font-panel" aria-label="Fonts">
               <div className="panel-title">
                 <h2>Fonts</h2>
                 <IconButton
@@ -972,7 +973,7 @@ export default function Studio({ children, preview = "/preview/index.html", defa
         </div>
       ))}
       {notice && panel !== "saved" && (
-        <div className="toast" role="status">
+        <div ref={panelMotion} className="toast" role="status">
           {notice}
           {undoRemove && (notice === "Palette removed." || notice === "Your browser could not save this palette.") && <IconButton className="icon-button" aria-label="Undo palette removal" onClick={undoRemove}><Undo2 size={17}/></IconButton>}
         </div>
