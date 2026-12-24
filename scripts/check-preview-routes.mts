@@ -86,9 +86,17 @@ console.log('Browser caching rules passed.');
 const linkBrowser=await chromium.launch();
 try{
  await Promise.all(['avenlo','tervix','orvian','nuvexa'].map(async site=>{
-  const page=await linkBrowser.newPage({viewport:{width:1440,height:900}});await page.goto(`${base}/${site}`);
-  await page.locator('iframe[data-preview-ready=true]').waitFor();await page.waitForTimeout(3000);
+  const page=await linkBrowser.newPage({viewport:{width:1440,height:900}}),unused:string[]=[];
+  // Tervix's copied home page has no use for the React files of the site it came from.
+  page.on('request',request=>{if(/\/tervix\/_next\/static\/chunks\/.*\.js/.test(request.url()))unused.push(request.url());});
+  await page.goto(`${base}/${site}`);await page.locator('iframe[data-preview-ready=true]').waitFor();
   const frame=page.frames().find(item=>item.parentFrame())!;
+  if(site==='tervix'){
+   const fading=await frame.evaluate(()=>document.getAnimations().filter(animation=>animation instanceof CSSTransition&&animation.playState==='running').length);
+   if(fading)throw new Error(`tervix: ${fading} transitions were still running when the page was shown`);
+  }
+  await page.waitForTimeout(3000);
+  if(unused.length)throw new Error(`${site}: loaded ${unused.length} unused scripts`);
   const writes=await frame.evaluate(()=>new Promise<number>(done=>{let count=0;new MutationObserver(records=>{count+=records.length;}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['href']});setTimeout(()=>done(count),1000);}));
   if(writes)throw new Error(`${site}: links were rewritten ${writes} times in one second`);
  }));

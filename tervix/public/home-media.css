@@ -14,6 +14,9 @@ html:not([data-home-ready]) {
 
 html:not([data-home-ready]) body { visibility: hidden !important; }
 
+/* The editor covers the page until its colors are final, so fading to the palette would only delay it. */
+html:not([data-preview-shown]) *, html:not([data-preview-shown]) *::before, html:not([data-preview-shown]) *::after { transition: none !important; }
+
 body > a.fixed.top-0 { display: none !important; }
 body > nav.fixed.top-10 { top: 0 !important; }
 [data-home-hide] { display: none !important; }
