@@ -37,7 +37,9 @@ const config: NextConfig = {
     { source: "/assets/fonts.gstatic.com/:path*", destination: "/api/preview/nuvexa/assets/fonts.gstatic.com/:path*" },
   ],
   // These folders hold only files. Without this, a missing one opens as a sample site page that browsers would keep as the file.
-  afterFiles: [{ source: "/:folder(_astro|assets|external|fonts|layers|scenes|vendor|dashboard-previews|preview-captures|extension-demo)/:file(.*\\.[a-z0-9]+)", destination: "/api/missing-file" }],
+  // The second rule covers the same kinds of root files as the caching rules above.
+  afterFiles: ["/:folder(_astro|assets|external|fonts|layers|scenes|vendor|dashboard-previews|preview-captures|extension-demo)/:file(.*\\.[a-z0-9]+)", "/:file([^/]+\\.(?:css|js|png|svg|webp))"]
+    .map(source => ({ source, destination: "/api/missing-file" })),
   }; },
   async headers() { return [
     ...cacheHeaders,

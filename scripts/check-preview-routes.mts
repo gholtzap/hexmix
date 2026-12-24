@@ -75,7 +75,7 @@ console.log(`${actions.length} route/action groups passed.`);
 for(const [path,status,rule] of [
  ['/_astro/media-45b9c5e879e5d5.webp',200,'max-age=3600'],['/fonts/inter-latin.woff2',200,'max-age=3600'],['/dashboard-previews/workspace/assets/icons.svg',200,'max-age=3600'],
  ['/color-bridge.js',200,'max-age=0, stale-while-revalidate=600'],['/fonts/fonts.css',200,'max-age=0, stale-while-revalidate=600'],['/dashboard-previews/workspace/app.js',200,'max-age=0, stale-while-revalidate=600'],
- ['/missing.png',404,'no-store'],['/_astro/missing.webp',404,''],['/assets/missing.svg',404,''],['/dashboard-previews/workspace/assets/missing.svg',404,''],
+ ['/missing.png',404,'no-store'],['/missing.js',404,'no-store'],['/_astro/missing.webp',404,'no-store'],['/assets/missing.svg',404,'no-store'],['/vendor/missing.js',404,'no-store'],['/dashboard-previews/workspace/assets/missing.svg',404,'no-store'],
 ] as const){
  const response=await fetch(base+path);
  if(response.status!==status||!(response.headers.get('cache-control')??'').includes(rule))throw new Error(`${path}: ${response.status} ${response.headers.get('cache-control')}`);
