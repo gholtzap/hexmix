@@ -69,12 +69,15 @@ export function keepVisible(before: RGBA, after: RGBA, surface: Surface): RGBA {
  * A picture's colors, kept apart from one another: a logo's yellow lettering on a blue field
  * would vanish if the palette moved both toward one color. Where two colors that stood apart lose
  * more than half their contrast and end under 3:1, the less used one moves away from the more used
- * one, on the side it stood on, or on the other side when there's no room.
+ * one, on the side it stood on, or on the other side when there's no room. On a see-through picture
+ * it never moves to where it would vanish into the surface under it, like a logo's dark lettering
+ * made light for a header that turned dark.
  */
 const svgShapes = "path, rect, circle, ellipse, polygon, polyline, text, use";
 
-export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[]): RGBA[] {
+export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[], surface?: Surface | null): RGBA[] {
   const out = [...targets];
+  const shows = (i: number, color: RGBA) => !surface || keepVisible(colors[i], color, surface) === color;
   const order = weights.map((w, i) => [w, i]).filter(([w]) => w >= 0.02).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
   for (let k = 1; k < order.length; k++) {
     const i = order[k];
@@ -88,9 +91,13 @@ export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[]): R
       let best = out[i];
       for (const dir of [side, -side]) {
         let step = gap, found: RGBA | null = null;
-        for (; step <= 1; step += 0.05) if (contrast(hex(at(dir, step)), hex(out[j])) >= 3) { found = at(dir, step); break; }
+        for (; step <= 1; step += 0.05) {
+          const next = at(dir, step);
+          if (contrast(hex(next), hex(out[j])) >= 3 && shows(i, next)) { found = next; break; }
+        }
         if (found) { best = found; break; }
-        if (contrast(hex(at(dir, 1)), hex(out[j])) > contrast(hex(best), hex(out[j]))) best = at(dir, 1);
+        const end = at(dir, 1);
+        if (shows(i, end) && contrast(hex(end), hex(out[j])) > contrast(hex(best), hex(out[j]))) best = end;
       }
       out[i] = best;
     }
@@ -438,10 +445,11 @@ export function createImages(host: ImageHost) {
     const graphic = grays ? { ...shapes, centers: shapes.centers.map(grayOf) } : shapes;
     const mapped = host.mapColors(graphic.centers, graphic.weights);
     // Where the picture is see-through, its colors are drawn on the surface under it.
-    const targets = surface && graphic.open ? mapped.map((target, i) => keepVisible(graphic.centers[i], target, surface)) : mapped;
+    const under = graphic.open ? surface : null;
+    const targets = under ? mapped.map((target, i) => keepVisible(graphic.centers[i], target, under)) : mapped;
     const main = graphic.weights.indexOf(Math.max(...graphic.weights));
     const gray = (c: RGBA) => { const lab = toOklab(c); return Math.hypot(lab.a, lab.b) < 0.04; };
-    if (main === -1 || !gray(graphic.centers[main])) return keepApart(graphic.centers, targets, graphic.weights);
+    if (main === -1 || !gray(graphic.centers[main])) return keepApart(graphic.centers, targets, graphic.weights, under);
     const from = graphic.centers[main], to = targets[main];
     const [before, after] = [toOklab(from).L, toOklab(to).L];
     // A dark picture turned light, or a light one turned dark, turns its other grays the other way too.
@@ -454,7 +462,7 @@ export function createImages(host: ImageHost) {
       const lab = toOklab(target);
       const L = Math.min(1, Math.max(0, after + direction * (toOklab(color).L - before)));
       return fromOklab({ L, a: lab.a, b: lab.b }, target.a);
-    }), graphic.weights);
+    }), graphic.weights, under);
   }
 
   async function recolorRaster(blob: Blob, graphic: Graphic, surface?: Surface | null, gray = false) {
@@ -663,7 +671,7 @@ export function createImages(host: ImageHost) {
       const uses = (i: number) => (found[i].byPart.get(at) ?? 0) + (at === -1 ? 0 : found[i].byPart.get(-1) ?? 0);
       const here = found.flatMap((_, i) => (uses(i) ? [i] : []));
       const sum = here.reduce((n, i) => n + uses(i), 0) || 1;
-      const kept = keepApart(here.map((i) => shown[i]), here.map((i) => mapped[i]), here.map((i) => uses(i) / sum));
+      const kept = keepApart(here.map((i) => shown[i]), here.map((i) => mapped[i]), here.map((i) => uses(i) / sum), surface);
       return new Map(here.map((i, k) => [keyOf(found[i].color), surface ? keepVisible(shown[i], kept[k], surface) : kept[k]]));
     };
     const drawings = new Map<number, Map<string, RGBA>>();

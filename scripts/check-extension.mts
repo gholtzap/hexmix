@@ -56,6 +56,7 @@ main { padding: 24px; }
 <section id="gradhero" style="background:linear-gradient(#ffffff 50%, #111111 100%);height:240px;width:320px"><h2 id="gradhead" style="color:#181818;margin:0;padding:16px">Gradient headline</h2></section>
 <div id="lightbar" style="background:#f4f4f5;padding:8px;width:48px"><img id="inverted2" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f5f5f5'/%3E%3C/svg%3E" width="32" height="32" style="filter:invert(1)" alt=""></div>
 <div id="logobar" style="background:#ffffff;padding:8px;width:140px"><img id="navylogo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230D0031'/%3E%3Crect x='36' y='8' width='80' height='16' fill='%230D0031'/%3E%3C/svg%3E" width="120" height="32" alt="Logo"><svg id="navyinline" width="120" height="32" viewBox="0 0 120 32"><circle cx="16" cy="16" r="14" fill="#0D0031"/><rect x="36" y="8" width="80" height="16" fill="#0D0031"/></svg></div>
+<div id="marktile" style="background:#ffffff;padding:8px;width:160px"><img id="marklogo" src="/img/marklogo.png" width="160" height="40" alt="Logo"></div>
 <div id="palepanel" style="background:#fdf7e7;border:1px solid #f4d27b;width:300px;height:160px;padding:8px">The Overflow Blog</div>
 <img id="logogrid" src="/img/logogrid.png" width="200" height="100" alt="Partners">
 <span id="iconsheet" style="display:inline-block;width:100px;height:40px;background:url(/img/iconsheet.svg) 0 -40px"></span>
@@ -80,6 +81,7 @@ main { padding: 24px; }
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' fill='%23f5f5f7'/%3E%3C/svg%3E"><span id="onpicture" style="position:absolute;left:16px;top:24px;color:#18181b">Text on a picture</span></div>
 <div style="position:relative;width:320px;height:120px"><div id="glhero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="gl" width="320" height="120" style="display:block"></canvas></div><h3 id="onglhero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut</h3></div>
 <div style="position:relative;width:320px;height:120px"><div id="canvashero" style="background:#f5f5f5;position:absolute;inset:0"><canvas id="flatcanvas" width="320" height="120" style="display:block"></canvas><div style="position:absolute;right:8px;top:8px;padding:4px;background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))"><svg width="40" height="16"><rect id="canvaslogo" width="40" height="16" fill="#18181b"/></svg></div></div><h3 id="oncanvashero" style="position:relative;color:#18181b;margin:0;padding:16px">Your shortcut to everything</h3></div>
+<div style="position:relative;isolation:isolate;width:320px;height:84px"><span id="cardback" style="position:absolute;inset:0;z-index:-1;background:#a9ada9"></span><canvas id="cardgl" width="320" height="84" style="position:absolute;inset:0;z-index:-1"></canvas><span id="oncard" style="color:rgba(24,24,27,.8);text-shadow:0 1px 0 rgba(255,255,255,.45)">Find, validate, and fix</span></div>
 <div style="position:relative"><nav style="position:absolute;top:0;left:0;padding:8px"><a id="overphoto" href="#" style="color:#fff">Nitro</a></nav><section style="background:url(/img/photo.png?overphoto) center/cover;height:120px"></section></div>
 <div style="position:relative"><img id="photologo" alt="Brand" width="80" height="24" style="position:absolute;left:8px;top:8px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"><section style="background:url(/img/photo.png?logo) center/cover;height:80px"></section></div>
 <section style="background:url(/img/photo.png?ancestor) center/cover;padding:8px"><img id="ancestorlogo" alt="Brand" width="80" height="24" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='24'%3E%3Crect x='4' y='4' width='36' height='16' fill='%23ffffff'/%3E%3Crect x='44' y='4' width='32' height='16' fill='%231ce783'/%3E%3C/svg%3E"></section>
@@ -107,6 +109,8 @@ main { padding: 24px; }
   let frames = 0;
   const draw = () => { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(200, 0, 120, 120); gl.clearColor(0.85, 0.1, 0.2, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.SCISSOR_TEST); if (++frames < 120) requestAnimationFrame(draw); };
   draw();
+  const card = document.getElementById('cardgl').getContext('webgl');
+  card.clearColor(0.68, 0.7, 0.68, 1); card.clear(card.COLOR_BUFFER_BIT);
   const flat = document.getElementById('flatcanvas').getContext('2d');
   flat.fillStyle = '#d91a33'; flat.fillRect(200, 0, 120, 120);
 }</script>
@@ -172,6 +176,8 @@ const wordmarkPNG = png(160, 16, (x, y) => {
   const v = at < 8 ? ramp[at] : at < 14 ? 0 : ramp[21 - at];
   return [v, v, v, 255];
 });
+// A logo with a brand-colored mark and near-black lettering, see-through around both.
+const markLogoPNG = png(160, 40, (x, y) => y < 8 || y >= 32 ? [0, 0, 0, 0] : x >= 4 && x < 44 ? [101, 205, 205, 255] : x >= 60 && x < 150 && x % 10 < 3 ? [9, 15, 22, 255] : [0, 0, 0, 0]);
 const whitePNG = png(32, 32, () => [255, 255, 255, 255]);
 // Light tiles with small logos in several dark colors, each too small to count as one of the picture's colors.
 const logoMarks: [number, number, [number, number, number]][] = [[20, 20, [16, 16, 64]], [80, 20, [64, 16, 16]], [140, 20, [16, 64, 16]], [20, 70, [8, 8, 8]], [80, 70, [48, 32, 80]], [140, 70, [80, 48, 16]]];
@@ -459,6 +465,7 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
     // A site's error page served in place of a missing picture.
     if (path === '/img/missing.jpg') { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<!doctype html><title>Not found</title><p>Not found</p>'); }
     if (path === '/img/wordmark.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(wordmarkPNG); }
+    if (path === '/img/marklogo.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(markLogoPNG); }
     if (path === '/img/white.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(whitePNG); }
     if (path === '/img/ring.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(ringPNG); }
     if (path === '/img/shaded.png') { res.writeHead(200, {'content-type': 'image/png'}); return res.end(shadedPNG); }
@@ -808,6 +815,14 @@ try {
   const toHexColor = (c: {r: number; g: number; b: number}) => '#' + [c.r, c.g, c.b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
   const [greenField, greenLettering] = keepApart([rgb('#0058a3'), rgb('#ffdb00')], [rgb('#5f7d5f'), rgb('#6e8c6a')], [0.7, 0.3]).map(toHexColor);
   assert(ratio(greenField, greenLettering) >= 3 && luminance(greenLettering) > luminance(greenField), `Lettering moved to one color with its field is set apart again: ${greenLettering} on ${greenField}`);
+  // Setting a logo's lettering apart from its mark never moves it onto the color under the logo: near-black
+  // lettering made light for a tile turned dark stays light, though the mark beside it is a mid blue.
+  const darkened = {before: rgb('#f6eedb'), after: rgb('#171717')};
+  const [, tileLettering] = keepApart([rgb('#65cdcd'), rgb('#090f16')], [rgb('#5b9af1'), rgb('#e0e0e0')], [0.6, 0.4], darkened).map(toHexColor);
+  assert(ratio(tileLettering, '#171717') >= 4.5, `A logo's lettering stays visible on a tile turned dark: ${tileLettering} on #171717`);
+  await fixture.waitForFunction(() => { const el = document.getElementById('marklogo')!; el.scrollIntoView({block: 'center'}); return getComputedStyle(el).content.includes('blob:'); }, null, {timeout: 8000});
+  const markLettering = await pixelOf(fixture, '#marklogo', 61.5 / 160, 0.5), markTile = await color(fixture, '#marktile');
+  assert(ratio(markLettering, markTile) >= 4.5, `A logo's lettering stays visible beside its mark: ${markLettering} on ${markTile}`);
   // A white logo on a dark bar that the palette turns dark green has lost most of its contrast, though not all.
   const dimLogo = toHexColor(keepVisible(rgb('#ffffff'), rgb('#25382d'), {before: rgb('#07080a'), after: rgb('#07080a')}));
   assert(ratio(dimLogo, '#07080a') >= 3, `A logo that loses most of its contrast is set apart again: ${dimLogo} on #07080a`);
@@ -933,6 +948,11 @@ try {
     const onCanvas = await color(fixture, text, 'color');
     assert(ratio(onCanvas, '#f5f5f5') >= 4.5, `A headline on a canvas stays readable: ${onCanvas} on #f5f5f5 (${text})`);
   }
+  // An empty box laid under a canvas, as a card's fill is until its shader draws, is the canvas's backdrop
+  // too. The canvas keeps its colors, so the box, the text over it and the text's shadow do as well.
+  assert.equal(await color(fixture, '#cardback'), '#a9ada9', 'The box under a card’s canvas keeps its color');
+  const onCard = await fixture.locator('#oncard').evaluate(el => [getComputedStyle(el).color, getComputedStyle(el).textShadow]);
+  assert.deepEqual(onCard, ['rgba(24, 24, 27, 0.8)', 'rgba(255, 255, 255, 0.45) 0px 1px 0px'], 'Text on a card’s canvas keeps its colors');
   // A dark logo in a see-through bar over that canvas stays visible on it.
   const canvasLogo = toHex(await fixture.locator('#canvaslogo').evaluate(el => getComputedStyle(el).fill));
   assert(ratio(canvasLogo, '#f5f5f5') >= 3, `A logo over a canvas stays visible: ${canvasLogo} on #f5f5f5`);
