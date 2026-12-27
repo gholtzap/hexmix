@@ -1015,6 +1015,31 @@ try {
   await shades.nth(5).click();
   await fixture.waitForTimeout(400);
   assert(lightness(await color(fixture, '#btn')) > lightness('#7c3aed'), 'A lighter nearby shade applies');
+  // While a color is dragged, before it's let go, the hex value, the shades and the contrast follow it.
+  const hexField = editor.getByLabel('Primary hex value');
+  const readout = async () => ({hex: await hexField.inputValue(), shade: await shades.nth(3).getAttribute('aria-label'), shades: await shades.evaluateAll(list => list.map(el => getComputedStyle(el).backgroundColor)), facts: await editor.locator('.facts').innerText()});
+  const pressed = await readout();
+  for (const [name, x, y] of [['Hue', 0.35, 0.5], ['Saturation and brightness', 0.4, 0.1]] as const) {
+    const track = (await editor.getByRole('slider', {name}).boundingBox())!;
+    const start = await readout();
+    await fixture.mouse.move(track.x + track.width * 0.5, track.y + track.height * 0.5);
+    await fixture.mouse.down();
+    await fixture.mouse.move(track.x + track.width * x, track.y + track.height * y, {steps: 4});
+    await fixture.waitForTimeout(100);
+    const held = await readout();
+    assert.match(held.hex, /^#[0-9a-f]{6}$/);
+    assert.notEqual(held.hex, start.hex, `${name}: the hex value follows the drag`);
+    assert.equal(held.shade, `Current primary ${held.hex}`, `${name}: the middle shade is the dragged color`);
+    assert.notDeepEqual(held.shades, start.shades, `${name}: the shades follow the drag`);
+    assert.notEqual(held.facts, start.facts, `${name}: the contrast follows the drag`);
+    await fixture.mouse.up();
+    assert.deepEqual(await readout(), held, `${name}: letting go keeps what was shown`);
+    await fixture.waitForTimeout(400);
+    near(await color(fixture, '#btn'), held.hex, `${name}: the page shows the color in the hex field`);
+    await dock.getByRole('button', {name: 'Undo'}).click();
+    await fixture.waitForTimeout(400);
+  }
+  assert.deepEqual(await readout(), pressed, 'Undo brings back the hex value, shades and contrast');
   // Undo goes back through edits; redo returns.
   await dock.getByRole('button', {name: 'Undo'}).click();
   await fixture.waitForTimeout(400);
