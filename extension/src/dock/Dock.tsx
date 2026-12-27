@@ -786,7 +786,9 @@ function EditPanel({ role, look, locked, picks, anchor, floating, onLock, onPrev
     return () => removeEventListener("resize", place);
   }, [anchor]);
 
-  const shades = nearbyShades(value);
+  // While a color is dragged, the hex value, the shades and the contrast below follow it.
+  const drag = (next: HSV) => { setHsv(next); setDraft(hsvToHex(next)); onPreview(hsvToHex(next)); };
+  const shades = nearbyShades(live);
   const eyeDropper = (window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
 
   return (
@@ -797,8 +799,8 @@ function EditPanel({ role, look, locked, picks, anchor, floating, onLock, onPrev
           {locked ? <LockKeyhole size={14} strokeWidth={1.25} /> : <UnlockKeyhole size={14} strokeWidth={1.25} />}Lock<span className="switch" />
         </button>
       </div>
-      <Area hsv={hsv} onChange={(next) => { setHsv(next); onPreview(hsvToHex(next)); }} onDone={(next) => onCommit(hsvToHex(next))} />
-      <HueSlider hsv={hsv} onChange={(next) => { setHsv(next); onPreview(hsvToHex(next)); }} onDone={(next) => onCommit(hsvToHex(next))} />
+      <Area hsv={hsv} onChange={drag} onDone={(next) => onCommit(hsvToHex(next))} />
+      <HueSlider hsv={hsv} onChange={drag} onDone={(next) => onCommit(hsvToHex(next))} />
       <div className="erow">
         <input
           className="field mono"
@@ -820,7 +822,7 @@ function EditPanel({ role, look, locked, picks, anchor, floating, onLock, onPrev
           <button key={i} style={{ background: shade }} aria-label={i === 3 ? `Current ${labels[role].toLowerCase()} ${shade}` : `Use ${shade}`} aria-pressed={i === 3} onClick={() => onCommit(shade)} />
         ))}
       </div>
-      <Facts role={role} palette={look.palette} />
+      <Facts role={role} palette={{ ...look.palette, [role]: live }} />
     </div>
   );
 }
