@@ -1395,7 +1395,7 @@ function fixColors(el: Element) {
   keepLayerScrims(el, original);
   if (map !== mapColor) mapLayers(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
-  if (original && (parseColor(original.colors["background-color"])?.a ?? 0) > 0.5 && Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) && computed.backgroundColor !== original.colors["background-color"]) {
+  if (original && backsCanvas(el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
   }
   keepButton(el, original);
@@ -1708,7 +1708,14 @@ function scrim(el: Element, original: Original) {
 function keepsBackground(el: Element) {
   const original = originals.get(el);
   if (!original) return false;
-  return Array.from(el.querySelectorAll("canvas")).some((canvas) => canvasBox(canvas) === el) || scrim(el, original);
+  return backsCanvas(el) || scrim(el, original);
+}
+
+/** Whether a canvas fills the box, from inside it or, when the box is empty, laid over it. */
+function backsCanvas(el: Element) {
+  if ((parseColor(originals.get(el)?.colors["background-color"] ?? "")?.a ?? 0) <= 0.5) return false;
+  const canvases = (el.hasChildNodes() ? el : el.parentElement)?.querySelectorAll("canvas") ?? [];
+  return Array.from(canvases).some((canvas) => canvasBox(canvas) === el);
 }
 
 /** A see-through dark layer covering the window, like the backdrop behind a dialog. */
@@ -1733,20 +1740,37 @@ function solidPicture(picture: Element, text: Element) {
 /**
  * The box a canvas fills, when the box has its own solid background, like a hero drawn in 3D with a
  * dark color behind it while it loads. The canvas is the hero's artwork, and the box is its backdrop.
+ * So is an empty box of the same size laid under the canvas, like the fill of a card drawn by a shader.
  */
 function canvasBox(canvas: HTMLCanvasElement): Element | null {
   const inner = canvas.getBoundingClientRect();
+  const solid = (el: Element) => (parseColor(originals.get(el)?.colors["background-color"] ?? "")?.a ?? 0) > 0.5;
+  let layer: Element = canvas;
   // Wrappers the canvas fills lead to the box.
-  for (let box = visualParent(canvas); box && box !== document.body && box !== document.documentElement; box = visualParent(box)) {
+  for (let box = visualParent(canvas); box && box !== document.body && box !== document.documentElement; layer = box, box = visualParent(box)) {
+    for (let under = layer.previousElementSibling; under; under = under.previousElementSibling) {
+      if (under.hasChildNodes() || !solid(under)) continue;
+      const outer = under.getBoundingClientRect();
+      if (covers(inner, outer) && covers(outer, inner) && laidUnder(under, layer)) return under;
+    }
     // The canvas covers nearly all of the box, not just a corner of it, like a wave off to one side.
-    const outer = box.getBoundingClientRect();
-    const width = Math.min(inner.right, outer.right) - Math.max(inner.left, outer.left);
-    const height = Math.min(inner.bottom, outer.bottom) - Math.max(inner.top, outer.top);
-    if (width <= 0 || height <= 0 || width * height < outer.width * outer.height * 0.9) return null;
-    const color = parseColor(originals.get(box)?.colors["background-color"] ?? "");
-    if (color && color.a > 0.5) return box;
+    if (!covers(inner, box.getBoundingClientRect())) return null;
+    if (solid(box)) return box;
   }
   return null;
+}
+
+/** Whether one box covers nearly all of another. */
+function covers(over: DOMRect, box: DOMRect) {
+  const width = Math.min(over.right, box.right) - Math.max(over.left, box.left);
+  const height = Math.min(over.bottom, box.bottom) - Math.max(over.top, box.top);
+  return width > 0 && height > 0 && width * height >= box.width * box.height * 0.9;
+}
+
+/** Whether a box taken out of the flow is stacked under a later one beside it. */
+function laidUnder(under: Element, over: Element) {
+  const style = getComputedStyle(under);
+  return /^(absolute|fixed)$/.test(style.position) && (parseInt(style.zIndex) || 0) <= (parseInt(getComputedStyle(over).zIndex) || 0);
 }
 
 let sampler: CanvasRenderingContext2D | null = null;
@@ -1835,10 +1859,11 @@ function fixContrast(el: Element, originalContrast = 4.5) {
   // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
   const between = bg && !picture ? boxBetween(el) : null;
   if (between && bg) bg = { r: bg.r + (between.r - bg.r) * between.a, g: bg.g + (between.g - bg.g) * between.a, b: bg.b + (between.b - bg.b) * between.a, a: 1 };
-  // Pictures keep their colors, so text drawn on one keeps the color it was designed with.
+  // Pictures keep their colors, so text drawn on one keeps the color and the shadow it was designed with.
   if (!bg) {
-    const before = originals.get(el)?.colors.color;
-    if (before && hex(fg) !== hex(parseColor(before)!)) setInline(el, "color", before);
+    const before = originals.get(el)?.colors, shadow = before?.["text-shadow"];
+    if (before && hex(fg) !== hex(parseColor(before.color)!)) setInline(el, "color", before.color);
+    if (shadow && shadow !== "none" && getComputedStyle(el).textShadow !== shadow) setInline(el, "text-shadow", shadow);
     return;
   }
   const surface = hex(bg), goal = Math.min(4.5, originalContrast);
