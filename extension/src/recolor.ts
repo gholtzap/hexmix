@@ -443,9 +443,9 @@ function strip(style: CSSStyleDeclaration, box: DOMRect) {
   });
 }
 
-function effectiveBackground(el: Element | null, at?: { x: number; y: number }): RGBA | null {
+function effectiveBackground(el: Element | null, at?: { x: number; y: number }, own?: CSSStyleDeclaration): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
-    const style = getComputedStyle(node);
+    const style = node === el && own ? own : getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
     if (style.backgroundImage !== "none") {
       if (/url\(|image-set\(|element\(/.test(style.backgroundImage)) {
@@ -690,7 +690,7 @@ async function scan() {
     const text = textOf(el);
     if (text) {
       const size = parseFloat(style.fontSize);
-      const fg = parseColor(style.color), bg = effectiveBackground(el);
+      const fg = parseColor(style.color), bg = effectiveBackground(el, undefined, style);
       // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
       // element shown only through its contents has no box of its own, but its text shows.
       if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
@@ -1396,15 +1396,15 @@ function fixColors(el: Element) {
     if (colorsIn(expected).join() !== nowColors.join() || urlsIn(expected) !== urlsIn(now)) writes.push([prop, expected]);
   }
   for (const [prop, value] of writes) setInline(el, prop, value);
-  keepScrim(el, original);
-  keepLayerScrims(el, original);
+  keepScrim(el, original, computed);
+  keepLayerScrims(el, original, computed);
   if (map !== mapColor) mapLayers(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && backsCanvas(el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
   }
-  keepButton(el, original);
-  if (hasText(el)) fixContrast(el, original?.textContrast);
+  keepButton(el, original, computed);
+  if (hasText(el)) fixContrast(el, original?.textContrast, computed);
   if (hasPlaceholder(el)) fixPlaceholder(el, original?.placeholder);
 }
 
@@ -1413,12 +1413,12 @@ function fixColors(el: Element) {
  * color close to the page's, like a blue button that turns a brown almost as dark as a dark page:
  * the label stays readable, but the button itself disappears.
  */
-function keepButton(el: Element, original: Original | undefined) {
+function keepButton(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   const before = parseColor(original?.colors["background-color"] ?? "");
   if (!before || before.a < 0.99 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
   // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
   if (pictureUnder(el, true)) return;
-  const now = parseColor(getComputedStyle(el).backgroundColor);
+  const now = parseColor(computed.backgroundColor);
   const surface = surfaceColors(el);
   if (!now || !surface) return;
   const next = keepVisible(before, now, surface);
@@ -1642,10 +1642,9 @@ function layerOver(picture: Element, el: Element, rect: DOMRect) {
  * see-through dark layer over the whole window, the backdrop that dims a page behind a dialog: it
  * dims whatever colors the page has, and turned light it would wash the page out instead.
  */
-function keepScrim(el: Element, original: Original | undefined) {
+function keepScrim(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   if (!original || !scrim(el, original)) return;
   const image = original.colors["background-image"];
-  const computed = getComputedStyle(el);
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
 }
@@ -1702,9 +1701,8 @@ function layerRule(el: Element, layer: Layer | "::placeholder", body: string) {
  * A ::before or ::after scrim drawn over a picture, like the dark gradient a photo card lays over
  * its own photo under the headline, keeps its original colors as a box's own scrim does.
  */
-function keepLayerScrims(el: Element, original: Original | undefined) {
+function keepLayerScrims(el: Element, original: Original | undefined, style: CSSStyleDeclaration) {
   if (!original?.layers || layerKept.has(el)) return;
-  const style = getComputedStyle(el);
   // The box's own picture is under its layers wherever they're stacked; another picture is only under those drawn in front.
   const own = el.matches(pictureSelector) || !!coverURL(style);
   if (!own && !filled(el) && !pictureUnder(el, true)) return;
@@ -1805,9 +1803,9 @@ function laidUnder(under: Element, over: Element) {
 let sampler: CanvasRenderingContext2D | null = null;
 
 /** What text in an element is drawn on, or null on a picture that keeps its colors, or one that can't be read. */
-function textSurface(el: Element, originalContrast: number): RGBA | null {
+function textSurface(el: Element, originalContrast: number, style = getComputedStyle(el)): RGBA | null {
   const box = el.getBoundingClientRect();
-  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, style);
   const picture = bg && pictureUnder(el);
   // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
   // as text inside the box is.
@@ -1910,10 +1908,10 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
   return { r: sum.r / sum.a, g: sum.g / sum.a, b: sum.b / sum.a, a: Math.min(1, sum.a / 255 / 3) };
 }
 
-function fixContrast(el: Element, originalContrast = 4.5) {
-  const fg = parseColor(getComputedStyle(el).color);
+function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
+  const fg = parseColor(style.color);
   if (!fg) return;
-  const bg = textSurface(el, originalContrast);
+  const bg = textSurface(el, originalContrast, style);
   // Pictures keep their colors, so text drawn on one keeps the color and the shadow it was designed with.
   if (!bg) {
     const before = originals.get(el)?.colors, shadow = before?.["text-shadow"];

@@ -107,8 +107,14 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   const height = Math.min(limits.maxHeight, await page.evaluate(() => window.__score.height()));
   const shoot = async (): Promise<Bitmap> => {
     await page.evaluate(() => window.__score.still());
-    const {data} = await cdp.send('Page.captureScreenshot', {format: 'png', captureBeyondViewport: true, optimizeForSpeed: true, clip: {x: 0, y: 0, width: 1280, height, scale: 1}});
+    const {data} = await cdp.send('Page.captureScreenshot', {format: 'png', optimizeForSpeed: true});
     return decode(Buffer.from(data, 'base64'));
+  };
+  // The page is measured in a window as tall as it is, and used in an ordinary one. Changing the window
+  // makes responsive pictures load again, so each change waits for them.
+  const resize = async (tall: boolean) => {
+    await page.setViewportSize({width: 1280, height: tall ? height : 800});
+    await page.evaluate(async () => { await window.__real.idle(); await Promise.allSettled([...document.images].map((img) => img.decode())); await window.__real.idle(); });
   };
   const textless = async () => {
     await page.evaluate(() => window.__score.hideText(true));
@@ -118,6 +124,7 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   };
 
   // The page as it is: its text, its controls, and where its photos show.
+  await resize(true);
   const original = await shoot(), originalBehind = await textless();
   const texts = await page.evaluate((h) => window.__score.texts(h), height), controls = await page.evaluate((h) => window.__score.controls(h), height);
   const boxes = await page.evaluate(() => window.__score.boxes());
@@ -153,7 +160,9 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   const workBefore = await page.evaluate(() => window.__score.work());
   const shots: Shots = {original}, looks: Record<string, Look> = {}, allowed: Record<string, Uint8Array> = {};
   for (const [name, palette] of Object.entries(palettes)) {
+    await resize(false);
     await subject.apply(palette);
+    await resize(true);
     const shot = shots[name] = await shoot(), behind = await textless();
     const now = new Map((await page.evaluate((h) => window.__score.texts(h), height)).map((t) => [t.id, t]));
     const after = await page.evaluate(() => window.__score.boxes());
@@ -184,7 +193,9 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   }
   const misses = await locate(page, missed, original);
 
+  await resize(false);
   await subject.reset();
+  await resize(true);
   const restored = shots.restored = await shoot();
   let unrestored = 0;
   for (let i = 0; i < total; i++) if (differs(original, restored, i)) unrestored++;

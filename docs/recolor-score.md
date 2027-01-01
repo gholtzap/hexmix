@@ -32,7 +32,7 @@ The scorer decides this from the original page. It never asks Hexmix what it ski
 
 ## Keeping it repeatable
 
-The network is off, and the browser, window, time zone, clock and random numbers are fixed. The page's clock only moves when the scorer moves it. Every picture and font is loaded first, and animations are held still while the page is measured. To check that a site repeats exactly, score it three times:
+The network is off, and the browser, window, time zone, clock and random numbers are fixed. The page's clock only moves when the scorer moves it. Every picture and font is loaded first, and animations are held still while the page is measured. It's used in a window 800 pixels high, and measured in one as tall as the page, up to 5,000 pixels. To check that a site repeats exactly, score it three times:
 
 ```bash
 node scripts/score-recolor.mts steady --runs=3

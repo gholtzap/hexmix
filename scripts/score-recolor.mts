@@ -1,7 +1,7 @@
 // Scores the extension's recoloring on saved pages. Record them first with record-score-pages.mts.
 //   node scripts/score-recolor.mts <label> [--held] [--shots] [--engine=file] [--runs=n] [--against=label] [name ...]
 // Writes artifacts/score/<label>/results.json, which is the same, byte for byte, for the same build.
-import {access, mkdir, readFile, writeFile} from 'node:fs/promises';
+import {access, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {encode} from './lib/png.mts';
 import {scorePage, type Score} from './lib/recolor-score.mts';
@@ -66,6 +66,7 @@ await Promise.all(Array.from({length: Number(process.env.WORKERS ?? 3)}, async (
     try {
       const all: Score[] = [];
       for (let i = 0; i < runs; i++) all.push(await run(name, flags.includes('--shots') && !i));
+      await rm(`${out}/${name}-runs.json`, {force: true});
       if (new Set(all.map((score) => JSON.stringify(score))).size > 1) { unsteady.push(name); await writeFile(`${out}/${name}-runs.json`, JSON.stringify(all, null, 1)); }
       const s = all[0], earlier = before?.[name];
       if (earlier && !('error' in earlier)) s.pass.work = s.work.elements + s.work.writes <= earlier.work.elements + earlier.work.writes;

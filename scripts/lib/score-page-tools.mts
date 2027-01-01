@@ -42,8 +42,8 @@ export function watchWork() {
     this.addEventListener('load', done, {once: true}); this.addEventListener('error', done, {once: true});
     source.set!.call(this, value);
   }});
-  // A screenshot taller than the window makes the browser choose responsive pictures again, sometimes
-  // twice. One that comes back the same is no news to the page.
+  // Measuring changes the window's height, which makes the browser choose responsive pictures again. One
+  // that comes back the same is no news to the page.
   const loaded = new WeakMap<HTMLImageElement, string>();
   document.addEventListener('load', (event) => {
     const img = event.target;
@@ -187,7 +187,11 @@ export function installTools() {
   const pictograph = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
 
-  switchable(() => `${any}{caret-color:transparent!important;transition:none!important}`)(true);
+  // A change of the window's height can start the page's animations again. With no length they're at
+  // their end at once. Those that follow scrolling are left as they are.
+  for (const a of all().roots.flatMap((root) => root.getAnimations())) if (a.timeline && a.timeline !== document.timeline) nativeAttribute((a.effect as KeyframeEffect).target!, 'data-score-scrolled', '');
+  const timed = ['', '::before', '::after'].map((layer) => `*${strong}:not([data-score-scrolled])${layer}`).join(',');
+  switchable(() => `${any}{caret-color:transparent!important;transition:none!important}${timed}{animation-duration:0s!important;animation-delay:0s!important}`)(true);
   /** Ends every animation, or holds it at its start when it has no end. */
   const still = () => {
     // Ending one can start the next, as when a child follows its parent's color. One that follows
