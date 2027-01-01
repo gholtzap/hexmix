@@ -243,6 +243,18 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   return {score, shots};
 }
 
+/**
+ * Some pages change by themselves as time passes. Given what the page looks like at the end when nothing
+ * recolors it, only pixels that differ from that too were left behind by the subject.
+ */
+export function forgiveDrift({score, shots}: {score: Score; shots: Shots}, untouched: Bitmap) {
+  const {original, restored} = shots;
+  let unrestored = 0;
+  for (let i = 0; i < original.width * original.height; i++) if (differs(original, restored, i) && (untouched.data.length !== restored.data.length || differs(untouched, restored, i))) unrestored++;
+  score.damage.unrestored = unrestored;
+  score.pass.damage = !score.damage.moved && !score.damage.errors && !unrestored;
+}
+
 /** Groups the missed pixels by the element they're drawn by, largest first. */
 async function locate(page: Page, missed: Uint8Array, shot: Bitmap): Promise<Miss[]> {
   const cells = new Map<string, {pixels: number; x: number; y: number}>();

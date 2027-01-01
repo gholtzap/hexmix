@@ -61,6 +61,7 @@ const faint: Record<string, string> = {
   'Text on a faded, see-through chip': page('.bar{background:#202020;padding:24px}a{display:inline-block;padding:8px 12px;margin:4px;background:rgba(249,249,251,.816);color:#313131;opacity:.85}', '<h1>A slideshow</h1><p>Some words before the pages.</p><div class="bar"><a>2</a><a>3</a><a>4</a></div><p>Some words after the pages.</p>'),
   'A button on a dark panel with a picture': page(`.panel{width:300px;height:240px;padding:60px 20px;background:#000 url(${panel}) center/cover;color:#ffffff}.panel a{display:block;padding:10px;border-radius:20px;background:#ffffff;color:#101113}`, '<h1>A panel</h1><p>Some words before the panel.</p><div class="panel"><p>All in one place</p><a>Sign up now</a></div><p>Some words after the panel.</p>'),
   'A card with a softly shaded picture': page(`.card{width:300px;height:240px;padding:60px 20px;background:url(${card}) center/cover;color:#ffffff}`, '<h1>A card</h1><p>Some words before the card.</p><div class="card"><p>Join a public league</p></div><p>Some words after the card.</p>'),
+  'Rules that look at the style attribute': page('.badge:not([style]){display:none}.badge{padding:8px 20px;border:2px solid #b45309;background:#fef3c7;color:#92400e}:where([style*="border-top-color"]){border-top-style:solid;border-top-width:20px}.row{display:flex;gap:8px}.note{border:1px solid #b45309;padding:8px;color:#92400e;background:#fffbeb}', '<h1>A shop</h1><div class="row"><span class="badge">New</span><span class="note">Free delivery</span><span class="note" style="color:#166534">In stock</span></div><p>Some words after the row.</p>'),
   'A glow made of several gradients': page('.hero{position:relative;background:#0b2c9e;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;inset:0;background:radial-gradient(40% 54% at 56% 18%,#0061fe 0%,rgba(0,97,254,0) 64%),radial-gradient(54% 48% at 28% 86%,#0b2c9e 0%,rgba(11,44,158,0) 64%)}.hero h2{position:relative;margin:0;padding-top:60px;text-align:center}', '<h1>A page</h1><p>Some words before the hero.</p><div class="hero"><div class="glow"></div><h2>A headline on the glow</h2></div>'),
 };
 // Letters cut out of a gradient, with no color of their own, and letters in a plain color with such a gradient still under them.
@@ -88,10 +89,21 @@ const {score: sections} = await scoreSaved({...saved, html: mixed}, engine);
 assert.deepEqual(sections.pass, first.pass, `A white page with dark sections is clean: ${JSON.stringify(sections)}`);
 const {score: cut} = await scoreSaved({...saved, html: pictures}, engine);
 assert.deepEqual(cut.pass, first.pass, `Text after a picture that is cut off, or on a fade over a drawing, is clean: ${JSON.stringify(cut)}`);
-for (const [what, html] of Object.entries(faint)) {
+/** Each page is opened in a browser of its own, so a few can be checked at once. */
+async function each<T>(items: T[], check: (item: T) => Promise<void>) {
+  const waiting = [...items];
+  await Promise.all(Array.from({length: 3}, async () => { for (let item = waiting.shift(); item; item = waiting.shift()) await check(item); }));
+}
+await each(Object.entries(faint), async ([what, html]) => {
   const {score} = await scoreSaved({...saved, html}, engine);
   assert.deepEqual(score.pass, first.pass, `${what} is clean: ${JSON.stringify(score)}`);
-}
+});
+// A page that changes by itself isn't damaged by Hexmix, which still answers for what it leaves behind there.
+const ticking = {...saved, html: page('.bar{width:300px;height:40px;background:#dbeafe}', `<h1>A page that changes</h1><p>Some words on it.</p><div class="bar"></div><script>let n=0;setInterval(()=>{if(n<400)document.querySelector('.bar').style.width=300+ ++n/4+'px'},100)</script>`)};
+const [{score: changing}, {score: left}] = await Promise.all([scoreSaved(ticking, engine), scoreSaved(ticking, engine, {reset: style('h1', 'color:#c2367a!important')})]);
+assert.equal(changing.damage.unrestored, 0, `A page that changes by itself isn't damage: ${JSON.stringify(changing)}`);
+assert.equal(left.pass.damage, false, `A color left behind on a page that changes fails "damage": ${JSON.stringify(left)}`);
+console.log('A color left behind on a page that changes: caught by "damage"');
 const {score: cutOut} = await scoreSaved({...saved, html: lettered}, engine);
 assert.deepEqual(cutOut.pass, first.pass, `Letters over a gradient of their own shape are clean: ${JSON.stringify(cutOut)}`);
 const {score: under} = await scoreSaved({...saved, html: dimmed}, engine);
@@ -99,11 +111,11 @@ assert.deepEqual(under.pass, first.pass, `Text under a dialog's dark layer is cl
 const {score: pale} = await scoreSaved({...saved, html: lettered}, engine, {apply: "document.querySelector('.clear').style.setProperty('background-image', 'linear-gradient(#8887, #8887)', 'important')"});
 assert.equal(pale.pass.unreadable, false, `Pale letters drawn with a gradient fail "unreadable": ${JSON.stringify(pale)}`);
 console.log('Pale letters drawn with a gradient: caught by "unreadable"');
-for (const [what, check, spoil] of breaks) {
+await each(breaks, async ([what, check, spoil]) => {
   const {score} = await scoreSaved(saved, engine, spoil);
   assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);
   console.log(`${what}: caught by "${check}"`);
-}
+});
 const {score: busy} = await scoreSaved(saved, engine, {apply: "for (const el of document.querySelectorAll('*')) getComputedStyle(el)"});
 assert(busy.work.elements > first.work.elements, 'More work is counted');
 console.log('More work than before: counted');

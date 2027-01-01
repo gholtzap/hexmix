@@ -90,6 +90,13 @@ const inlineEdits = new Map<Element, string | null>();
 const ownInline = new Map<Element, Map<string, string>>();
 const written = new WeakMap<Element, string | null>();
 /**
+ * What the page's selectors ask of a style attribute, such as `[style]` or `[style*="display: none"]`,
+ * and each one's number. The extension writes colors there, which would change the answer.
+ */
+const styleTests = new Map<string, { id: number; op: string; value: string }>();
+const selectorEdits: { rule: CSSStyleRule; selector: string }[] = [];
+const styleMark = "data-hexmix-style";
+/**
  * What the page had under each declaration the extension wrote, by property and written value.
  * A page that copies a changed element, such as a carousel cloning its slides, copies these
  * declarations too; they are taken off the copy so it is recolored, and restored, like the page's own.
@@ -1277,12 +1284,50 @@ function setPhotos(on: boolean) {
 
 // ---------- Writing the page ----------
 
+const styleTest = /(?<!\\)\[style(?:\s*([~|^$*]?=)\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]\s]+)\s*([is])?\s*)?\]/g;
+
+/**
+ * Points a rule's questions about the style attribute at what the page itself wrote there. An element
+ * that would answer differently because of the extension carries the numbers of those its own style meets.
+ */
+function rewriteSelector(rule: CSSStyleRule) {
+  const selector = rule.selectorText;
+  if (!selector?.includes("[style")) return;
+  const next = selector.replace(styleTest, (test, op = "", quoted = "", flag = "") => {
+    if (flag === "i") return test;
+    if (!styleTests.has(test)) styleTests.set(test, { id: styleTests.size + 1, op, value: quoted.replace(/^(["'])(.*)\1$/s, "$2").replace(/\\(.)/gs, "$1") });
+    return `:is(${test}:where(:not([${styleMark}])),[${styleMark}~="${styleTests.get(test)!.id}"])`;
+  });
+  if (next === selector) return;
+  rule.selectorText = next;
+  selectorEdits.push({ rule, selector });
+}
+
+/** The numbers of the page's questions about the style attribute that a text meets. */
+function testsMet(text: string | null) {
+  const met: number[] = [];
+  if (text !== null) for (const { id, op, value } of styleTests.values()) {
+    if (!op || (op === "=" ? text === value : value && (op === "*=" ? text.includes(value) : op === "^=" ? text.startsWith(value) : op === "$=" ? text.endsWith(value)
+      : op === "~=" ? text.split(/\s+/).includes(value) : text === value || text.startsWith(`${value}-`)))) met.push(id);
+  }
+  return met.join(" ");
+}
+
+/** Marks an element the extension wrote on, where the page's rules would otherwise see a different style. */
+function markStyle(el: Element, page: string | null) {
+  if (!styleTests.size) return;
+  const met = testsMet(page);
+  if (met !== testsMet(el.getAttribute("style"))) { if (el.getAttribute(styleMark) !== met) el.setAttribute(styleMark, met); }
+  else if (el.hasAttribute(styleMark)) el.removeAttribute(styleMark);
+}
+
 /** Rewrites every declaration not yet rewritten, including rules a page inserts later (CSS-in-JS). */
 function rewriteSheet(sheet: CSSStyleSheet) {
-  const base = sheet.href ?? document.baseURI;
+  const base = sheet.href ?? document.baseURI, tests = styleTests.size;
   walkRules(sheet.cssRules, (style, rule) => {
     if (processed.has(style)) return;
     processed.add(style);
+    rewriteSelector(rule as CSSStyleRule);
     eachDeclaration(style, (prop, value) => {
       urlPending = false;
       const priority = style.getPropertyPriority(prop);
@@ -1296,6 +1341,7 @@ function rewriteSheet(sheet: CSSStyleSheet) {
       if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
     });
   });
+  if (styleTests.size > tests) for (const [el, page] of inlineEdits) markStyle(el, page);
   const rules = sheet.cssRules;
   seenRules.set(sheet, { length: rules.length, first: rules[0], last: rules[rules.length - 1] });
 }
@@ -1449,6 +1495,7 @@ function setInline(el: Element, prop: string, value: string) {
   if (!ownInline.has(el)) ownInline.set(el, new Map());
   ownInline.get(el)!.set(prop, kept);
   written.set(el, el.getAttribute("style"));
+  markStyle(el, inlineEdits.get(el) ?? null);
 }
 
 /** The page's own inline declaration of a property, as value and priority. */
@@ -1463,6 +1510,7 @@ function pageDeclaration(el: Element, prop: string) {
 /** Takes the extension's declarations off a copy of an element it changed, leaving the page's own. */
 function unclone(el: Element) {
   const text = el.getAttribute("style");
+  if (!inlineEdits.has(el)) el.removeAttribute(styleMark);
   if (inlineEdits.has(el) || !text?.includes("important")) return;
   const scratch = document.createElement("i");
   scratch.setAttribute("style", text);
@@ -1497,6 +1545,7 @@ function removeInline(el: Element, prop: string) {
   const page = scratch.style.getPropertyValue(prop);
   if (page) style.setProperty(prop, page, scratch.style.getPropertyPriority(prop));
   written.set(el, el.getAttribute("style"));
+  markStyle(el, inlineEdits.get(el) ?? null);
 }
 
 /** The color declarations of a style attribute, to tell a color change from, say, an animated transform. */
@@ -1513,6 +1562,16 @@ function sameColors(a: string | null, b: string | null) {
   return (first !== null && first === quick(b)) || colorDeclarations(a) === colorDeclarations(b);
 }
 
+/** An element's style attribute without the extension's declarations. */
+function withoutOwn(el: Element, own: Map<string, string>) {
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", el.getAttribute("style") ?? "");
+  for (const [prop, value] of own) {
+    if (scratch.style.getPropertyPriority(prop) === "important" && scratch.style.getPropertyValue(prop) === value) scratch.style.removeProperty(prop);
+  }
+  return scratch.style.length ? scratch.getAttribute("style") : null;
+}
+
 /**
  * The page changed an element's inline colors after they were recolored. Its new style becomes
  * the one to restore, and the element is recolored again from it.
@@ -1522,14 +1581,10 @@ function restyle(el: Element) {
   // The color the box had: the one written over it, since the page may already have replaced it.
   const was = own?.get("background-color") ?? getComputedStyle(el).backgroundColor;
   if (own) {
-    const scratch = document.createElement("i");
-    scratch.setAttribute("style", el.getAttribute("style") ?? "");
-    for (const [prop, value] of own) {
-      if (scratch.style.getPropertyPriority(prop) === "important" && scratch.style.getPropertyValue(prop) === value) scratch.style.removeProperty(prop);
-    }
-    const pageStyle = scratch.style.length ? scratch.getAttribute("style") : null;
+    const pageStyle = withoutOwn(el, own);
     pageStyle === null ? el.removeAttribute("style") : el.setAttribute("style", pageStyle);
     written.set(el, pageStyle);
+    el.removeAttribute(styleMark);
     ownInline.delete(el);
     inlineEdits.delete(el);
   }
@@ -2567,6 +2622,9 @@ function checkWithoutTransitions(within: Element[], task: () => void) {
 function undo(keepReplacements: boolean) {
   endFollow();
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
+  for (const { rule, selector } of selectorEdits.splice(0)) rule.selectorText = selector;
+  if (styleTests.size) for (const root of roots()) root.querySelectorAll(`[${styleMark}]`).forEach((el) => el.removeAttribute(styleMark));
+  styleTests.clear();
   for (const el of layerIds.keys()) el.removeAttribute("data-hexmix-layer");
   layerIds.clear();
   layerKept.clear();
@@ -2856,6 +2914,7 @@ function forgetLater() {
       if (el.isConnected) continue;
       value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
       written.set(el, value);
+      el.removeAttribute(styleMark);
       inlineEdits.delete(el);
       ownInline.delete(el);
     }
@@ -2995,7 +3054,13 @@ function observe() {
         }
         if (r.attributeName === "style") {
           const now = el.getAttribute("style");
-          if (now === written.get(el) || sameColors(now, r.oldValue)) continue;
+          if (now === written.get(el)) continue;
+          if (sameColors(now, r.oldValue)) {
+            // A page that hides or moves an element may have rules that look for that.
+            const own = styleTests.size ? ownInline.get(el) : null;
+            if (own) markStyle(el, withoutOwn(el, own));
+            continue;
+          }
         }
         restyled.add(el);
       }

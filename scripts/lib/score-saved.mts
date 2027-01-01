@@ -1,5 +1,5 @@
 import {chromium, type BrowserContext, type Page} from 'playwright';
-import {scorePage, type Subject} from './recolor-score.mts';
+import {forgiveDrift, scorePage, type Subject} from './recolor-score.mts';
 import {installTools, watchWork} from './score-page-tools.mts';
 import {serve, viewport, type Saved} from './score-pages.mts';
 
@@ -43,11 +43,17 @@ export async function scoreOpened(serve: (context: BrowserContext) => Promise<st
  * Opens a saved page, recolors it with a build of the extension's engine, and scores it. To check the
  * score itself, `spoil` runs code on the page once Hexmix is done, before it can put the change right.
  */
-export const scoreSaved = (saved: Saved, engine: string, spoil: {apply?: string; reset?: string} = {}) => scoreOpened(async (context) => (await serve(context, saved)).url, async ({page, settle, scroll}) => {
-  const call = (name: string, ...args: unknown[]) => page.evaluate(([name, args]) => { void window.__hexmix![name as string](...(args as unknown[])); }, [name, args] as const);
-  await page.evaluate(engine);
-  return {
-    apply: async (palette) => { await call('apply', palette, {}); await settle(); await scroll(); if (spoil.apply) await page.evaluate(spoil.apply); },
-    reset: async () => { await call('reset'); await settle(); if (spoil.reset) await page.evaluate(spoil.reset); },
-  };
-});
+export async function scoreSaved(saved: Saved, engine: string, spoil: {apply?: string; reset?: string} = {}) {
+  const open = (engine: string | null, spoil: {apply?: string; reset?: string}) => scoreOpened(async (context) => (await serve(context, saved)).url, async ({page, settle, scroll}) => {
+    const call = async (name: string, ...args: unknown[]) => { if (engine) await page.evaluate(([name, args]) => { void window.__hexmix![name as string](...(args as unknown[])); }, [name, args] as const); };
+    if (engine) await page.evaluate(engine);
+    return {
+      apply: async (palette) => { await call('apply', palette, {}); await settle(); await scroll(); if (spoil.apply) await page.evaluate(spoil.apply); },
+      reset: async () => { await call('reset'); await settle(); if (spoil.reset) await page.evaluate(spoil.reset); },
+    };
+  });
+  const result = await open(engine, spoil);
+  // Visited again without Hexmix only when something differs at the end, to see whether the page did that itself.
+  if (result.score.damage.unrestored) forgiveDrift(result, (await open(null, {})).shots.restored);
+  return result;
+}
