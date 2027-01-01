@@ -2,6 +2,7 @@
 // way at a time fails the check meant to catch it. Build the extension first.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {encode} from './lib/png.mts';
 import {scoreSaved} from './lib/score-saved.mts';
 import type {Score} from './lib/recolor-score.mts';
 
@@ -15,6 +16,12 @@ body{margin:0;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}main{pad
 <section style="position:relative;background:#ffffff;height:260px"><div style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(103% 100% at 50% 100%,#2563eb 0%,#60a5fa 20%,#dbeafe 50%,#ffffff 90%)"></div><div style="position:relative;z-index:1;padding-top:90px;text-align:center;color:#475569"><p style="margin:0">A number over a glow</p></div></section>
 <p><span class="pill">New</span></p>
 <input placeholder="Search" style="border:1px solid #71717a;background:#ffffff;padding:8px;font:inherit"><div style="position:relative;height:60px;margin-top:24px"><p style="position:absolute;margin:0;color:#18181b">Text under a panel</p><div style="position:absolute;inset:0;background:#1e3a8a;color:#ffffff"><p class="cover" style="margin:0">Text on the panel</p></div></div></main></body></html>`;
+// A tall photo ends with its section, and text comes after it. A white fade covers part of a drawing, with a heading on it.
+const drawing = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#fff"/><path d="M0 200h300M0 250h300M100 150v150M200 150v150" stroke="#2563eb" stroke-width="2"/></svg>')}`;
+const noise = `data:image/png;base64,${encode({width: 120, height: 120, data: Uint8Array.from({length: 120 * 120 * 3}, (_, i) => (i * 7919 + (i >> 3) * 104729) % 256)}).toString('base64')}`;
+const pictures = `<!doctype html><html lang="en"><head><title>Pictures</title><style>body{margin:0;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}</style></head>
+<body><section style="height:200px;overflow:hidden"><img alt="" src="${noise}" style="display:block;width:600px;height:700px"></section><section style="padding:24px"><h2>Text after a picture</h2><p style="color:#525252">And some more, in gray.</p></section>
+<div style="position:relative;width:300px;height:300px;margin:24px"><img alt="" src="${drawing}" style="position:absolute;inset:0"><div style="position:absolute;inset:0;background:linear-gradient(to top,transparent 50%,#ffffff 85%)"></div><h2 style="position:relative;margin:0;padding:12px">A heading</h2></div></body></html>`;
 // Most of this page's text is near-white, on its dark sections, but the page is a white one.
 const mixed = `<!doctype html><html lang="en"><head><title>Mixed</title><style>body{margin:0;background:#1e1919;color:#f7f5f2;font:16px/1.5 sans-serif}section{padding:32px}h2{font-size:48px;margin:0}
 .light{background:#ffffff;color:#1e1919;min-height:1400px}.out{display:inline-block;border:2px solid #1e1919;color:#1e1919;padding:12px 24px}</style></head>
@@ -39,6 +46,8 @@ assert.deepEqual(first.pass, {missed: true, unreadable: true, lost: true, offPal
 assert.deepEqual(first, second, 'The same page and build get the same score');
 const {score: sections} = await scoreSaved({...saved, html: mixed}, engine);
 assert.deepEqual(sections.pass, first.pass, `A white page with dark sections is clean: ${JSON.stringify(sections)}`);
+const {score: cut} = await scoreSaved({...saved, html: pictures}, engine);
+assert.deepEqual(cut.pass, first.pass, `Text after a picture that is cut off, or on a fade over a drawing, is clean: ${JSON.stringify(cut)}`);
 for (const [what, check, spoil] of breaks) {
   const {score} = await scoreSaved(saved, engine, spoil);
   assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);

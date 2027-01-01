@@ -61,7 +61,8 @@ let canvas: RGBA | null = null;
 /** The color behind most of the page: the root's own, or that of a wrapper covering most of it. */
 let surface: RGBA | null = null;
 /** Pictures on the page, in page coordinates, to notice text drawn over them. */
-type Placed = { el: Element; left: number; top: number; right: number; bottom: number };
+type Box = { left: number; top: number; right: number; bottom: number };
+type Placed = Box & { el: Element; shown?: Box };
 let pictures: Placed[] = [];
 /** Empty boxes that draw a gradient and lie behind or over others, like a glow along a section's edge. */
 let glows: Placed[] = [];
@@ -1079,6 +1080,11 @@ const images = createImages({
       withoutTransitions(() => {
         placePictures();
         for (const el of pageElements()) {
+          // A layer kept for the picture under it, like a white fade over a drawing, follows a picture that is recolored after all.
+          const original = originals.get(el);
+          if (original && ownInline.get(el)?.has("background-image") && scrim(el, original) && onRecolored(el)) {
+            for (const prop of ["background-color", "background-image"]) setInline(el, prop, visit(original.colors[prop], prop, mapFor(el)));
+          }
           if (!hasText(el)) continue;
           const below = pictureUnder(el);
           if (below && (changed.has(below) || [...changed].some((c) => below.contains(c)))) fixContrast(el, originals.get(el)?.textContrast);
@@ -1617,6 +1623,29 @@ function surfaceOf(el: Element): Element {
 }
 
 /**
+ * The part of a picture that shows: a tall screenshot can end with its section, and what comes after
+ * the section isn't on the picture. Worked out once for where the picture is now.
+ */
+function visiblePart(picture: Placed): Box {
+  if (picture.shown) return picture.shown;
+  const shown = { left: picture.left, top: picture.top, right: picture.right, bottom: picture.bottom };
+  let position = getComputedStyle(picture.el).position;
+  for (let box = visualParent(picture.el); box && box !== document.body && box !== document.documentElement && position !== "fixed"; box = visualParent(box)) {
+    const style = getComputedStyle(box);
+    // A box taken out of the flow is only cut by one it's placed in.
+    if (position === "absolute" && style.position === "static") continue;
+    position = style.position;
+    if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+    const edge = box.getBoundingClientRect();
+    shown.left = Math.max(shown.left, edge.left + scrollX); shown.right = Math.min(shown.right, edge.right + scrollX);
+    shown.top = Math.max(shown.top, edge.top + scrollY); shown.bottom = Math.min(shown.bottom, edge.bottom + scrollY);
+  }
+  return (picture.shown = shown);
+}
+
+const within = (box: Box, x: number, y: number) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+
+/**
  * The picture drawn above the text's surface and under the text, such as a hero photo behind a
  * headline. With `layer`, it looks under the element's own background instead, for a see-through
  * layer drawn over a picture.
@@ -1631,7 +1660,7 @@ function pictureUnder(el: Element, layer = false): Element | null {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
     if (holds(p.el, el) || holds(el, p.el) || !drawn(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
-    if (holds(below, p.el) && !(layer ? drawnOver(p.el, el) : layerOver(p.el, el, rect))) return p.el;
+    if (holds(below, p.el) && !(layer ? drawnOver(p.el, el) : layerOver(p.el, el, rect)) && within(visiblePart(p), x, y)) return p.el;
   }
   return null;
 }
@@ -1745,6 +1774,12 @@ function layerOver(picture: Element, el: Element, rect: DOMRect) {
   return false;
 }
 
+/** Whether the picture under a see-through layer is a graphic that took the palette's colors, so the layer should too. */
+function onRecolored(el: Element) {
+  const picture = pictureUnder(el, true), source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+  return !!source && !!images.drawable(source);
+}
+
 /**
  * A see-through layer over a picture, such as a dark gradient that keeps a headline readable on
  * a photo, keeps its original colors: the picture under it doesn't change either. So does a
@@ -1752,7 +1787,7 @@ function layerOver(picture: Element, el: Element, rect: DOMRect) {
  * dims whatever colors the page has, and turned light it would wash the page out instead.
  */
 function keepScrim(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
-  if (!original || !scrim(el, original)) return;
+  if (!original || !scrim(el, original) || onRecolored(el)) return;
   const image = original.colors["background-image"];
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
