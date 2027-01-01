@@ -1813,7 +1813,8 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   if (soft) {
     const [main] = [...centers].sort((a, b) => b.n - a.n);
     const near = centers.filter((c) => Math.hypot(c.lab.L - main.lab.L, c.lab.a - main.lab.a, c.lab.b - main.lab.b) < 0.13);
-    if (near.reduce((sum, c) => sum + c.n, 0) < opaque * 0.85) return null;
+    // A photo taken at night is mostly dark too, but its darkness is made of many shades, and no one of them fills it.
+    if (main.n < opaque * 0.6 || bins.size >= 250 || near.reduce((sum, c) => sum + c.n, 0) < opaque * 0.85) return null;
   }
   return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95, soft };
 }
