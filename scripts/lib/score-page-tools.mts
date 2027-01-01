@@ -150,6 +150,8 @@ export function installTools() {
 
   // Photos. A picture is a photo when its 24 commonest colors, of 32,768, leave out a tenth of it or
   // more, or, for a photo on a plain backdrop, when they leave out a quarter of what isn't backdrop.
+  // A black-and-white one has too few of those colors to tell, so its 256 grays are counted instead: it's a photo
+  // when the 24 commonest leave out half of it and its tones change gradually, where a line drawing's jump.
   // A JPEG always is. So is a picture that didn't load, where the browser draws its own icon.
   // One at least 200 pixels each way in another format made for photos is content too, like a book cover or a
   // video's thumbnail, however few its colors. An SVG drawing isn't one unless it holds a picture. What a canvas drew wasn't saved, so all of its
@@ -170,10 +172,18 @@ export function installTools() {
         const w = Math.min(200, width), h = Math.min(200, height), c = new OffscreenCanvas(w, h).getContext('2d')!;
         c.imageSmoothingEnabled = false; c.drawImage(bitmap, 0, 0, w, h);
         const data = c.getImageData(0, 0, w, h).data, bins = new Map<number, number>();
-        let solid = 0;
+        const grays = new Array<number>(256).fill(0), toneAt = (i: number) => Math.round((data[i] + data[i + 1] + data[i + 2]) / 3);
+        let solid = 0, gray = 0, pairs = 0, gradual = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 128) continue;
+          if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) <= 16) gray++;
+          grays[toneAt(i)]++;
+          if ((i / 4) % w < w - 1 && data[i + 7] >= 128) { pairs++; if (Math.abs(toneAt(i) - toneAt(i + 4)) < 24) gradual++; }
+        }
         for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 128) continue; solid++; const key = (data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | data[i + 2] >> 3; bins.set(key, (bins.get(key) ?? 0) + 1); }
         const sorted = [...bins.values()].sort((a, b) => b - a), top = sorted.slice(0, 24).reduce((sum, n) => sum + n, 0), rest = solid - (sorted[0] ?? 0);
-        return {photo: solid > 0 && (top < solid * 0.9 || rest > solid * 0.03 && solid - top > rest * 0.25), width, height};
+        const toned = gray >= solid * 0.95 && gradual >= pairs * 0.4 && grays.sort((a, b) => b - a).slice(24).reduce((sum, n) => sum + n, 0) >= solid * 0.5;
+        return {photo: solid > 0 && (toned || top < solid * 0.9 || rest > solid * 0.03 && solid - top > rest * 0.25), width, height};
       } catch { return none; }
     })()));
     return known;
@@ -207,6 +217,16 @@ export function installTools() {
 
   const shown = (el: Element, r: DOMRect, limit: number) => r.width >= 1 && r.height >= 1 && r.left + scrollX < innerWidth && r.right + scrollX > 0 && r.top + scrollY < limit && r.bottom + scrollY > 0 && el.checkVisibility({opacityProperty: true, visibilityProperty: true} as any);
   const pictograph = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+  /** Whether a solid box from elsewhere on the page, like a dialog, lies over all of an element on the first screen. What shows there isn't the element's own edge. */
+  const buried = (el: Element, r: DOMRect) => {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    for (const top of root.elementsFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)) {
+      if (top === el || el.contains(top) || top.contains(el)) return false;
+      const over = top.getBoundingClientRect();
+      if (over.left <= r.left && over.top <= r.top && over.right >= r.right && over.bottom >= r.bottom && rgba(nativeStyle(top).backgroundColor)[3] * opacity(top) >= 0.99) return true;
+    }
+    return false;
+  };
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
 
   const hittable = switchable(() => `*${strong}{pointer-events:auto!important}`);
@@ -348,7 +368,7 @@ export function installTools() {
         const edged = rgba(s.backgroundColor)[3] > 0 || s.backgroundImage !== 'none' || s.boxShadow !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat((s as any)[`border${side}Width`]) > 0 && rgba((s as any)[`border${side}Color`])[3] > 0);
         if (!edged) continue;
         const box = round(r);
-        if (seen.has(box.join())) continue;
+        if (seen.has(box.join()) || buried(el, r)) continue;
         seen.add(box.join());
         out.push({id: number(el), name: name(el), box});
       }
