@@ -1313,12 +1313,16 @@ function testsMet(text: string | null) {
   return met.join(" ");
 }
 
+function unmark(el: Element) {
+  if (el.hasAttribute(styleMark)) el.removeAttribute(styleMark);
+}
+
 /** Marks an element the extension wrote on, where the page's rules would otherwise see a different style. */
 function markStyle(el: Element, page: string | null) {
   if (!styleTests.size) return;
   const met = testsMet(page);
   if (met !== testsMet(el.getAttribute("style"))) { if (el.getAttribute(styleMark) !== met) el.setAttribute(styleMark, met); }
-  else if (el.hasAttribute(styleMark)) el.removeAttribute(styleMark);
+  else unmark(el);
 }
 
 /** Rewrites every declaration not yet rewritten, including rules a page inserts later (CSS-in-JS). */
@@ -1510,7 +1514,7 @@ function pageDeclaration(el: Element, prop: string) {
 /** Takes the extension's declarations off a copy of an element it changed, leaving the page's own. */
 function unclone(el: Element) {
   const text = el.getAttribute("style");
-  if (!inlineEdits.has(el)) el.removeAttribute(styleMark);
+  if (!inlineEdits.has(el)) unmark(el);
   if (inlineEdits.has(el) || !text?.includes("important")) return;
   const scratch = document.createElement("i");
   scratch.setAttribute("style", text);
@@ -1584,7 +1588,7 @@ function restyle(el: Element) {
     const pageStyle = withoutOwn(el, own);
     pageStyle === null ? el.removeAttribute("style") : el.setAttribute("style", pageStyle);
     written.set(el, pageStyle);
-    el.removeAttribute(styleMark);
+    unmark(el);
     ownInline.delete(el);
     inlineEdits.delete(el);
   }
@@ -1996,6 +2000,12 @@ function alphaAlong(gradient: SVGLinearGradientElement, x: number, y: number) {
   return before.a;
 }
 
+/** A glow's background down to the first picture in it, like the faint grain under a gradient. */
+function gradientsOf(image: string, { backgroundSize, backgroundAttachment }: CSSStyleDeclaration) {
+  const layers = splitLayers(image), picture = layers.findIndex((layer) => layer.includes("url("));
+  return { backgroundImage: picture > 0 ? layers.slice(0, picture).join(", ") : image, backgroundSize, backgroundAttachment } as CSSStyleDeclaration;
+}
+
 /** The glows that show between some text and the box it's on, from the lowest up. */
 function glowsUnder(el: Element, rect: DOMRect): Element[] {
   const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
@@ -2399,12 +2409,13 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   // A glow under the text shows over its box.
   if (bg && !picture && !between) for (const glow of glowsUnder(el, box)) {
     const look = getComputedStyle(glow), frame = glow.getBoundingClientRect(), faded = parseFloat(look.opacity);
-    const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(look, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
-    // One with a color of its own is all that shows there, now and before.
+    const painted = gradientsOf(look.backgroundImage, look);
+    const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(painted, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
+    // One with a color of its own is all that shows there, now and before, when everything painted on it can be read.
     const base = boxColors(glow), had = originals.get(glow)?.colors["background-image"], at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-    if (base && base.after.a * faded >= 0.99) {
+    if (base && base.after.a * faded >= 0.99 && gradientAt(painted, frame, at)) {
       bg = { ...base.after, a: 1 };
-      const lit = had && slope ? gradientAt({ backgroundImage: had, backgroundSize: look.backgroundSize, backgroundAttachment: look.backgroundAttachment } as CSSStyleDeclaration, frame, at) : null;
+      const lit = had && slope ? gradientAt(gradientsOf(had, look), frame, at) : null;
       if (slope) { slope.ends.length = 0; slope.on = lit ? over(lit, base.before) : base.before; }
     }
     if (slope) { const below = bg; slope.ends = textEnds(el).map((end, i) => shine(end, slope.ends[i] ?? below)); slope.box ??= glow; }
@@ -2988,7 +2999,7 @@ function forgetLater() {
       if (el.isConnected) continue;
       value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
       written.set(el, value);
-      el.removeAttribute(styleMark);
+      unmark(el);
       inlineEdits.delete(el);
       ownInline.delete(el);
     }
