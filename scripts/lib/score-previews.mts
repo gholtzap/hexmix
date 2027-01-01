@@ -38,8 +38,9 @@ async function choose(page: Page, preview: Preview, palette: Palette) {
 export const scorePreview = (app: string, preview: Preview) => scoreOpened(async (context) => {
   await context.route('**/*', async (route) => {
     if (new URL(route.request().url()).origin !== new URL(app).origin) return route.abort();
-    const response = await route.fetch(), type = response.headers()['content-type'] ?? '';
-    return /text\/(html|css)/.test(type) ? route.fulfill({response, body: steady(await response.text())}) : route.fulfill({response});
+    if (!['document', 'stylesheet'].includes(route.request().resourceType())) return route.continue();
+    const response = await route.fetch({maxRetries: 3});
+    return route.fulfill({response, body: steady(await response.text())});
   });
   // A preview only takes colors from the page around it. It's opened by itself here, to be measured, so this stands in for the editor.
   if (!preview.dashboard) await context.addInitScript(() => { Object.defineProperty(window, 'parent', {value: Object.assign(new MessageChannel().port1, {postMessage() {}})}); });

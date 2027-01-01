@@ -36,6 +36,8 @@ const faint: Record<string, string> = {
   'A faint ring with soft shadows': page('.card{background:#ffffff;border-radius:12px;padding:24px;width:320px;box-shadow:0 0 0 1px rgb(10 10 10 / .05),0 1px 3px 0 rgb(0 0 0 / .1),0 1px 2px -1px rgb(0 0 0 / .1)}', '<h1>Cards</h1><p>Some words before the card.</p><div class="card"><p>On the card.</p></div>'),
   'A glow made of several gradients': page('.hero{position:relative;background:#0b2c9e;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;inset:0;background:radial-gradient(40% 54% at 56% 18%,#0061fe 0%,rgba(0,97,254,0) 64%),radial-gradient(54% 48% at 28% 86%,#0b2c9e 0%,rgba(11,44,158,0) 64%)}.hero h2{position:relative;margin:0;padding-top:60px;text-align:center}', '<h1>A page</h1><p>Some words before the hero.</p><div class="hero"><div class="glow"></div><h2>A headline on the glow</h2></div>'),
 };
+// Letters cut out of a gradient, with no color of their own, and letters in a plain color with such a gradient still under them.
+const lettered = page('.big{font-size:48px;line-height:1.2;background:linear-gradient(90deg,#1d4ed8,#7e22ce);background-clip:text;-webkit-background-clip:text}.clear{color:transparent}', '<h1>Words</h1><p>Some words before the big ones.</p><div><span class="big clear">Drawn with a gradient</span></div><div><span class="big">In a plain color over one</span></div>');
 const saved = {url: 'https://score.test/', html, files: {}}, engine = await readFile('extension/dist/recolor.js', 'utf8');
 
 const style = (selector: string, css: string) => `{const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(`html:not(#own) body ${selector}{${css}}`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];}`;
@@ -61,6 +63,11 @@ for (const [what, html] of Object.entries(faint)) {
   const {score} = await scoreSaved({...saved, html}, engine);
   assert.deepEqual(score.pass, first.pass, `${what} is clean: ${JSON.stringify(score)}`);
 }
+const {score: cutOut} = await scoreSaved({...saved, html: lettered}, engine);
+assert.deepEqual(cutOut.pass, first.pass, `Letters over a gradient of their own shape are clean: ${JSON.stringify(cutOut)}`);
+const {score: pale} = await scoreSaved({...saved, html: lettered}, engine, {apply: "document.querySelector('.clear').style.setProperty('background-image', 'linear-gradient(#8887, #8887)', 'important')"});
+assert.equal(pale.pass.unreadable, false, `Pale letters drawn with a gradient fail "unreadable": ${JSON.stringify(pale)}`);
+console.log('Pale letters drawn with a gradient: caught by "unreadable"');
 for (const [what, check, spoil] of breaks) {
   const {score} = await scoreSaved(saved, engine, spoil);
   assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);

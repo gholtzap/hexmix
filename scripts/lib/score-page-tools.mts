@@ -48,6 +48,7 @@ export function watchWork() {
   document.addEventListener('load', (event) => {
     const img = event.target;
     if (!(img instanceof HTMLImageElement)) return;
+    pictures.delete(img);
     if (loaded.get(img) === img.currentSrc) event.stopImmediatePropagation(); else loaded.set(img, img.currentSrc);
   }, true);
   const loading = () => pictures.size + Array.from(document.images).filter((img) => !img.complete).length;
@@ -129,14 +130,18 @@ export function installTools() {
     };
   };
   const strong = ':not(#a#b#c#d)';
+  // An inline !important color or gradient outweighs any rule, so the gradient is given no size instead.
+  const vanish = 'background-size:0 0!important;background-repeat:no-repeat!important;background-color:transparent!important';
   const any = [`*${strong}`, `*${strong}::before`, `*${strong}::after`, `*${strong}::marker`, `*${strong}::placeholder`].join(',');
   const hide = switchable(() => `${any}{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important;text-emphasis-style:none!important}
-    text${strong},text *${strong}{fill-opacity:0!important;stroke-opacity:0!important}`);
+    text${strong},text *${strong}{fill-opacity:0!important;stroke-opacity:0!important}
+    [data-score-lettered]${strong}{${vanish}}`);
 
   // Hides the text of some elements and not of those inside them, which would otherwise take the color on.
-  const unseen = '[data-score-unseen]';
+  const unseen = '[data-score-unseen]', lettered = '[data-score-lettered]';
   const hideMarked = switchable(() => `${unseen}${strong}>*{-webkit-text-fill-color:currentcolor!important}
-    ${unseen}${strong}${strong},${unseen}${strong}${strong}::placeholder{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important}`);
+    ${unseen}${strong}${strong},${unseen}${strong}${strong}::placeholder{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important}
+    ${unseen}${lettered}${strong},${lettered}${strong}:has(${unseen}){${vanish}}`);
   let marked: Element[] = [];
 
   // Photos. A picture is a photo when its 24 commonest colors, of 32,768, leave out a tenth of it or
@@ -196,6 +201,9 @@ export function installTools() {
   const shown = (el: Element, r: DOMRect, limit: number) => r.width >= 1 && r.height >= 1 && r.left + scrollX < innerWidth && r.right + scrollX > 0 && r.top + scrollY < limit && r.bottom + scrollY > 0 && el.checkVisibility({opacityProperty: true, visibilityProperty: true} as any);
   const pictograph = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
+
+  // A background cut to the shape of the letters is part of the text, and is hidden with it.
+  for (const el of all().found) if (/^text(, text)*$/.test(nativeStyle(el).backgroundClip)) nativeAttribute(el, 'data-score-lettered', '');
 
   // A change of the window's height can start the page's animations again. With no length they're at
   // their end at once. Those that follow scrolling are left as they are.
