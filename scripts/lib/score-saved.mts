@@ -1,24 +1,23 @@
-import {chromium} from 'playwright';
-import {scorePage} from './recolor-score.mts';
+import {chromium, type BrowserContext, type Page} from 'playwright';
+import {scorePage, type Subject} from './recolor-score.mts';
 import {installTools, watchWork} from './score-page-tools.mts';
 import {serve, viewport, type Saved} from './score-pages.mts';
 
 // The CPU draws everything, in one color space, so a screenshot doesn't depend on the computer's screen or graphics.
 const launch = () => chromium.launch({args: ['--disable-gpu', '--force-color-profile=srgb', '--disable-lcd-text', '--font-render-hinting=none', '--disable-partial-raster', '--disable-skia-runtime-opts', '--disable-checker-imaging', '--disable-threaded-animation', '--disable-threaded-scrolling', '--disable-image-animation-resync', '--run-all-compositor-stages-before-draw', '--blink-settings=imageAnimationPolicy=2']});
 
-/**
- * Opens a saved page, recolors it with a build of the extension's engine, and scores it. To check the
- * score itself, `spoil` runs code on the page once Hexmix is done, before it can put the change right.
- */
-export async function scoreSaved(saved: Saved, engine: string, spoil: {apply?: string; reset?: string} = {}) {
+type Opened = {page: Page; settle: () => Promise<void>; scroll: () => Promise<void>};
+
+/** Opens a page where time, chance and pictures are the same on every visit, and scores what `subject` does to it. */
+export async function scoreOpened(serve: (context: BrowserContext) => Promise<string>, subject: (opened: Opened) => Promise<Subject>) {
   const browser = await launch();
   try {
     const context = await browser.newContext({viewport, bypassCSP: true, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC', deviceScaleFactor: 1});
-    const served = await serve(context, saved), page = await context.newPage(), errors: string[] = [];
+    const url = await serve(context), page = await context.newPage(), errors: string[] = [];
     await page.addInitScript(watchWork);
     await page.clock.install({time: new Date('2026-01-01T12:00:00Z')});
     await page.addInitScript(() => { let seed = 1; Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; }; });
-    await page.goto(served.url, {waitUntil: 'load', timeout: 60_000});
+    await page.goto(url, {waitUntil: 'load', timeout: 60_000});
     await page.clock.pauseAt(new Date('2026-01-01T12:10:00Z'));
     /** Lets time pass on the page, a little at a time, until nothing changes it any more. */
     const settle = () => page.evaluate(() => window.__real.settle());
@@ -36,11 +35,19 @@ export async function scoreSaved(saved: Saved, engine: string, spoil: {apply?: s
     await scroll();
     await page.evaluate(`window.__name ??= (f) => f; window.__score = (${installTools})()`);
     page.on('pageerror', (error) => errors.push(error.message));
-    const call = (name: string, ...args: unknown[]) => page.evaluate(([name, args]) => { void window.__hexmix![name as string](...(args as unknown[])); }, [name, args] as const);
-    await page.evaluate(engine);
-    return await scorePage(page, await context.newCDPSession(page), {
-      apply: async (palette) => { await call('apply', palette, {}); await settle(); await scroll(); if (spoil.apply) await page.evaluate(spoil.apply); },
-      reset: async () => { await call('reset'); await settle(); if (spoil.reset) await page.evaluate(spoil.reset); },
-    }, errors);
+    return await scorePage(page, await context.newCDPSession(page), await subject({page, settle, scroll}), errors);
   } finally { await browser.close(); }
 }
+
+/**
+ * Opens a saved page, recolors it with a build of the extension's engine, and scores it. To check the
+ * score itself, `spoil` runs code on the page once Hexmix is done, before it can put the change right.
+ */
+export const scoreSaved = (saved: Saved, engine: string, spoil: {apply?: string; reset?: string} = {}) => scoreOpened(async (context) => (await serve(context, saved)).url, async ({page, settle, scroll}) => {
+  const call = (name: string, ...args: unknown[]) => page.evaluate(([name, args]) => { void window.__hexmix![name as string](...(args as unknown[])); }, [name, args] as const);
+  await page.evaluate(engine);
+  return {
+    apply: async (palette) => { await call('apply', palette, {}); await settle(); await scroll(); if (spoil.apply) await page.evaluate(spoil.apply); },
+    reset: async () => { await call('reset'); await settle(); if (spoil.reset) await page.evaluate(spoil.reset); },
+  };
+});
