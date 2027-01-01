@@ -477,6 +477,9 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }, 
 /** A surface's color under see-through ones, listed from the top down. */
 const tinted = (surface: RGBA, tints: RGBA[]) => tints.reduceRight((below, tint) => over(tint, below), surface);
 
+/** Whether a box's background only shows inside its letters, as in gradient text. It's part of the text then, not what the text is on. */
+const lettered = (style: CSSStyleDeclaration) => /^text(, text)*$/.test(style.backgroundClip);
+
 function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: number }, own?: CSSStyleDeclaration, slope?: Slope): RGBA | null {
   let fade = 1;
   for (let node = el; node; node = visualParent(node)) {
@@ -487,6 +490,7 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
     const style = node === el && own ? own : getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
     fade *= parseFloat(style.opacity);
+    if (lettered(style)) continue;
     if (style.backgroundImage !== "none") {
       if (/url\(|image-set\(|element\(/.test(style.backgroundImage)) {
         // A picture filling the box, like a hero photo, is the surface. A smaller one, like an
@@ -2206,6 +2210,7 @@ function fixContrast(el: Element, originalContrast = 4.5, style = getComputedSty
     return;
   }
   const before = originals.get(el), ink = before && parseColor(before.colors.color), on = before?.on && parseColor(before.on);
+  if (parseColor(style.webkitTextFillColor)?.a === 0) return fixLetters(el, bg, on);
   const faded = slope.fade < 0.95 && slope.fade > 0.2 && ink && on ? Math.min(4.5, seenContrast(ink, on, slope.fade)) : 0;
   const goal = Math.min(4.5, originalContrast), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal, slope.fade, faded);
   if (!next) return;
@@ -2219,6 +2224,28 @@ function fixContrast(el: Element, originalContrast = 4.5, style = getComputedSty
     if (!now) break;
     surfaces.splice(0, surfaces.length, now, ...slope.ends);
   }
+}
+
+/** Letters with no color of their own, drawn by a gradient cut to their shape: each of its colors stays as readable as it was, up to the same goal as text. */
+function fixLetters(el: Element, surface: RGBA, on?: RGBA | null | "") {
+  let box: Element | null = el;
+  while (box && !lettered(getComputedStyle(box))) box = visualParent(box);
+  const before = box && originals.get(box)?.colors["background-image"];
+  if (!box || !on || !before || !before.includes("gradient(") || before.includes("url(")) return;
+  const goals: number[] = [];
+  visit(before, "x", (color) => (goals.push(Math.min(4.5, contrast(hex(over(color, on)), hex(on)))), null));
+  const now = getComputedStyle(box).backgroundImage, under = hex(surface);
+  let at = 0;
+  const next = visit(now, "x", (color) => {
+    const goal = goals[at++] ?? 1;
+    if (contrast(hex(over(color, surface)), under) >= goal - 0.05) return null;
+    for (let t = 0.05; t <= 1; t += 0.05) for (const value of [0, 255]) {
+      const moved = mix(color, { r: value, g: value, b: value, a: 1 }, t, color.a);
+      if (contrast(hex(over(moved, surface)), under) >= goal) return moved;
+    }
+    return null;
+  });
+  if (next !== now) setInline(box, "background-image", next);
 }
 
 /** Moves a gradient's colors away from the text on it, as little as it takes, where no one color of text can be read all along it. */
