@@ -44,6 +44,7 @@ The scorer decides this from the original page. It never asks Hexmix what it ski
 - Pictures that didn't load. The browser draws its own icon there.
 - Emoji, and text, logos and icons drawn on a photo.
 - Black or white text, where neither the palette's text color nor its background color can be read.
+- Pixels the page changes by itself. When something differs after closing Hexmix, the page is visited again without it, and only what differs from that visit too is counted.
 
 ## Keeping it repeatable
 

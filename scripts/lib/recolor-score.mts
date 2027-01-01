@@ -75,7 +75,7 @@ function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil,
     const under = seen(behind, i), surface = light(under[0], under[1], under[2]);
     // Letters filled with a picture or gradient have no color of their own; the painted one stands for it. Their
     // soft edges are part background, so the clearest pixel nearby is the letter's.
-    if (a < 0.02) {
+    if (a < 0.02 || on === 'drawn') {
       let most = 1;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = i + dy * painted.width + dx; if (j >= 0 && j < painted.width * painted.height) { const [x, y, z] = seen(painted, j); most = Math.max(most, ratio(light(x, y, z), surface)); } }
       return most;
@@ -241,6 +241,18 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   const overlay = shots.missed = {...shots.dark, data: shots.dark.data.slice()};
   for (let i = 0; i < total; i++) { const k = i * 3; if (missed[i]) { overlay.data[k] = 255; overlay.data[k + 1] = 0; overlay.data[k + 2] = 255; } else if (excluded[i]) for (let c = 0; c < 3; c++) overlay.data[k + c] = 128 + (overlay.data[k + c] >> 2); }
   return {score, shots};
+}
+
+/**
+ * Some pages change by themselves as time passes. Given what the page looks like at the end when nothing
+ * recolors it, only pixels that differ from that too were left behind by the subject.
+ */
+export function forgiveDrift({score, shots}: {score: Score; shots: Shots}, untouched: Bitmap) {
+  const {original, restored} = shots;
+  let unrestored = 0;
+  for (let i = 0; i < original.width * original.height; i++) if (differs(original, restored, i) && (untouched.data.length !== restored.data.length || differs(untouched, restored, i))) unrestored++;
+  score.damage.unrestored = unrestored;
+  score.pass.damage = !score.damage.moved && !score.damage.errors && !unrestored;
 }
 
 /** Groups the missed pixels by the element they're drawn by, largest first. */

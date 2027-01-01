@@ -5,7 +5,7 @@
 import { contrast, foregroundForSurface } from "../../browser/public/palette-contrast.ts";
 import type { Palette, Role } from "../../src/lib/palette.ts";
 import { setFonts } from "./page-fonts.ts";
-import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
+import { format, fromOklab, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
 import { createImages, imageAttributes, keepVisible, type Surface } from "./images.ts";
 
 type Overrides = Record<string, Role>;
@@ -89,6 +89,13 @@ const inlineEdits = new Map<Element, string | null>();
 /** The inline declarations the extension wrote on each element, and the style attribute after its last write. */
 const ownInline = new Map<Element, Map<string, string>>();
 const written = new WeakMap<Element, string | null>();
+/**
+ * What the page's selectors ask of a style attribute, such as `[style]` or `[style*="display: none"]`,
+ * and each one's number. The extension writes colors there, which would change the answer.
+ */
+const styleTests = new Map<string, { id: number; op: string; value: string }>();
+const selectorEdits: { rule: CSSStyleRule; selector: string }[] = [];
+const styleMark = "data-hexmix-style";
 /**
  * What the page had under each declaration the extension wrote, by property and written value.
  * A page that copies a changed element, such as a carousel cloning its slides, copies these
@@ -1277,12 +1284,54 @@ function setPhotos(on: boolean) {
 
 // ---------- Writing the page ----------
 
+const styleTest = /(?<!\\)\[style(?:\s*([~|^$*]?=)\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]\s]+)\s*([is])?\s*)?\]/g;
+
+/**
+ * Points a rule's questions about the style attribute at what the page itself wrote there. An element
+ * that would answer differently because of the extension carries the numbers of those its own style meets.
+ */
+function rewriteSelector(rule: CSSStyleRule) {
+  const selector = rule.selectorText;
+  if (!selector?.includes("[style")) return;
+  const next = selector.replace(styleTest, (test, op = "", quoted = "", flag = "") => {
+    if (flag === "i") return test;
+    if (!styleTests.has(test)) styleTests.set(test, { id: styleTests.size + 1, op, value: quoted.replace(/^(["'])(.*)\1$/s, "$2").replace(/\\(.)/gs, "$1") });
+    return `:is(${test}:where(:not([${styleMark}])),[${styleMark}~="${styleTests.get(test)!.id}"])`;
+  });
+  if (next === selector) return;
+  rule.selectorText = next;
+  selectorEdits.push({ rule, selector });
+}
+
+/** The numbers of the page's questions about the style attribute that a text meets. */
+function testsMet(text: string | null) {
+  const met: number[] = [];
+  if (text !== null) for (const { id, op, value } of styleTests.values()) {
+    if (!op || (op === "=" ? text === value : value && (op === "*=" ? text.includes(value) : op === "^=" ? text.startsWith(value) : op === "$=" ? text.endsWith(value)
+      : op === "~=" ? text.split(/\s+/).includes(value) : text === value || text.startsWith(`${value}-`)))) met.push(id);
+  }
+  return met.join(" ");
+}
+
+function unmark(el: Element) {
+  if (el.hasAttribute(styleMark)) el.removeAttribute(styleMark);
+}
+
+/** Marks an element the extension wrote on, where the page's rules would otherwise see a different style. */
+function markStyle(el: Element, page: string | null) {
+  if (!styleTests.size) return;
+  const met = testsMet(page);
+  if (met !== testsMet(el.getAttribute("style"))) { if (el.getAttribute(styleMark) !== met) el.setAttribute(styleMark, met); }
+  else unmark(el);
+}
+
 /** Rewrites every declaration not yet rewritten, including rules a page inserts later (CSS-in-JS). */
 function rewriteSheet(sheet: CSSStyleSheet) {
-  const base = sheet.href ?? document.baseURI;
+  const base = sheet.href ?? document.baseURI, tests = styleTests.size;
   walkRules(sheet.cssRules, (style, rule) => {
     if (processed.has(style)) return;
     processed.add(style);
+    rewriteSelector(rule as CSSStyleRule);
     eachDeclaration(style, (prop, value) => {
       urlPending = false;
       const priority = style.getPropertyPriority(prop);
@@ -1296,6 +1345,7 @@ function rewriteSheet(sheet: CSSStyleSheet) {
       if (prop.startsWith("--")) variableEdits.push({ selector: (rule as CSSStyleRule).selectorText ?? ":root", prop, value: next });
     });
   });
+  if (styleTests.size > tests) for (const [el, page] of inlineEdits) markStyle(el, page);
   const rules = sheet.cssRules;
   seenRules.set(sheet, { length: rules.length, first: rules[0], last: rules[rules.length - 1] });
 }
@@ -1449,6 +1499,7 @@ function setInline(el: Element, prop: string, value: string) {
   if (!ownInline.has(el)) ownInline.set(el, new Map());
   ownInline.get(el)!.set(prop, kept);
   written.set(el, el.getAttribute("style"));
+  markStyle(el, inlineEdits.get(el) ?? null);
 }
 
 /** The page's own inline declaration of a property, as value and priority. */
@@ -1463,6 +1514,7 @@ function pageDeclaration(el: Element, prop: string) {
 /** Takes the extension's declarations off a copy of an element it changed, leaving the page's own. */
 function unclone(el: Element) {
   const text = el.getAttribute("style");
+  if (!inlineEdits.has(el)) unmark(el);
   if (inlineEdits.has(el) || !text?.includes("important")) return;
   const scratch = document.createElement("i");
   scratch.setAttribute("style", text);
@@ -1497,6 +1549,7 @@ function removeInline(el: Element, prop: string) {
   const page = scratch.style.getPropertyValue(prop);
   if (page) style.setProperty(prop, page, scratch.style.getPropertyPriority(prop));
   written.set(el, el.getAttribute("style"));
+  markStyle(el, inlineEdits.get(el) ?? null);
 }
 
 /** The color declarations of a style attribute, to tell a color change from, say, an animated transform. */
@@ -1513,6 +1566,16 @@ function sameColors(a: string | null, b: string | null) {
   return (first !== null && first === quick(b)) || colorDeclarations(a) === colorDeclarations(b);
 }
 
+/** An element's style attribute without the extension's declarations. */
+function withoutOwn(el: Element, own: Map<string, string>) {
+  const scratch = document.createElement("i");
+  scratch.setAttribute("style", el.getAttribute("style") ?? "");
+  for (const [prop, value] of own) {
+    if (scratch.style.getPropertyPriority(prop) === "important" && scratch.style.getPropertyValue(prop) === value) scratch.style.removeProperty(prop);
+  }
+  return scratch.style.length ? scratch.getAttribute("style") : null;
+}
+
 /**
  * The page changed an element's inline colors after they were recolored. Its new style becomes
  * the one to restore, and the element is recolored again from it.
@@ -1522,14 +1585,10 @@ function restyle(el: Element) {
   // The color the box had: the one written over it, since the page may already have replaced it.
   const was = own?.get("background-color") ?? getComputedStyle(el).backgroundColor;
   if (own) {
-    const scratch = document.createElement("i");
-    scratch.setAttribute("style", el.getAttribute("style") ?? "");
-    for (const [prop, value] of own) {
-      if (scratch.style.getPropertyPriority(prop) === "important" && scratch.style.getPropertyValue(prop) === value) scratch.style.removeProperty(prop);
-    }
-    const pageStyle = scratch.style.length ? scratch.getAttribute("style") : null;
+    const pageStyle = withoutOwn(el, own);
     pageStyle === null ? el.removeAttribute("style") : el.setAttribute("style", pageStyle);
     written.set(el, pageStyle);
+    unmark(el);
     ownInline.delete(el);
     inlineEdits.delete(el);
   }
@@ -1668,17 +1727,57 @@ function fixColors(el: Element): string | undefined {
  * the label stays readable, but the button itself disappears.
  */
 function keepButton(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
-  const before = parseColor(original?.colors["background-color"] ?? "");
-  if (!before || before.a < 0.05 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
+  if (!original) return;
+  const button = el.matches(interactive);
+  if (!button && !isCard(el, computed)) return;
+  const image = original.colors["background-image"], drawn = image !== "none";
+  if (drawn && (!/gradient\(/.test(image) || image.includes("url("))) return;
+  const before = drawn ? blendOf(image) : parseColor(original.colors["background-color"] ?? "");
+  if (!before || before.a < (drawn ? 0.99 : 0.05)) return;
   // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
   if (pictureUnder(el, true)) return;
-  const now = parseColor(computed.backgroundColor);
+  const now = drawn ? blendOf(computed.backgroundImage) : parseColor(computed.backgroundColor);
   const surface = surfaceColors(el);
   if (!now || !surface) return;
-  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepVisible(before, now, surface);
+  if (!button && before.a < 0.99) return;
+  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepSoftEdge(before, button ? keepVisible(before, now, surface) : now, surface);
   if (hex(next) === hex(now) && next.a === now.a) return;
+  if (drawn) {
+    const step = toOklab(next).L - toOklab(now).L;
+    setInline(el, "background-image", visit(computed.backgroundImage, "scrim", (color) => { const lab = toOklab(color); return fromOklab({ ...lab, L: Math.min(1, Math.max(0, lab.L + step)) }, color.a); }));
+    return;
+  }
   nudged.set(hex(next), hex(before));
   setInline(el, "background-color", format(next));
+}
+
+/** Whether only its own color sets a box apart: one of a card's size, narrower than the page, with no border or shadow. */
+function isCard(el: Element, computed: CSSStyleDeclaration) {
+  if (computed.backgroundImage === "none" && !(parseColor(computed.backgroundColor)?.a ?? 0)) return false;
+  if (computed.boxShadow !== "none" || ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(computed.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0)) return false;
+  const { width, height } = el.getBoundingClientRect();
+  return width >= 80 && height >= 40 && width <= innerWidth * 0.95;
+}
+
+/** The average of a gradient's colors, which are solid only when it is. */
+function blendOf(image: string): RGBA | null {
+  const colors: RGBA[] = [];
+  visit(image, "scrim", (color) => (colors.push(color), null));
+  if (!colors.length) return null;
+  const mean = (channel: "r" | "g" | "b") => colors.reduce((sum, color) => sum + color[channel], 0) / colors.length;
+  return { r: mean("r"), g: mean("g"), b: mean("b"), a: Math.min(...colors.map((color) => color.a)) };
+}
+
+/** A button that stood out only a little, like a yellow one on white, keeps that little: lighter or darker than what it's on, as it was. */
+function keepSoftEdge(before: RGBA, now: RGBA, surface: Surface): RGBA {
+  const was = Math.min(1.5, contrast(hex(before), hex(surface.before)));
+  if (was < 1.2 || contrast(hex(now), hex(surface.after)) >= Math.max(1.2, 1 + (was - 1) * 0.6)) return now;
+  const lab = toOklab(now), side = toOklab(before).L >= toOklab(surface.before).L ? 1 : -1;
+  for (const way of [side, -side]) for (let L = lab.L; L >= 0 && L <= 1; L += way * 0.01) {
+    const next = fromOklab({ ...lab, L }, now.a);
+    if (contrast(hex(next), hex(surface.after)) >= was) return next;
+  }
+  return now;
 }
 
 /** A see-through fill, like a pale tag's, made more solid where it would no longer stand out as it did. */
@@ -1901,6 +2000,12 @@ function alphaAlong(gradient: SVGLinearGradientElement, x: number, y: number) {
   return before.a;
 }
 
+/** A glow's background down to the first picture in it, like the faint grain under a gradient. */
+function gradientsOf(image: string, { backgroundSize, backgroundAttachment }: CSSStyleDeclaration) {
+  const layers = splitLayers(image), picture = layers.findIndex((layer) => layer.includes("url("));
+  return { backgroundImage: picture > 0 ? layers.slice(0, picture).join(", ") : image, backgroundSize, backgroundAttachment } as CSSStyleDeclaration;
+}
+
 /** The glows that show between some text and the box it's on, from the lowest up. */
 function glowsUnder(el: Element, rect: DOMRect): Element[] {
   const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
@@ -1929,11 +2034,13 @@ function boxBetween(el: Element): Surface | null {
     if (!under || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
     if (holds(node, el) || node.matches(pictureSelector)) break;
+    // A box with glows painted on it is more than its color.
+    if (glows.some((glow) => glow.el === node)) continue;
     const colors = boxColors(node);
     if (colors) return underTints(el, node, colors);
   }
   const slab = slabUnder(el, rect);
-  return slab && underTints(el, slab, boxColors(slab)!);
+  return slab && !glows.some((glow) => glow.el === slab) ? underTints(el, slab, boxColors(slab)!) : null;
 }
 
 /** A box's own background, as the page had it and with the palette, when it's solid and shows. It may not be recolored yet, so its color is worked out from the page's own. */
@@ -2054,9 +2161,20 @@ function onRecolored(el: Element) {
  */
 function keepScrim(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   if (!original || !scrim(el, original) || onRecolored(el)) return;
-  const image = original.colors["background-image"];
+  const image = solidEnd(original.colors["background-image"]);
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
+}
+
+/**
+ * A dark fade over a picture that ends in a solid color hides the picture there, so what shows is the
+ * page's own black. It takes the palette's darkest shade, and stays as dark as the text on it needs.
+ */
+function solidEnd(image: string) {
+  const colors: RGBA[] = [];
+  visit(image, "scrim", (color) => (colors.push(color), null));
+  if (!colors.some((color) => color.a >= 0.99) || !colors.every((color) => color.a === 0 || toOklch(color).l <= 0.3)) return image;
+  return visit(image, "scrim", (color) => [mapColor(color), mapInDark(color)].find((next) => next && toOklch(next).l <= 0.3) ?? null);
 }
 
 /** A see-through background drawn by a ::before or ::after box: a gradient or a partly see-through color. */
@@ -2291,9 +2409,17 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   // A glow under the text shows over its box.
   if (bg && !picture && !between) for (const glow of glowsUnder(el, box)) {
     const look = getComputedStyle(glow), frame = glow.getBoundingClientRect(), faded = parseFloat(look.opacity);
-    const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(look, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
+    const painted = gradientsOf(look.backgroundImage, look);
+    const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(painted, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
+    // One with a color of its own is all that shows there, now and before, when everything painted on it can be read.
+    const base = boxColors(glow), had = originals.get(glow)?.colors["background-image"], at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    if (base && base.after.a * faded >= 0.99 && gradientAt(painted, frame, at)) {
+      bg = { ...base.after, a: 1 };
+      const lit = had && slope ? gradientAt(gradientsOf(had, look), frame, at) : null;
+      if (slope) { slope.ends.length = 0; slope.on = lit ? over(lit, base.before) : base.before; }
+    }
     if (slope) { const below = bg; slope.ends = textEnds(el).map((end, i) => shine(end, slope.ends[i] ?? below)); slope.box ??= glow; }
-    bg = shine({ x: box.left + box.width / 2, y: box.top + box.height / 2 }, bg);
+    bg = shine(at, bg);
   }
   // See-through boxes of the text's own are over all of that, but not over a box that isn't one of its own.
   if (bg && tints.length && !between) { bg = tinted(bg, tints); if (slope) slope.ends = slope.ends.map((end) => tinted(end, tints)); }
@@ -2436,6 +2562,19 @@ function veilOver(el: Element, ink: RGBA, on: RGBA): Veil | null {
   return null;
 }
 
+/** A light edge under dark letters blurs them once they're light, so a shadow stays on the side of the text it was on. */
+function turnShadow(el: Element, ink: RGBA, color: RGBA, shadow: string | undefined) {
+  if (!shadow || shadow === "none") return;
+  const light = (c: RGBA) => toOklch(c).l, [text, page] = [palette!.text, palette!.background].map((c) => parseColor(c)!), now = getComputedStyle(el).textShadow;
+  const next = visit(shadow, "ring", (c) => {
+    const side = Math.sign(light(c) - light(ink));
+    if (Math.abs(light(c) - light(ink)) < 0.25) return null;
+    const away = side > 0 === light(text) > light(page) ? text : page;
+    return Math.sign(light(away) - light(color)) === side ? { ...away, a: c.a } : { ...(away === text ? page : text), a: c.a };
+  });
+  if (next !== now) setInline(el, "text-shadow", next);
+}
+
 function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
   throughFilters(el, () => fixText(el, originalContrast, style));
 }
@@ -2464,6 +2603,7 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
   if (!next) return;
   setInline(el, "color", next);
   const color = parseColor(next)!;
+  if (ink) turnShadow(el, ink, color, before!.colors["text-shadow"]);
   // A glow is see-through, so what's under it holds back how far one step moves the color.
   for (let tries = 0; slope.box && tries < 4 && surfaces.some((surface) => seenContrast(color, surface) < goal); tries++) {
     steepen(slope.box, color, surfaces, goal);
@@ -2567,6 +2707,9 @@ function checkWithoutTransitions(within: Element[], task: () => void) {
 function undo(keepReplacements: boolean) {
   endFollow();
   for (const edit of ruleEdits.splice(0).reverse()) edit.style.setProperty(edit.prop, edit.value, edit.priority);
+  for (const { rule, selector } of selectorEdits.splice(0)) rule.selectorText = selector;
+  if (styleTests.size) for (const root of roots()) root.querySelectorAll(`[${styleMark}]`).forEach((el) => el.removeAttribute(styleMark));
+  styleTests.clear();
   for (const el of layerIds.keys()) el.removeAttribute("data-hexmix-layer");
   layerIds.clear();
   layerKept.clear();
@@ -2856,6 +2999,7 @@ function forgetLater() {
       if (el.isConnected) continue;
       value === null ? el.removeAttribute("style") : el.setAttribute("style", value);
       written.set(el, value);
+      unmark(el);
       inlineEdits.delete(el);
       ownInline.delete(el);
     }
@@ -2995,7 +3139,13 @@ function observe() {
         }
         if (r.attributeName === "style") {
           const now = el.getAttribute("style");
-          if (now === written.get(el) || sameColors(now, r.oldValue)) continue;
+          if (now === written.get(el)) continue;
+          if (sameColors(now, r.oldValue)) {
+            // A page that hides or moves an element may have rules that look for that.
+            const own = styleTests.size ? ownInline.get(el) : null;
+            if (own) markStyle(el, withoutOwn(el, own));
+            continue;
+          }
         }
         restyled.add(el);
       }

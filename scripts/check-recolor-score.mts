@@ -21,6 +21,7 @@ const drawing = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www
 /** A 300 by 240 picture, drawn pixel by pixel. */
 const picture = (color: (x: number, y: number) => number[]) => `data:image/png;base64,${encode({width: 300, height: 240, data: Uint8Array.from({length: 300 * 240 * 3}, (_, i) => color((i / 3 | 0) % 300, i / 900 | 0)[i % 3])}).toString('base64')}`;
 const panel = picture((x, y) => x === 40 || y === 30 ? [170, 0, 0] : [16, 17, 19]), card = picture((x, y) => [2 + (x + y) % 3, 8 + (y >> 4) + x % 2, 60 + Math.round(y / 6) + (x * 3 + y) % 5]);
+const avatar = picture((x, y) => (x / 30 | 0) % 2 === (y / 30 | 0) % 2 ? [236, 190, 220] : [255, 255, 255]);
 const noise = `data:image/png;base64,${encode({width: 120, height: 120, data: Uint8Array.from({length: 120 * 120 * 3}, (_, i) => (i * 7919 + (i >> 3) * 104729) % 256)}).toString('base64')}`;
 const pictures = `<!doctype html><html lang="en"><head><title>Pictures</title><style>body{margin:0;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}</style></head>
 <body><section style="height:200px;overflow:hidden"><img alt="" src="${noise}" style="display:block;width:600px;height:700px"></section><section style="padding:24px"><h2>Text after a picture</h2><p style="color:#525252">And some more, in gray.</p></section>
@@ -61,6 +62,14 @@ const faint: Record<string, string> = {
   'Text on a faded, see-through chip': page('.bar{background:#202020;padding:24px}a{display:inline-block;padding:8px 12px;margin:4px;background:rgba(249,249,251,.816);color:#313131;opacity:.85}', '<h1>A slideshow</h1><p>Some words before the pages.</p><div class="bar"><a>2</a><a>3</a><a>4</a></div><p>Some words after the pages.</p>'),
   'A button on a dark panel with a picture': page(`.panel{width:300px;height:240px;padding:60px 20px;background:#000 url(${panel}) center/cover;color:#ffffff}.panel a{display:block;padding:10px;border-radius:20px;background:#ffffff;color:#101113}`, '<h1>A panel</h1><p>Some words before the panel.</p><div class="panel"><p>All in one place</p><a>Sign up now</a></div><p>Some words after the panel.</p>'),
   'A card with a softly shaded picture': page(`.card{width:300px;height:240px;padding:60px 20px;background:url(${card}) center/cover;color:#ffffff}`, '<h1>A card</h1><p>Some words before the card.</p><div class="card"><p>Join a public league</p></div><p>Some words after the card.</p>'),
+  'Rules that look at the style attribute': page('.badge:not([style]){display:none}.badge{padding:8px 20px;border:2px solid #b45309;background:#fef3c7;color:#92400e}:where([style*="border-top-color"]){border-top-style:solid;border-top-width:20px}.row{display:flex;gap:8px}.note{border:1px solid #b45309;padding:8px;color:#92400e;background:#fffbeb}', '<h1>A shop</h1><div class="row"><span class="badge">New</span><span class="note">Free delivery</span><span class="note" style="color:#166534">In stock</span></div><p>Some words after the row.</p>'),
+  'Dark letters with a light edge': page('.key{display:inline-block;padding:14px 20px;background:#ffd343;color:#4d4d4d;text-shadow:1px 1px 1px rgba(255,255,255,.6);font-size:20px}', '<h1>A tutorial</h1><p>Some words before the button.</p><a class="key">Launch it now</a><p>Some words after the button.</p>'),
+  'Faded buttons with a gradient': page('.bar{background:#1c3b56;padding:16px;width:300px}.bar a{display:inline-block;padding:8px 14px;border-radius:6px;background:linear-gradient(#3776ab 10%,#2b5b84 90%);color:#ffffff;opacity:.7}', '<h1>A slideshow</h1><p>Some words before it.</p><div class="bar"><a>First</a> <a>Second</a></div><p>Some words after it.</p>'),
+  'White words on a bright spot of a dark hero': page('.hero{width:600px;height:260px;padding:60px;background:radial-gradient(60% 80% at 40% 40%,#0061fe 0%,rgba(0,97,254,0) 70%),#0b2c9e;color:#ffffff}.hero p{font-size:24px}.go{background:#0b2c9e;color:#ffffff;padding:8px 20px}', '<h1>A product</h1><p>Some words before the hero.</p><div class="hero"><p>Everything you need in one place</p></div><a class="go">Get started</a>'),
+  'A pale pattern on white': page(`.face{display:block;width:60px;height:48px}`, `<h1>Questions</h1><p>Some words before the picture.</p><a href="#" style="display:block;width:60px;height:48px;background:#ffffff"><img class="face" src="${avatar}" alt=""></a><p>Some words after the picture.</p>`),
+  'A fade over a photo that ends in black': page(`.shot{position:relative;width:400px;height:300px}.shot img{width:400px;height:300px;display:block}.shot div{position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,0),#000000 60%);color:#ffffff}.shot p{position:absolute;bottom:10px;left:16px}`, `<h1>A film</h1><p>Some words before the photo.</p><div class="shot"><img src="${photo}" alt=""><div><p>Watch the trailer</p></div></div>`),
+  'A play button on a photo': page(`.shot{position:relative;width:400px;height:300px}.shot img{width:400px;height:300px;display:block}.play{position:absolute;left:170px;top:120px;width:60px;height:60px}.play::before{content:"";position:absolute;inset:0;border-radius:50%;background:rgba(255,255,255,.8)}.play::after{content:"";position:absolute;left:18px;top:18px;width:24px;height:24px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l18 10L4 22z' fill='%2348494a'/%3E%3C/svg%3E") center/cover}`, `<h1>A film</h1><p>Some words before the photo.</p><div class="shot"><img src="${photo}" alt=""><span class="play"></span></div>`),
+  'White words on a glow with a grainy picture in it': page(`.main{position:relative;background:#121212;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;left:0;right:0;top:0;height:200px;background:linear-gradient(rgba(0,0,0,.6) 0,#121212 100%),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' opacity='.05' d='M0 0h300v300H0z'/%3E%3C/svg%3E") #535353}.main h2{position:relative;margin:0;padding:40px}`, '<div class="main"><div class="glow"></div><h2>Trending songs</h2></div>'),
   'A glow made of several gradients': page('.hero{position:relative;background:#0b2c9e;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;inset:0;background:radial-gradient(40% 54% at 56% 18%,#0061fe 0%,rgba(0,97,254,0) 64%),radial-gradient(54% 48% at 28% 86%,#0b2c9e 0%,rgba(11,44,158,0) 64%)}.hero h2{position:relative;margin:0;padding-top:60px;text-align:center}', '<h1>A page</h1><p>Some words before the hero.</p><div class="hero"><div class="glow"></div><h2>A headline on the glow</h2></div>'),
 };
 // Letters cut out of a gradient, with no color of their own, and letters in a plain color with such a gradient still under them.
@@ -88,10 +97,21 @@ const {score: sections} = await scoreSaved({...saved, html: mixed}, engine);
 assert.deepEqual(sections.pass, first.pass, `A white page with dark sections is clean: ${JSON.stringify(sections)}`);
 const {score: cut} = await scoreSaved({...saved, html: pictures}, engine);
 assert.deepEqual(cut.pass, first.pass, `Text after a picture that is cut off, or on a fade over a drawing, is clean: ${JSON.stringify(cut)}`);
-for (const [what, html] of Object.entries(faint)) {
+/** Each page is opened in a browser of its own, so a few can be checked at once. */
+async function each<T>(items: T[], check: (item: T) => Promise<void>) {
+  const waiting = [...items];
+  await Promise.all(Array.from({length: 3}, async () => { for (let item = waiting.shift(); item; item = waiting.shift()) await check(item); }));
+}
+await each(Object.entries(faint), async ([what, html]) => {
   const {score} = await scoreSaved({...saved, html}, engine);
   assert.deepEqual(score.pass, first.pass, `${what} is clean: ${JSON.stringify(score)}`);
-}
+});
+// A page that changes by itself isn't damaged by Hexmix, which still answers for what it leaves behind there.
+const ticking = {...saved, html: page('.bar{width:300px;height:40px;background:#dbeafe}', `<h1>A page that changes</h1><p>Some words on it.</p><div class="bar"></div><script>let n=0;setInterval(()=>{if(n<400)document.querySelector('.bar').style.width=300+ ++n/4+'px'},100)</script>`)};
+const [{score: changing}, {score: left}] = await Promise.all([scoreSaved(ticking, engine), scoreSaved(ticking, engine, {reset: style('h1', 'color:#c2367a!important')})]);
+assert.equal(changing.damage.unrestored, 0, `A page that changes by itself isn't damage: ${JSON.stringify(changing)}`);
+assert.equal(left.pass.damage, false, `A color left behind on a page that changes fails "damage": ${JSON.stringify(left)}`);
+console.log('A color left behind on a page that changes: caught by "damage"');
 const {score: cutOut} = await scoreSaved({...saved, html: lettered}, engine);
 assert.deepEqual(cutOut.pass, first.pass, `Letters over a gradient of their own shape are clean: ${JSON.stringify(cutOut)}`);
 const {score: under} = await scoreSaved({...saved, html: dimmed}, engine);
@@ -99,11 +119,11 @@ assert.deepEqual(under.pass, first.pass, `Text under a dialog's dark layer is cl
 const {score: pale} = await scoreSaved({...saved, html: lettered}, engine, {apply: "document.querySelector('.clear').style.setProperty('background-image', 'linear-gradient(#8887, #8887)', 'important')"});
 assert.equal(pale.pass.unreadable, false, `Pale letters drawn with a gradient fail "unreadable": ${JSON.stringify(pale)}`);
 console.log('Pale letters drawn with a gradient: caught by "unreadable"');
-for (const [what, check, spoil] of breaks) {
+await each(breaks, async ([what, check, spoil]) => {
   const {score} = await scoreSaved(saved, engine, spoil);
   assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);
   console.log(`${what}: caught by "${check}"`);
-}
+});
 const {score: busy} = await scoreSaved(saved, engine, {apply: "for (const el of document.querySelectorAll('*')) getComputedStyle(el)"});
 assert(busy.work.elements > first.work.elements, 'More work is counted');
 console.log('More work than before: counted');

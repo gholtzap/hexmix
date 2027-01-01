@@ -753,7 +753,10 @@ try {
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.
   assert.equal(await color(fixture, '#oncover', 'color'), '#18181b', 'A link on a hero photo the page cannot read keeps its color');
-  assert.match(await fixture.locator('#scrim').evaluate(el => getComputedStyle(el).backgroundImage), /rgb\(0, 0, 0\)/, 'A dark layer over a video stays dark');
+  // Its solid end, which hides the video, may take the palette's own near-black. The rest keeps letting the video through.
+  const scrimNow = await fixture.locator('#scrim').evaluate(el => getComputedStyle(el).backgroundImage);
+  const [scrimSolid, scrimClear] = [...scrimNow.matchAll(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/g)].map((m) => ({ hex: `#${m.slice(1, 4).map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`, a: Number(m[4] ?? 1) }));
+  assert(scrimSolid?.a === 1 && luminance(scrimSolid.hex) <= 0.02 && scrimClear?.a === 0, `A dark layer over a video stays dark: ${scrimNow}`);
   assert.equal(await color(fixture, '#onvideo', 'color'), '#ffffff', 'Text on a video keeps its color');
   assert(ratio(await color(fixture, '#iconlink', 'color'), await color(fixture, 'body')) >= 4.5, 'A link with a background icon is readable on the page');
   near(await color(fixture, 'h1', 'color'), palette.text, 'Body text');
