@@ -103,6 +103,17 @@ function edgeContrast(box: Box, shot: Bitmap, excluded: Uint8Array) {
   return best;
 }
 
+/** Puts texts whose boxes overlap in different groups, so each can be hidden without the others. One that overlaps none is in no group. */
+function overlapping(texts: TextItem[]) {
+  const meet = (a: Box, b: Box) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 1 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 1;
+  const groups: TextItem[][] = [], touched = texts.filter((text) => texts.some((other) => other !== text && text.boxes.some((a) => other.boxes.some((b) => meet(a, b)))));
+  for (const text of touched) {
+    const free = groups.find((group) => !group.some((other) => text.boxes.some((a) => other.boxes.some((b) => meet(a, b)))));
+    if (free) free.push(text); else groups.push([text]);
+  }
+  return groups;
+}
+
 export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, errors: string[]): Promise<{score: Score; shots: Shots}> {
   const height = Math.min(limits.maxHeight, await page.evaluate(() => window.__score.height()));
   const shoot = async (): Promise<Bitmap> => {
@@ -127,6 +138,14 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   await resize(true);
   const original = await shoot(), originalBehind = await textless();
   const texts = await page.evaluate((h) => window.__score.texts(h), height), controls = await page.evaluate((h) => window.__score.controls(h), height);
+  // Texts in the same place are hidden in turn, to tell whose letters are seen. One under a picture or a panel has none.
+  const without = new Map<number, Bitmap>();
+  for (const group of overlapping(texts)) {
+    await page.evaluate((ids) => window.__score.hideOnly(ids), group.map((text) => text.id));
+    const shot = await shoot();
+    for (const text of group) without.set(text.id, shot);
+  }
+  await page.evaluate(() => window.__score.hideOnly([]));
   const boxes = await page.evaluate(() => window.__score.boxes());
   await page.evaluate(() => window.__score.markPhotos());
   const flat: Bitmap[] = [];
@@ -151,7 +170,7 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   for (const text of texts) {
     const ink: number[] = [];
     let onPhoto = 0;
-    for (const box of text.boxes) for (const i of pixels(box, original)) if (differs(original, originalBehind, i, 24)) { if (excluded[i]) onPhoto++; else ink.push(i); }
+    for (const box of text.boxes) for (const i of pixels(box, original)) if (differs(original, without.get(text.id) ?? originalBehind, i, 24)) { if (excluded[i]) onPhoto++; else ink.push(i); }
     if (ink.length < 6 || onPhoto > ink.length) continue;
     inks.set(text.id, {text, ink, before: textContrast(ink, originalBehind, text.color, original)});
   }

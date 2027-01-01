@@ -4,7 +4,7 @@ export type Box = [left: number, top: number, right: number, bottom: number];
 export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]};
 export type Control = {id: number; name: string; box: Box};
 export type Tools = {
-  markPhotos(): Promise<void>; photos(shade: 'black' | 'white' | null): Promise<void>; hideText(on: boolean): void; still(): void;
+  markPhotos(): Promise<void>; photos(shade: 'black' | 'white' | null): Promise<void>; hideText(on: boolean): void; hideOnly(ids: number[]): void; still(): void;
   texts(limit: number): TextItem[]; drawings(limit: number): Box[]; controls(limit: number): Control[]; boxes(): number[]; height(): number; work(): {elements: number; writes: number}; describe(x: number, y: number): string;
 };
 
@@ -133,6 +133,12 @@ export function installTools() {
   const hide = switchable(() => `${any}{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important;text-emphasis-style:none!important}
     text${strong},text *${strong}{fill-opacity:0!important;stroke-opacity:0!important}`);
 
+  // Hides the text of some elements and not of those inside them, which would otherwise take the color on.
+  const unseen = '[data-score-unseen]';
+  const hideMarked = switchable(() => `${unseen}${strong}>*{-webkit-text-fill-color:currentcolor!important}
+    ${unseen}${strong}${strong},${unseen}${strong}${strong}::placeholder{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important}`);
+  let marked: Element[] = [];
+
   // Photos. A picture is a photo when its 24 commonest colors, of 32,768, leave out a tenth of it or
   // more, or, for a photo on a plain backdrop, when they leave out a quarter of what isn't backdrop.
   // One at least 200 pixels each way in a format made for photos is content too, like a book cover or a
@@ -221,6 +227,14 @@ export function installTools() {
       } else for (const el of all().found) { nativeAttribute(el, 'data-score-photo', null); nativeAttribute(el, 'data-score-id', null); }
     },
     hideText: hide,
+    /** Hides just the text of these elements, or shows it again when there are none. */
+    hideOnly(ids) {
+      if (marked.length) hideMarked(false);
+      for (const el of marked) nativeAttribute(el, 'data-score-unseen', null);
+      marked = ids.map((id) => elements[id]);
+      for (const el of marked) nativeAttribute(el, 'data-score-unseen', '');
+      if (marked.length) hideMarked(true);
+    },
     still,
     texts(limit) {
       still();

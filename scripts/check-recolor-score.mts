@@ -10,7 +10,7 @@ body{margin:0;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}main{pad
 .card{background:#f4f4f5;border:1px solid #a1a1aa;padding:24px;margin:24px 0}.btn{display:inline-block;background:#2563eb;color:#ffffff;border:0;padding:12px 24px;font:inherit}
 .note{color:#52525b}.band{background:#1e3a8a;color:#ffffff;padding:24px}</style></head>
 <body><main><h1>A plain page</h1><p>Some text to read on the page.</p><div class="card"><h2>A card</h2><p class="note">A quieter note in the card.</p><button class="btn">Start</button></div>
-<div class="band"><p>Text on a dark band.</p></div><input placeholder="Search" style="border:1px solid #71717a;background:#ffffff;padding:8px;font:inherit"></main></body></html>`;
+<div class="band"><p>Text on a dark band.</p></div><input placeholder="Search" style="border:1px solid #71717a;background:#ffffff;padding:8px;font:inherit"><div style="position:relative;height:60px;margin-top:24px"><p style="position:absolute;margin:0;color:#18181b">Text under a panel</p><div style="position:absolute;inset:0;background:#1e3a8a;color:#ffffff"><p class="cover" style="margin:0">Text on the panel</p></div></div></main></body></html>`;
 const saved = {url: 'https://score.test/', html, files: {}}, engine = await readFile('extension/dist/recolor.js', 'utf8');
 
 const style = (selector: string, css: string) => `{const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(`html:not(#own) body ${selector}{${css}}`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];}`;
