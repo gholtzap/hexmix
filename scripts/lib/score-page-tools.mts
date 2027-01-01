@@ -283,8 +283,10 @@ export function installTools() {
         if (/^(script|style|title|noscript|option)$/.test(el.localName) || el.closest('svg')) continue;
         const nodes = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent!.trim()) as Text[];
         const field = el instanceof HTMLInputElement && !/^(checkbox|radio|range|color|image|file|hidden)$/.test(el.type) || el instanceof HTMLTextAreaElement;
-        if (!nodes.length && !field || !shown(el, el.getBoundingClientRect(), limit)) continue;
-        const boxes: Box[] = [], emoji: Box[] = [], range = document.createRange();
+        // A ::before or ::after box can draw an emoji. It has no box to ask for, so its element's is taken, as tall as the emoji.
+        const layer = ['::before', '::after'].map((layer) => nativeStyle(el, layer)).find((look) => pictograph.test(look.content)), drawn = !!layer, tall = drawn ? parseFloat(layer.fontSize) * 0.75 : 0;
+        if (!nodes.length && !field && !drawn || !shown(el, el.getBoundingClientRect(), limit)) continue;
+        const boxes: Box[] = [], emoji: Box[] = drawn ? [round(el.getBoundingClientRect())].map(([left, top, right, bottom]) => [left - 2, Math.min(top - 2, Math.floor((top + bottom) / 2 - tall)), right + 2, Math.max(bottom + 2, Math.ceil((top + bottom) / 2 + tall))]) : [], range = document.createRange();
         for (const node of nodes) {
           range.selectNodeContents(node);
           for (const r of Array.from(range.getClientRects())) if (r.width >= 1 && r.height >= 1) boxes.push(round(r));

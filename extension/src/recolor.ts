@@ -146,6 +146,8 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
   }
   if (prop === "box-shadow" || prop === "text-shadow") {
     const layers = splitLayers(value);
+    // A solid edge with no blur, like the dark side of a raised button, is part of the box.
+    const dropShadow = (layer: string) => darkens(layer, prop === "box-shadow");
     if (layers.some(dropShadow)) {
       // A black shadow doesn't show on a dark palette, so the ring drawn with it makes up for it.
       const shade = prop === "box-shadow" && model && (fn === mapColor || fn === mapInDark) ? shadeOf(layers.filter(dropShadow)) : 0, map = fn;
@@ -194,19 +196,21 @@ function splitLayers(value: string) {
 /**
  * A shadow layer that darkens what's under it, like a card's soft black shadow. It stays dark
  * with any palette: mapped like other colors, black can turn into a light glow, or into the
- * page's own color and vanish. A ring with no offset or blur works as a border and is mapped.
+ * page's own color and vanish. A ring with no offset or blur works as a border and is mapped. So
+ * is a solid edge with no blur, when `edges` are told apart.
  */
-function dropShadow(layer: string) {
-  let dark = false;
+function darkens(layer: string, edges = true) {
+  let dark = false, solid = false;
   const lengths = layer.replace(tokensWithNames, (token) => {
     const color = /^url\(/i.test(token) ? null : parseColor(token);
     if (color) {
       const { l, c } = toOklch(color);
       dark = l < 0.3 && c < 0.05;
+      solid = color.a >= 0.99;
     }
     return " ";
   }).match(/-?[\d.]+(?=[a-z%]*\b)/gi)?.map(Number) ?? [];
-  return dark && lengths.slice(0, 3).some((n) => n !== 0);
+  return dark && lengths.slice(0, 3).some((n) => n !== 0) && !(edges && solid && !lengths[2]);
 }
 
 /**
@@ -760,7 +764,7 @@ async function scan() {
       if (contentOf(el, layer) === "none") continue;
       const look = getComputedStyle(el, layer), shade = tint(look), fill = look.display === "none" ? null : parseColor(look.backgroundColor);
       if (shade) (original.layers ??= {})[layer] = shade;
-      if (look.display !== "none" && look.boxShadow !== "none" && splitLayers(look.boxShadow).some(dropShadow)) (original.shadows ??= {})[layer] = look.boxShadow;
+      if (look.display !== "none" && look.boxShadow !== "none" && splitLayers(look.boxShadow).some((layer) => darkens(layer))) (original.shadows ??= {})[layer] = look.boxShadow;
       if (!fill || fill.a < 0.99) continue;
       (original.fills ??= {})[layer] = fill;
       if (look.position === "absolute" && parseFloat(look.opacity) >= 0.5 && parseFloat(look.width) >= (el as HTMLElement).offsetWidth * 0.9 && parseFloat(look.height) >= (el as HTMLElement).offsetHeight * 0.9) original.behind = layer;
@@ -1626,6 +1630,7 @@ function fixColors(el: Element): string | undefined {
   keepLayerScrims(el, original, computed);
   if (map !== mapColor) mapLayers(el, original, map);
   mapFills(el, original, map);
+  if (map === mapColor) mapTints(el, original, map);
   mapShadows(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && backsCanvas(el) && computed.backgroundColor !== original.colors["background-color"]) {
@@ -1812,13 +1817,21 @@ function pictureUnder(el: Element, layer = false): Element | null {
   const rect = el.getBoundingClientRect();
   const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
   const area = rect.width * rect.height;
-  let below: Element | null = null;
+  let below: Element | null = null, backed: Element | null | undefined;
   for (const p of pictures) {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
     if (holds(p.el, el) || holds(el, p.el) || !drawn(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
+    if (backed === undefined) backed = filledAround(layer ? visualParent(el) : el, below);
+    if (backed && !holds(backed, p.el)) continue;
     if (holds(below, p.el) && !(layer ? drawnOver(p.el, el) : layerOver(p.el, el, rect)) && shownAt(p, x, y) && !clearUnder(p.el, el) && !veiled(p.el, x - scrollX, y - scrollY)) return p.el;
   }
+  return null;
+}
+
+/** The nearest box around an element, up to its surface, that a ::before or ::after box fills with a solid color. */
+function filledAround(el: Element | null, below: Element): Element | null {
+  for (let node = el; node && node !== below; node = visualParent(node)) if (originals.get(node)?.behind) return node;
   return null;
 }
 
@@ -2077,6 +2090,16 @@ function mapFills(el: Element, original: Original | undefined, map: (color: RGBA
   for (const [layer, fill] of Object.entries(original.fills) as [Layer, RGBA][]) {
     const now = parseColor(getComputedStyle(el, layer).backgroundColor), next = map(fill);
     if (now && hex(now) === hex(fill) && hex(next) !== hex(fill)) layerRule(el, layer, `background-color:${format(next)}!important`);
+  }
+}
+
+/** Does the same for a line or tint one draws with a gradient. */
+function mapTints(el: Element, original: Original | undefined, map: (color: RGBA) => RGBA) {
+  if (!original?.layers || layerKept.has(el)) return;
+  for (const [layer, { image }] of Object.entries(original.layers) as [Layer, Shade][]) {
+    if (!image.includes("gradient(") || colorsIn(getComputedStyle(el, layer).backgroundImage).join() !== colorsIn(image).join()) continue;
+    const next = visit(image, "background-image", map);
+    if (next !== image) layerRule(el, layer, `background-image:${next}!important`);
   }
 }
 

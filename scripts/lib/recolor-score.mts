@@ -168,7 +168,8 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     const look = (x: number, y: number) => { if (x < 0 || y < 0 || x >= original.width || y >= original.height) return; around++; onPhoto += photo[y * original.width + x]; };
     for (let x = left; x < right; x++) { look(x, top - 3); look(x, bottom + 2); }
     for (let y = top; y < bottom; y++) { look(left - 3, y); look(right + 2, y); }
-    if (around && onPhoto >= around / 2) for (const i of pixels(box, original)) excluded[i] = 1;
+    // A shape's edge can fall a pixel outside its rounded box.
+    if (around && onPhoto >= around / 2) for (const i of pixels([left - 1, top - 1, right + 1, bottom + 1], original)) excluded[i] = 1;
   }
 
   // Where each text's letters are. Text on a photo is left alone, as the photo is.
@@ -209,12 +210,12 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     looks[name] = {missed: 0, unreadable, lost, offPalette: counted ? Math.round(sum / counted * 1e5) / 1e5 : 0, moved};
   }
 
-  // A pixel is missed when it is as it was under both palettes.
+  // A pixel is missed when it is as it was under both palettes, which then give it the same color.
   const missed = new Uint8Array(total);
   let count = 0, out = 0;
   for (let i = 0; i < total; i++) {
     if (excluded[i]) { out++; continue; }
-    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
+    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !differs(shots.light, shots.dark, i, 1) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
   }
   const misses = await locate(page, missed, original);
 

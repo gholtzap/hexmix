@@ -1239,10 +1239,9 @@ export function createImages(host: ImageHost) {
    */
   function silhouette(el: Element, filter = getComputedStyle(el).filter) {
     if (!filter.includes("brightness(0") || filter.includes("hexmix")) return false;
-    const level = flatLevel(filter);
+    const level = flatColor(filter);
     if (!level) return false;
-    const value = Math.round(level.value * 255);
-    const flat = { r: value, g: value, b: value, a: 1 };
+    const flat = level.color;
     let [color] = host.mapColors([flat], [1]);
     // It stays visible on what it's drawn on, like a white logo on a bar that stays dark.
     const surface = host.surfaceOf(el);
@@ -1928,32 +1927,43 @@ function fillMarkup(hex: string) {
   return `<filter id="hexmix-fill-${hex}" color-interpolation-filters="sRGB"><feFlood flood-color="#${hex}"/><feComposite in2="SourceAlpha" operator="in"/></filter>`;
 }
 
+/** What a filter function does to a color, as three rows of a matrix. Each amount is from 0 to 1, or above 1 for more color. */
+const filterRows: Record<string, (amount: number) => number[][]> = {
+  saturate: (s) => [[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s], [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s], [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]],
+  grayscale: (g) => filterRows.saturate(1 - Math.min(1, g)),
+  sepia: (v) => { const k = 1 - Math.min(1, v); return [[0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k], [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k], [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k]]; },
+  "hue-rotate": (angle) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [[0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928], [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283], [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]];
+  },
+};
+const turns: Record<string, number> = { deg: Math.PI / 180, grad: Math.PI / 200, rad: 1, turn: Math.PI * 2 };
+
 /**
- * The gray level a filter chain that starts with brightness(0) leaves every pixel at, and the
- * functions after it that keep their effect, like opacity() and drop-shadow(). Null when the
- * chain doesn't end in one flat color.
+ * The color a filter chain that starts with brightness(0) leaves every pixel at, and the functions
+ * after it that keep their effect, like opacity() and drop-shadow(). Tools that turn a color into a
+ * filter write chains like this. Null when the chain doesn't end in one flat color.
  */
-export function flatLevel(filter: string): { value: number; rest: string[] } | null {
+export function flatColor(filter: string): { color: RGBA; rest: string[] } | null {
   const parts = filter.match(/[a-z-]+\((?:[^()]|\([^()]*\))*\)/gi) ?? [];
-  let value: number | null = null;
+  let color: number[] | null = null;
   const rest: string[] = [];
   for (const part of parts) {
     const [, name, arg] = part.match(/^([a-z-]+)\((.*)\)$/i)!;
-    const amount = arg.trim() === "" ? 1 : arg.trim().endsWith("%") ? parseFloat(arg) / 100 : parseFloat(arg);
     if (name === "opacity" || name === "drop-shadow") { rest.push(part); continue; }
-    if (name === "brightness") {
-      if (amount === 0) value = 0;
-      else if (value !== null) value = Math.min(1, value * amount);
-      else return null;
-    } else if (value === null) {
+    const text = arg.trim(), amount = text === "" ? (name === "hue-rotate" ? 0 : 1) : text.endsWith("%") ? parseFloat(text) / 100 : parseFloat(text) * (name === "hue-rotate" ? turns[text.replace(/^[-+.\de]+/i, "")] ?? 1 : 1);
+    if (name === "brightness" && amount === 0) { color = [0, 0, 0]; continue; }
+    const rows = filterRows[name]?.(amount), change: ((v: number) => number) | undefined = name === "brightness" ? (v) => v * amount : name === "contrast" ? (v) => (v - 0.5) * amount + 0.5 : name === "invert" ? (v) => amount * (1 - v) + (1 - amount) * v : undefined;
+    if (!rows && !change) return null;
+    if (!color) {
+      if (name === "brightness") return null;
       // Changes before brightness(0) don't matter; it erases them.
       continue;
-    } else if (name === "invert") value = amount * (1 - value) + (1 - amount) * value;
-    else if (name === "contrast") value = Math.min(1, Math.max(0, (value - 0.5) * amount + 0.5));
-    else if (name === "grayscale" || name === "saturate" || name === "hue-rotate") continue;
-    else return null;
+    }
+    const from: number[] = color;
+    color = (rows ? rows.map((row) => row[0] * from[0] + row[1] * from[1] + row[2] * from[2]) : from.map(change!)).map((v) => Math.min(1, Math.max(0, v)));
   }
-  return value === null ? null : { value, rest };
+  return color && { color: { r: Math.round(color[0] * 255), g: Math.round(color[1] * 255), b: Math.round(color[2] * 255), a: 1 }, rest };
 }
 
 /** Gives a copied sprite's ids a prefix, and its references to them, so they can't clash with the page's. */
