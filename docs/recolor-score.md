@@ -1,0 +1,49 @@
+# Recoloring score
+
+The score shows how well Hexmix recolors real sites, and whether a change makes it better or worse. It uses saved copies of the pages, so the same build always gets the same numbers.
+
+```bash
+node scripts/record-score-pages.mts            # Save the sites. Needs the network, once.
+npm run build:extension
+node scripts/score-recolor.mts before          # Score the build.
+node scripts/score-recolor.mts after github    # Score one site after a change.
+```
+
+Each site is recolored with one light and one dark palette, then put back. A site is clean when it passes every check:
+
+| Check | What is counted | Passes at |
+| --- | --- | --- |
+| Missed pixels | Pixels still in the site's own colors under both palettes | 0 |
+| Unreadable text | Text with a contrast under 4.5, or under what it had if that was lower. It's measured against the pixels behind the letters. | 0 |
+| Lost controls | Buttons, fields and cards that stood out from their surroundings (1.2 or more) and no longer do | 0 |
+| Off-palette color | The average distance of all colors from the palette and its blends, in OKLab | 0.02 |
+| Damage | Elements that moved, new page errors, and pixels that differ after closing Hexmix | 0 |
+| Work | Elements read and styles written. It replaces time, which changes from run to run. | No more than before |
+
+## What isn't counted
+
+The scorer decides this from the original page. It never asks Hexmix what it skipped. Each result gives the share of the page left out, as `excluded`.
+
+- Video, canvas and embedded pages. What a canvas drew isn't saved with the page.
+- Photos. A picture is a photo when its 24 most common colors leave out at least a tenth of it, or when it's a photo on a plain background.
+- Pictures at least 200 pixels each way in a format made for photos, such as JPEG or AVIF, even if they have few colors.
+- Emoji, and text, logos and icons drawn on a photo.
+- Black or white text, where neither the palette's text color nor its background color can be read.
+
+## Keeping it repeatable
+
+The network is off, and the browser, window, time zone, clock and random numbers are fixed. The page's clock only moves when the scorer moves it. Every picture and font is loaded first, and animations are held still while the page is measured. To check that a site repeats exactly, score it three times:
+
+```bash
+node scripts/score-recolor.mts steady --runs=3
+```
+
+A site whose runs differ is left out of the total, and the differences are written beside the results.
+
+## Using it to improve Hexmix
+
+Fix the cause that affects the most sites. Don't add rules for one site. Keep a change when it makes more sites clean, or misses less on the same number, and no check gets worse.
+
+`scripts/lib/score-sites.mts` also lists held-out sites. Don't look at them while improving Hexmix. Score them with `--held` to see whether a change helps on pages it wasn't made for.
+
+Add `--shots` to save pictures of each site. In the `missed` picture, missed pixels are magenta and pixels that aren't counted are gray. The pages and pictures belong to other people, so they stay in `artifacts/`, which Git ignores.

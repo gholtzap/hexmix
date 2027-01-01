@@ -67,6 +67,7 @@
     "test:extension": "npm run build:extension && node scripts/check-extension.mts",
     "test:extension:window": "npm run build:extension && node scripts/check-extension-window.mts",
     "evaluate:extension": "npm run build:extension && node scripts/evaluate-extension-sites.mts",
+    "score:extension": "npm run build:extension && node scripts/score-recolor.mts",
     "package:extension": "node scripts/package-extension.mts",
     "store-images:extension": "npm run build:extension && node scripts/capture-store-images.mts"
   },

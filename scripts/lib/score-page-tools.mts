@@ -17,15 +17,17 @@ declare global { interface Window { __real: {idle(): Promise<void>; pass(ms: num
  */
 export function watchWork() {
   const later = window.setTimeout.bind(window), frame = window.requestAnimationFrame.bind(window);
-  let working = 0, started = 0;
+  let working = 0, started = 0, handed: Promise<void> = Promise.resolve();
   const watch = (owner: any, name: string) => {
     const native = owner[name];
     owner[name] = function (...args: unknown[]) {
       const result = native.apply(this, args);
       working++; started++;
+      // Results are handed over in the order the work began, not the order it happened to finish.
+      const before = handed, ordered = result.then(async (value: unknown) => { await before; return value; }, async (error: unknown) => { await before; throw error; });
       const done = () => { working--; };
-      result.then(done, done);
-      return result;
+      handed = ordered.then(done, done);
+      return ordered;
     };
   };
   watch(window, 'fetch'); watch(window, 'createImageBitmap');
@@ -40,6 +42,14 @@ export function watchWork() {
     this.addEventListener('load', done, {once: true}); this.addEventListener('error', done, {once: true});
     source.set!.call(this, value);
   }});
+  // A screenshot taller than the window makes the browser choose responsive pictures again, sometimes
+  // twice. One that comes back the same is no news to the page.
+  const loaded = new WeakMap<HTMLImageElement, string>();
+  document.addEventListener('load', (event) => {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (loaded.get(img) === img.currentSrc) event.stopImmediatePropagation(); else loaded.set(img, img.currentSrc);
+  }, true);
   const loading = () => pictures.size + Array.from(document.images).filter((img) => !img.complete).length;
   const channel = new MessageChannel(), turns: (() => void)[] = [];
   channel.port1.onmessage = () => turns.shift()?.();
@@ -177,7 +187,18 @@ export function installTools() {
   const pictograph = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
 
-  switchable(() => `${any}{transition:none!important}`)(true);
+  switchable(() => `${any}{caret-color:transparent!important;transition:none!important}`)(true);
+  /** Ends every animation, or holds it at its start when it has no end. */
+  const still = () => {
+    // Ending one can start the next, as when a child follows its parent's color. One that follows
+    // scrolling is already still.
+    for (let i = 0; i < 30; i++) {
+      const moving = all().roots.flatMap((root) => root.getAnimations()).filter((a) => a.timeline === document.timeline && (a.playState === 'running' || a.pending));
+      if (!moving.length) break;
+      for (const a of moving) { try { a.finish(); } catch { a.pause(); a.currentTime = 0; } }
+    }
+  };
+
   return {
     markPhotos,
     async photos(next) {
@@ -192,17 +213,9 @@ export function installTools() {
       } else for (const el of all().found) { nativeAttribute(el, 'data-score-photo', null); nativeAttribute(el, 'data-score-id', null); }
     },
     hideText: hide,
-    /** Ends every animation, or holds it at its start when it has no end. */
-    still() {
-      // Ending one can start the next, as when a child follows its parent's color. One that follows
-      // scrolling is already still.
-      for (let i = 0; i < 30; i++) {
-        const moving = all().roots.flatMap((root) => root.getAnimations()).filter((a) => a.timeline === document.timeline && (a.playState === 'running' || a.pending));
-        if (!moving.length) break;
-        for (const a of moving) { try { a.finish(); } catch { a.pause(); a.currentTime = 0; } }
-      }
-    },
+    still,
     texts(limit) {
+      still();
       const out: TextItem[] = [];
       for (const el of all().found) {
         if (/^(script|style|title|noscript|option)$/.test(el.localName) || el.closest('svg')) continue;
@@ -226,6 +239,7 @@ export function installTools() {
     },
     /** Logos, icons and see-through boxes with an outline: what can be drawn on a photo beside text. */
     drawings(limit) {
+      still();
       return all().found.filter((el) => {
         if (el.parentElement?.closest('svg') || !shown(el, el.getBoundingClientRect(), limit)) return false;
         if (el.matches('svg,img')) return true;
@@ -234,6 +248,7 @@ export function installTools() {
       }).map((el) => round(el.getBoundingClientRect()));
     },
     controls(limit) {
+      still();
       const out: Control[] = [], seen = new Set<string>();
       for (const el of all().found) {
         const r = el.getBoundingClientRect();
@@ -251,7 +266,10 @@ export function installTools() {
       }
       return out;
     },
-    boxes: () => elements.flatMap((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10); }),
+    boxes() {
+      still();
+      return elements.flatMap((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10); });
+    },
     height: () => document.documentElement.scrollHeight,
     work: () => ({...count}),
     describe(x, y) {

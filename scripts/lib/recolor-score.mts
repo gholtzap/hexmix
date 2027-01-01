@@ -187,7 +187,7 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   await subject.reset();
   const restored = shots.restored = await shoot();
   let unrestored = 0;
-  for (let i = 0; i < total; i++) if (differs(original, restored, i, 0)) unrestored++;
+  for (let i = 0; i < total; i++) if (differs(original, restored, i)) unrestored++;
   const work = await page.evaluate(() => window.__score.work());
   const all = Object.values(looks), most = (values: number[]) => Math.max(...values);
   const score = {
