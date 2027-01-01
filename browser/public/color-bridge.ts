@@ -171,6 +171,7 @@
     html[data-editor-palette="true"], html[data-editor-palette="true"] body { background-color: var(--p-background) !important; color: var(--p-text) !important; }
     html[data-editor-palette="true"][data-editor-site="tervix"] { --background: var(--p-background); --background-deep: color-mix(in srgb,var(--p-background) 85%,black); --foreground: var(--p-on-background); --foreground-muted: color-mix(in srgb,var(--p-on-background) 65%,var(--p-background)); --accent-sage: var(--p-primary); --accent-cyan: var(--p-secondary); --accent-warm: var(--p-accent); }
     html[data-editor-palette="true"][data-editor-site="avenlo"] { --text-primary: var(--p-text); --text-secondary: color-mix(in srgb,var(--p-text) 60%,var(--p-background)); --text-highlight: var(--p-accent); --bg-white: var(--p-background); --bg-beige: var(--p-secondary); --accent-coral: var(--p-primary); --bg-gradient-warm-start: var(--p-primary); --bg-gradient-warm-end: var(--p-accent); }
+    html[data-editor-palette="true"][data-editor-site="avenlo"] .iface__stage :is(.center,.cwm) { border-color: color-mix(in srgb, var(--p-text) 35%, var(--p-background)) !important; }
     html[data-editor-site="avenlo"] { --gradient-text: linear-gradient(90deg, color-mix(in srgb, var(--p-primary) 55%, var(--p-text)), color-mix(in srgb, var(--p-accent) 55%, var(--p-text))); }
     html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="avenlo"] header.nav { background: var(--p-background) !important; color: var(--p-text) !important; }
     html[data-editor-palette="true"][data-editor-light="false"][data-editor-site="avenlo"] header.nav :is(.nav__link,.nav__links>a) { color: var(--p-text) !important; }
@@ -193,6 +194,7 @@
     html[data-editor-site="avenlo"] .editor-proof-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 1198px; box-sizing: border-box; margin: auto; padding: 32px 40px; }
     html[data-editor-site="avenlo"] .editor-proof-gallery [data-editor-proof] { height: 430px; border-radius: 18px; }
     @media (max-width: 700px) { html[data-editor-site="avenlo"] .editor-proof-gallery { grid-template-columns: 1fr; padding: 24px; } html[data-editor-site="avenlo"] .editor-proof-gallery [data-editor-proof] { height: 220px; } html[data-editor-site="avenlo"] .quote__cell[data-editor-proof] { min-height: 180px; } }
+    html[data-editor-palette="true"][data-editor-site="tervix"] [class~="aspect-[16/10]"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--p-text) 35%, transparent); }
     html[data-editor-palette="true"][data-editor-site="tervix"] main > section:first-child .rounded-2xl.mt-4 > .absolute.inset-0 > .bg-gradient-to-b { background: var(--p-background) !important; }
     html[data-editor-site="tervix"] .bg-white.min-h-0.overflow-hidden { background: var(--p-background) !important; }
     html[data-editor-site="tervix"] .bg-white.min-h-0.overflow-hidden :is([class~="text-gray-900"],[class~="text-gray-700"],[class~="text-gray-400"]) { color: var(--p-on-background) !important; }
