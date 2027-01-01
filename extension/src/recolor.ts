@@ -2465,6 +2465,8 @@ function scrim(el: Element, original: Original) {
   // A gradient over a solid color of the box's own doesn't let the picture through.
   const tinted = color && color.a > 0 ? color.a < 1 : /gradient\(/.test(image) && !/url\(/.test(image);
   if (edgeFade(el, image)) return false;
+  // Nor does a see-through layer over a solid gradient of the box's own.
+  if (splitLayers(image).length > 1 && paintsSolid(image)) return false;
   // Nor does a color that is nearly solid.
   return !!tinted && !!((!(color && color.a >= 0.9) && pictureUnder(el, true)) || backdrop(el, color));
 }
