@@ -64,6 +64,8 @@ let surface: RGBA | null = null;
 type Box = { left: number; top: number; right: number; bottom: number };
 type Placed = Box & { el: Element; shown?: Box; inner?: Box };
 let pictures: Placed[] = [];
+/** Solid boxes taken out of the flow that ignore the pointer, like the color behind a fixed header: a hit test doesn't find them. */
+let slabs: Placed[] = [];
 /** Empty boxes that draw a gradient and lie behind or over others, like a glow along a section's edge. */
 let glows: Placed[] = [];
 let palette: Palette | null = null;
@@ -542,7 +544,7 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
 }
 
 /** A gradient some text is on, or a glow under it: the box that draws it, and its colors at the ends of the text. And how much the text is faded on what it's on. */
-type Slope = { box: Element | null; ends: RGBA[]; fade: number };
+type Slope = { box: Element | null; ends: RGBA[]; fade: number; on?: RGBA };
 
 /** The middle of each side of an element's text. */
 function textEnds(el: Element) {
@@ -729,15 +731,17 @@ function placePictures() {
     const rect = el.getBoundingClientRect();
     return { el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY };
   };
-  [pictures, glows] = [pictures, glows].map((list) => list.filter((p) => p.el.isConnected).map(place));
+  [pictures, glows, slabs] = [pictures, glows, slabs].map((list) => list.filter((p) => p.el.isConnected).map(place));
 }
 
 async function scan() {
   stats = new Map();
   originals = new WeakMap();
   filters = new Map();
+  dimmed.clear();
   pictures = [];
   glows = [];
+  slabs = [];
   const sheets = await readableSheets();
   rgbVariables = new Set();
   const styles: CSSStyleDeclaration[] = [];
@@ -773,6 +777,7 @@ async function scan() {
     if (parent && originals.get(parent)?.inDark) original.inDark = true;
     originals.set(el, original);
     if (style.filter !== "none" && colorFilter.test(style.filter)) filters.set(el, style.filter);
+    if (+style.opacity < 0.95 && +style.opacity > 0.2) dimmed.add(el);
     // Hidden elements keep their originals for later but don't count toward the page's colors, and
     // neither do the shapes of masks and clip paths, which are never seen.
     if (style.display === "none" || style.visibility === "hidden" || shaping(el)) continue;
@@ -783,6 +788,9 @@ async function scan() {
       pictures.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
     }
     const fill = parseColor(style.backgroundColor);
+    if (area && fill && fill.a > 0.5 && style.pointerEvents === "none" && /^(absolute|fixed)$/.test(style.position)) {
+      slabs.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
+    }
     // The dark layer behind a dialog covers the page, but isn't what the page is drawn on.
     const dims = backdrop(el, fill);
     record(fill, dims ? 1 : area * boost);
@@ -1013,7 +1021,7 @@ function mapInDark(color: RGBA): RGBA {
   // Black goes a little deeper than the palette's background, far enough that the area still reads as its own.
   const deeper = (t: number) => mix(background, { r: 0, g: 0, b: 0, a: 1 }, t);
   let depth = 0.4 * (1 - lch.l / 0.3);
-  if (lch.l < 0.2) while (depth < 1 && contrast(hex(deeper(depth)), hex(background)) < 1.25) depth += 0.05;
+  if (lch.l <= 0.3) while (depth < 1 && contrast(hex(deeper(depth)), hex(background)) < 1.25) depth += 0.05;
   const next = lch.l <= 0.3 ? deeper(Math.min(1, depth)) : mix(background, text, (lch.l - 0.3) / 0.7);
   kept.set(hex(next), key);
   return { ...next, a: color.a };
@@ -1693,7 +1701,9 @@ function fixBlend(el: Element, computed: CSSStyleDeclaration) {
  * picture, or a gradient whose color there can't be read.
  */
 function surfaceColors(el: Element): Surface | null {
+  const slab = slabs.length ? slabUnder(el) : null;
   for (let node = visualParent(el); node; node = visualParent(node)) {
+    if (slab && holds(node, slab)) return boxColors(slab);
     const style = getComputedStyle(node);
     // The page's own colors, mapped: the surface may not be recolored yet when a picture is. A box
     // that keeps its background, like one a canvas fills, keeps it here too.
@@ -1887,29 +1897,56 @@ function glowsUnder(el: Element, rect: DOMRect): Element[] {
 
 /**
  * The color of a box drawn under the text that isn't one of its ancestors, like a form field under
- * its floating label, read from what the browser shows at the text's center. Only text on screen can
- * be read this way.
+ * its floating label, as the page had it and with the palette. It's read from what the browser shows
+ * at the text's center, which only works on screen, or is a slab.
  */
-function boxBetween(el: Element): RGBA | null {
+function boxBetween(el: Element): Surface | null {
   const rect = el.getBoundingClientRect();
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-  if (!rect.width || !rect.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
-  // Boxes listed before the text are drawn over it, like a cookie banner, unless the text can't be hit.
+  if (!rect.width || !rect.height) return null;
   const own = getComputedStyle(el);
   // Nothing can be between an element's own solid color and its text.
   if ((parseColor(own.backgroundColor)?.a ?? 0) > 0.5) return null;
+  // Boxes listed before the text are drawn over it, like a cookie banner, unless the text can't be hit.
   let under = own.pointerEvents === "none";
-  for (const node of document.elementsFromPoint(x, y)) {
+  if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) for (const node of document.elementsFromPoint(x, y)) {
     if (holds(el, node)) { under = true; continue; }
     if (!under || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
-    if (holds(node, el) || node.matches(pictureSelector)) return null;
-    // The box may not be recolored yet: its color is worked out from the page's own.
-    const original = originals.get(node), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(node).backgroundColor);
-    if (!before || before.a <= 0.5 || !node.checkVisibility({ opacityProperty: true })) continue;
-    return !original || keepsBackground(node) ? before : mapColor(before);
+    if (holds(node, el) || node.matches(pictureSelector)) break;
+    const colors = boxColors(node);
+    if (colors) return underTints(el, node, colors);
   }
-  return null;
+  const slab = slabUnder(el, rect);
+  return slab && underTints(el, slab, boxColors(slab)!);
+}
+
+/** A box's own background, as the page had it and with the palette, when it's solid and shows. It may not be recolored yet, so its color is worked out from the page's own. */
+function boxColors(box: Element): Surface | null {
+  const original = originals.get(box), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(box).backgroundColor);
+  if (!before || before.a <= 0.5 || !box.checkVisibility({ opacityProperty: true })) return null;
+  return { before, after: !original || keepsBackground(box) ? before : mapFor(box)(before) };
+}
+
+/** The topmost slab an element lies on. */
+function slabUnder(el: Element, rect = el.getBoundingClientRect()): Element | null {
+  const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
+  const near = slabs.filter((s) => within(s, x, y) && !holds(s.el, el) && !holds(el, s.el));
+  if (!near.length) return null;
+  const below = surfaceOf(el);
+  return near.reverse().find(({ el: slab }) => holds(below, slab) && !drawnOver(slab, el) && boxColors(slab))?.el ?? null;
+}
+
+/** A box's colors with the see-through backgrounds of an element's own boxes over them, like a pale button's on a dark bar. */
+function underTints(el: Element, box: Element, { before, after }: Surface): Surface {
+  const own: Element[] = [];
+  for (let node: Element | null = el; node && !holds(node, box); node = visualParent(node)) own.push(node);
+  for (const node of own.reverse()) {
+    const now = parseColor(getComputedStyle(node).backgroundColor), had = parseColor(originals.get(node)?.colors["background-color"] ?? "") ?? now;
+    if (now && now.a > 0) after = { ...over(now, after), a: after.a };
+    if (had && had.a > 0) before = { ...over(had, before), a: before.a };
+  }
+  return { before, after };
 }
 
 /**
@@ -2234,7 +2271,8 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   }
   // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
   const between = bg && !picture ? boxBetween(el) : null;
-  if (between && bg) bg = over(between, bg);
+  if (slope) slope.on = between?.before;
+  if (between && bg) bg = over(between.after, bg);
   // A glow under the text shows over its box.
   if (bg && !picture && !between) for (const glow of glowsUnder(el, box)) {
     const look = getComputedStyle(glow), frame = glow.getBoundingClientRect(), faded = parseFloat(look.opacity);
@@ -2257,6 +2295,8 @@ function over(color: RGBA, surface: RGBA): RGBA {
 
 /** Boxes whose filter changes the colors of everything in them, like a muted app window drawn in a hero. */
 let filters = new Map<Element, string>();
+/** Boxes that are partly see-through as a whole. */
+const dimmed = new Set<Element>();
 const colorFilter = /\b(?:brightness|contrast|saturate|grayscale|invert)\(/;
 /** What those filters do to a color, where the text being checked is. */
 let lens: ((color: RGBA) => RGBA) | null = null;
@@ -2290,9 +2330,9 @@ function seenContrast(color: RGBA, surface: RGBA, fade = 1) {
 }
 
 /** A color that reaches a contrast on every surface its text is on: the same one made less see-through if that's enough, or else the palette's text or background color, or black or white. Null if it's fine as it is. */
-function readableColor(fg: RGBA, surfaces: RGBA[], goal: number, fade = 1, faded = 0): string | null {
+function readableColor(fg: RGBA, surfaces: RGBA[], goal: number, fade = 1, faded = 0, veil?: Veil | null): string | null {
   // Faded text has a goal as it's seen now too. It may be on its way in, so the goal at full strength stays.
-  const least = (color: RGBA) => Math.min(...surfaces.map((surface) => Math.min(seenContrast(color, surface), faded ? seenContrast(color, surface, fade) * (goal / faded) : Infinity)));
+  const least = (color: RGBA) => Math.min(...surfaces.map((surface) => Math.min(seenContrast(color, surface), faded ? seenContrast(color, surface, fade) * (goal / faded) : Infinity, veil ? throughVeil(color, surface, veil.after, veil.fade) * (goal / veil.goal) : Infinity)));
   // A rounding step short of the goal isn't.
   if (least(fg) >= goal - 0.05) return null;
   for (let a = Math.ceil(fg.a * 20 + 0.01) / 20; fg.a < 1 && a <= 1; a = Math.round(a * 20 + 1) / 20) if (least({ ...fg, a }) >= goal) return format({ ...fg, a });
@@ -2359,6 +2399,28 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
   return { r: sum.r / sum.a, g: sum.g / sum.a, b: sum.b / sum.a, a: Math.min(1, sum.a / 255 / 3) };
 }
 
+/** How much a box is faded together with the text on it, what shows through both, and the contrast to keep as it's seen. */
+type Veil = { fade: number; after: RGBA; goal: number };
+
+/** The contrast of text on its box when both are faded onto what's behind them. */
+const throughVeil = (color: RGBA, surface: RGBA, behind: RGBA, fade: number) =>
+  seenContrast(over({ ...over(color, surface), a: fade }, behind), over({ ...surface, a: fade }, behind));
+
+/** The veil over an element's text, when the box it's on is see-through as a whole, like a faded button. */
+function veilOver(el: Element, ink: RGBA, on: RGBA): Veil | null {
+  if (![...dimmed].some((box) => holds(box, el))) return null;
+  let fade = 1;
+  for (let node: Element | null = surfaceOf(el); node; node = visualParent(node)) {
+    fade *= parseFloat(getComputedStyle(node).opacity);
+    const parent = visualParent(node);
+    if (!parent || surfaceOf(parent) === parent) {
+      const behind = parent && fade < 0.95 && fade > 0.2 ? surfaceColors(node) : null;
+      return behind && { fade, after: behind.after, goal: Math.min(4.5, throughVeil(ink, on, behind.before, fade)) };
+    }
+  }
+  return null;
+}
+
 function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
   throughFilters(el, () => fixText(el, originalContrast, style));
 }
@@ -2379,9 +2441,11 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
     return;
   }
   const before = originals.get(el), ink = before && parseColor(before.colors.color), on = before?.on && parseColor(before.on);
+  // The contrast it had was worked out from its own boxes, without one stacked between them and the text.
+  if (slope.on && ink) originalContrast = seenContrast(ink, over(slope.on, on || slope.on));
   if (parseColor(style.webkitTextFillColor)?.a === 0) return fixLetters(el, bg, on);
   const faded = slope.fade < 0.95 && slope.fade > 0.2 && ink && on ? Math.min(4.5, seenContrast(ink, on, slope.fade)) : 0;
-  const goal = Math.min(4.5, originalContrast), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal, slope.fade, faded);
+  const goal = Math.min(4.5, originalContrast), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal, slope.fade, faded, ink && on ? veilOver(el, ink, on) : null);
   if (!next) return;
   setInline(el, "color", next);
   const color = parseColor(next)!;

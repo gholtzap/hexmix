@@ -69,7 +69,7 @@ function* pixels(box: Box, shot: Bitmap) {
 }
 
 /** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. Text under a see-through layer, like the one behind a dialog, is judged without the layer. */
-function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil}: Pick<TextItem, 'color' | 'veil'>, painted: Bitmap) {
+function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil, on}: Pick<TextItem, 'color' | 'veil' | 'on'>, painted: Bitmap) {
   const seen = (shot: Bitmap, i: number) => [0, 1, 2].map((c) => veil ? Math.min(255, Math.max(0, Math.round((shot.data[i * 3 + c] - veil.add[c]) / veil.through))) : shot.data[i * 3 + c]);
   const values = ink.map((i) => {
     const under = seen(behind, i), surface = light(under[0], under[1], under[2]);
@@ -80,7 +80,8 @@ function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil}
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = i + dy * painted.width + dx; if (j >= 0 && j < painted.width * painted.height) { const [x, y, z] = seen(painted, j); most = Math.max(most, ratio(light(x, y, z), surface)); } }
       return most;
     }
-    const mixed = [r, g, b].map((v, c) => Math.round(v * a + under[c] * (1 - a)));
+    // A text faded together with its box differs from it by that much less. Faded alone, its box shows through.
+    const mixed = [r, g, b].map((v, c) => Math.round(Math.min(255, Math.max(0, on ? under[c] + (v - on[c]) * a : v * a + under[c] * (1 - a)))));
     return ratio(light(mixed[0], mixed[1], mixed[2]), surface);
   }).sort((x, y) => x - y);
   return values[Math.floor(values.length * 0.1)];

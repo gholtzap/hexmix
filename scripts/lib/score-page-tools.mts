@@ -1,7 +1,7 @@
 // Runs inside the page being scored. It reads the page and, between screenshots, hides its text or
 // flattens its photos. It knows nothing of what Hexmix did: every decision here is made from the page.
 export type Box = [left: number, top: number, right: number, bottom: number];
-export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null};
+export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: [number, number, number] | null};
 /** See-through boxes drawn over a text: what they add to each channel, and the share of what's under them that they let through. */
 export type Veil = {add: [number, number, number]; through: number};
 export type Control = {id: number; name: string; box: Box};
@@ -148,7 +148,8 @@ export function installTools() {
 
   // Photos. A picture is a photo when its 24 commonest colors, of 32,768, leave out a tenth of it or
   // more, or, for a photo on a plain backdrop, when they leave out a quarter of what isn't backdrop.
-  // One at least 200 pixels each way in a format made for photos is content too, like a book cover or a
+  // A JPEG always is. So is a picture that didn't load, where the browser draws its own icon.
+  // One at least 200 pixels each way in another format made for photos is content too, like a book cover or a
   // video's thumbnail, however few its colors. An SVG drawing isn't one unless it holds a picture. What a canvas drew wasn't saved, so all of its
   // box counts as a photo.
   const kinds = new Map<string, Promise<{photo: boolean; width: number; height: number}>>();
@@ -161,7 +162,9 @@ export function installTools() {
         if (/svg/.test(blob.type) || url.startsWith('data:image/svg')) return {...none, photo: /<image[\s>]/.test(await blob.text())};
         const bitmap = await createImageBitmap(blob), {width, height} = bitmap, head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
         const letters = String.fromCharCode(...head), lossy = head[0] === 0xff && head[1] === 0xd8 || /^....ftyp(avif|avis|heic|heix|mif1)/s.test(letters) || /^RIFF....WEBPVP8 /s.test(letters) || /^RIFF....WEBPVP8X/s.test(letters) && !(await blob.slice(0, 4096).text()).includes('VP8L');
-        if (lossy && Math.min(width, height) >= 200) return {photo: true, width, height};
+        // A JPEG is a photo at any size. Image servers send one in a newer format and keep its name.
+        const jpeg = head[0] === 0xff && head[1] === 0xd8 || /\.jpe?g(?![a-z\d])/i.test(url);
+        if (jpeg || lossy && Math.min(width, height) >= 200) return {photo: true, width, height};
         const w = Math.min(200, width), h = Math.min(200, height), c = new OffscreenCanvas(w, h).getContext('2d')!;
         c.imageSmoothingEnabled = false; c.drawImage(bitmap, 0, 0, w, h);
         const data = c.getImageData(0, 0, w, h).data, bins = new Map<number, number>();
@@ -179,7 +182,7 @@ export function installTools() {
   const markPhotos = async () => {
     for (const el of all().found) {
       const id = number(el);
-      if (el instanceof HTMLImageElement && el.currentSrc && (await kind(el.currentSrc)).photo || el.matches(always) || el instanceof SVGImageElement) nativeAttribute(el, 'data-score-photo', '');
+      if (el instanceof HTMLImageElement && el.currentSrc && (await kind(el.currentSrc)).photo || el instanceof HTMLImageElement && el.complete && !el.naturalWidth && el.currentSrc || el.matches(always) || el instanceof SVGImageElement) nativeAttribute(el, 'data-score-photo', '');
       for (const pseudo of ['', '::before', '::after']) {
         const value = nativeStyle(el, pseudo || undefined).backgroundImage;
         if (!value.includes('url(')) continue;
@@ -220,6 +223,16 @@ export function installTools() {
     return color;
   };
   /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
+  /** The color of the box a text is on, when the two are faded together, like a see-through button. What's behind it shows through both alike. */
+  const fadedWith = (el: Element): [number, number, number] | null => {
+    for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) {
+      const style = nativeStyle(n), [r, g, b, a] = rgba(style.backgroundColor);
+      if (style.backgroundImage !== 'none') return null;
+      if (a > 0.99) return opacity(n) < 0.99 ? [r, g, b] : null;
+      if (a > 0) return null;
+    }
+    return null;
+  };
   const veilOver = (el: Element, [left, top, right, bottom]: Box): Veil | null => {
     const root = el.getRootNode() as Document | ShadowRoot, over: [number, number, number, number][] = [];
     for (const node of root.elementsFromPoint((left + right) / 2 - scrollX, (top + bottom) / 2 - scrollY)) {
@@ -297,7 +310,7 @@ export function installTools() {
         const empty = field && !(el as HTMLInputElement).value;
         const style = empty ? nativeStyle(el, '::placeholder') : nativeStyle(el), color = rgba(style.webkitTextFillColor || style.color);
         color[3] *= opacity(el) * (empty ? +style.opacity : 1);
-        out.push({id: number(el), name: name(el), boxes, color: filtered(color, el), emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null});
+        out.push({id: number(el), name: name(el), boxes, color: filtered(color, el), emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null, on: fadedWith(el)});
       }
       hittable(false);
       return out;
