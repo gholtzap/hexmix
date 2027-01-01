@@ -12,9 +12,10 @@ type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
 type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
 /** `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
-type Original = { colors: Record<string, string>; textContrast?: number; layers?: Partial<Record<Layer, Shade>>; inDark?: boolean };
+type Original = { colors: Record<string, string>; textContrast?: number; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; inDark?: boolean };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
+type Field = HTMLInputElement | HTMLTextAreaElement;
 type Shade = { color: string; image: string };
 /** A hue family: its leading color, and in a family led by a pale tint, its strongest stronger color. */
 type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH; lead?: boolean };
@@ -693,7 +694,11 @@ async function scan() {
       // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
       // element shown only through its contents has no box of its own, but its text shows.
       if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
-      if (fg && bg) original.textContrast = contrast(hex(fg), hex(bg));
+      if (fg && bg) original.textContrast = seenContrast(fg, bg);
+    }
+    if (hasPlaceholder(el)) {
+      const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color), bg = effectiveBackground(el);
+      if (fg && bg) original.placeholder = { color, contrast: seenContrast(fg, bg) };
     }
   } } finally { passContent = null; }
 }
@@ -1400,6 +1405,7 @@ function fixColors(el: Element) {
   }
   keepButton(el, original);
   if (hasText(el)) fixContrast(el, original?.textContrast);
+  if (hasPlaceholder(el)) fixPlaceholder(el, original?.placeholder);
 }
 
 /**
@@ -1525,7 +1531,7 @@ function pictureUnder(el: Element, layer = false): Element | null {
     if (x < p.left || x > p.right || y < p.top || y > p.bottom || (p.right - p.left) * (p.bottom - p.top) < area * share) continue;
     if (holds(p.el, el) || holds(el, p.el) || !drawn(p.el)) continue;
     below ??= layer ? surfaceOf(visualParent(el) ?? document.documentElement) : surfaceOf(el);
-    if (holds(below, p.el) && (layer || !layerOver(p.el, el, rect))) return p.el;
+    if (holds(below, p.el) && !(layer ? drawnOver(p.el, el) : layerOver(p.el, el, rect))) return p.el;
   }
   return null;
 }
@@ -1591,6 +1597,29 @@ function drawn(picture: Element) {
   return picture.checkVisibility({ opacityProperty: true });
 }
 
+/** Where an element is drawn among others in `root`: below, with or above the plain content, by the outermost box that sets it. */
+function drawLevel(el: Element, root: Element) {
+  let level = 0;
+  for (let node: Element | null = el; node && node !== root; node = visualParent(node)) {
+    const style = getComputedStyle(node), placed = style.position !== "static", parent = visualParent(node);
+    const index = placed || (parent && /flex|grid/.test(getComputedStyle(parent).display)) ? parseInt(style.zIndex) : NaN;
+    // Plain content is at 0 and positioned boxes come just after it, before those with an index of 1.
+    if (!isNaN(index)) level = index || 0.5;
+    else if (style.opacity !== "1" || style.transform !== "none" || style.filter !== "none" || style.isolation === "isolate" || /^(fixed|sticky)$/.test(style.position)) level = 0.5;
+    else if (placed) level ||= 0.5;
+  }
+  return level;
+}
+
+/** Whether a picture is drawn over an element, like a chart on a canvas in front of the section's gradient. */
+function drawnOver(picture: Element, el: Element) {
+  let root = visualParent(el);
+  while (root && !holds(root, picture)) root = visualParent(root);
+  if (!root) return false;
+  const over = drawLevel(picture, root), under = drawLevel(el, root);
+  return over === under ? !!(el.compareDocumentPosition(picture) & Node.DOCUMENT_POSITION_FOLLOWING) : over > under;
+}
+
 /**
  * Whether a solid box is drawn between a picture and the text over it, like a page-colored panel
  * laid over a hero video with a round window cut into it: the text is on the panel, not on the video.
@@ -1648,7 +1677,7 @@ const layerKept = new Set<Element>();
 let layerCount = 0;
 
 /** Adds a rule for one of an element's ::before or ::after layers. */
-function layerRule(el: Element, layer: Layer, body: string) {
+function layerRule(el: Element, layer: Layer | "::placeholder", body: string) {
   let id = layerIds.get(el);
   if (!id) {
     id = String(++layerCount);
@@ -1775,6 +1804,64 @@ function laidUnder(under: Element, over: Element) {
 
 let sampler: CanvasRenderingContext2D | null = null;
 
+/** What text in an element is drawn on, or null on a picture that keeps its colors, or one that can't be read. */
+function textSurface(el: Element, originalContrast: number): RGBA | null {
+  const box = el.getBoundingClientRect();
+  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+  const picture = bg && pictureUnder(el);
+  // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
+  // as text inside the box is.
+  const url = picture && !picture.matches(pictureSelector) ? coverURL(getComputedStyle(picture)) : null;
+  // A picture that isn't one, like an error page in its place, shows only its box's color.
+  const broken = !!url && images.isBroken(url);
+  const average = url ? images.averageOf(url) : null;
+  if (url !== null) {
+    // A picture that barely covers its box, like a thin grid, leaves the text on the box's color.
+    if (!broken && !(average && average.a < 0.5)) bg = average && { ...average, a: 1 };
+  } else if (picture && !broken) {
+    const seen = pictureColor(picture, el);
+    const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
+    // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.
+    if (seen && seen.a >= 0.5 && !(source && images.drawable(source))) bg = null;
+    // Where a recolored picture can be read, its own color is the surface; transparent spots show
+    // what's under the picture, which isn't always what's under the text.
+    else if (seen) {
+      // A canvas's box keeps its own color, though it may not have been given it back yet.
+      const box = picture instanceof HTMLCanvasElement ? canvasBox(picture) : null;
+      const under = (box && parseColor(originals.get(box)!.colors["background-color"])) || effectiveBackground(visualParent(picture)) || bg!;
+      bg = over(seen, under);
+    }
+    // A picture the page can't read is taken to be solid when it's a video, or an image that is a
+    // JPEG or fills the text's surface, or when the text was hard to read on its background alone.
+    // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
+    else if (solidPicture(picture, el) || originalContrast < 3) bg = null;
+  }
+  // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
+  const between = bg && !picture ? boxBetween(el) : null;
+  if (between && bg) bg = over(between, bg);
+  return bg;
+}
+
+/** The color a see-through color makes on a surface, blended as browsers do. */
+function over(color: RGBA, surface: RGBA): RGBA {
+  const blend = (channel: "r" | "g" | "b") => surface[channel] + (color[channel] - surface[channel]) * color.a;
+  return { r: blend("r"), g: blend("g"), b: blend("b"), a: 1 };
+}
+
+/** The contrast of a color on a surface as it's seen, with the surface showing through a see-through color. */
+function seenContrast(color: RGBA, surface: RGBA) {
+  return contrast(hex(over(color, surface)), hex(surface));
+}
+
+/** A color that reaches a contrast on a surface: the same one made less see-through if that's enough, or else the palette's text or background color, or black or white. Null if it's fine as it is. */
+function readableColor(fg: RGBA, surface: RGBA, goal: number): string | null {
+  // A rounding step short of the goal isn't.
+  if (seenContrast(fg, surface) >= goal - 0.05) return null;
+  for (let a = Math.ceil(fg.a * 20 + 0.01) / 20; fg.a < 1 && a <= 1; a = Math.round(a * 20 + 1) / 20) if (seenContrast({ ...fg, a }, surface) >= goal) return format({ ...fg, a });
+  const candidates = [palette!.text, palette!.background, "#000000", "#ffffff"], on = hex(surface);
+  return candidates.find((c) => contrast(c, on) >= goal) ?? candidates.reduce((a, b) => (contrast(a, on) > contrast(b, on) ? a : b));
+}
+
 /**
  * The picture's color where the text is drawn: transparent where the picture leaves the spot
  * empty, or undefined when the browser doesn't let the page read the picture.
@@ -1826,39 +1913,7 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
 function fixContrast(el: Element, originalContrast = 4.5) {
   const fg = parseColor(getComputedStyle(el).color);
   if (!fg) return;
-  const box = el.getBoundingClientRect();
-  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 });
-  const picture = bg && pictureUnder(el);
-  // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
-  // as text inside the box is.
-  const url = picture && !picture.matches(pictureSelector) ? coverURL(getComputedStyle(picture)) : null;
-  // A picture that isn't one, like an error page in its place, shows only its box's color.
-  const broken = !!url && images.isBroken(url);
-  const average = url ? images.averageOf(url) : null;
-  if (url !== null) {
-    // A picture that barely covers its box, like a thin grid, leaves the text on the box's color.
-    if (!broken && !(average && average.a < 0.5)) bg = average && { ...average, a: 1 };
-  } else if (picture && !broken) {
-    const seen = pictureColor(picture, el);
-    const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture;
-    // A picture that isn't recolored, like a photo, keeps its colors, and text on it was designed for them.
-    if (seen && seen.a >= 0.5 && !(source && images.drawable(source))) bg = null;
-    // Where a recolored picture can be read, its own color is the surface; transparent spots show
-    // what's under the picture, which isn't always what's under the text.
-    else if (seen) {
-      // A canvas's box keeps its own color, though it may not have been given it back yet.
-      const box = picture instanceof HTMLCanvasElement ? canvasBox(picture) : null;
-      const under = (box && parseColor(originals.get(box)!.colors["background-color"])) || effectiveBackground(visualParent(picture)) || bg!;
-      bg = { r: under.r + (seen.r - under.r) * seen.a, g: under.g + (seen.g - under.g) * seen.a, b: under.b + (seen.b - under.b) * seen.a, a: 1 };
-    }
-    // A picture the page can't read is taken to be solid when it's a video, or an image that is a
-    // JPEG or fills the text's surface, or when the text was hard to read on its background alone.
-    // Otherwise it may be transparent, like a canvas effect, and the text sits on the background.
-    else if (solidPicture(picture, el) || originalContrast < 3) bg = null;
-  }
-  // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
-  const between = bg && !picture ? boxBetween(el) : null;
-  if (between && bg) bg = { r: bg.r + (between.r - bg.r) * between.a, g: bg.g + (between.g - bg.g) * between.a, b: bg.b + (between.b - bg.b) * between.a, a: 1 };
+  const bg = textSurface(el, originalContrast);
   // Pictures keep their colors, so text drawn on one keeps the color and the shadow it was designed with.
   if (!bg) {
     const before = originals.get(el)?.colors, shadow = before?.["text-shadow"];
@@ -1866,11 +1921,19 @@ function fixContrast(el: Element, originalContrast = 4.5) {
     if (shadow && shadow !== "none" && getComputedStyle(el).textShadow !== shadow) setInline(el, "text-shadow", shadow);
     return;
   }
-  const surface = hex(bg), goal = Math.min(4.5, originalContrast);
-  if (contrast(hex(fg), surface) >= goal - 0.05) return;
-  const candidates = [palette!.text, palette!.background, "#000000", "#ffffff"];
-  const best = candidates.find((c) => contrast(c, surface) >= goal) ?? candidates.reduce((a, b) => (contrast(a, surface) > contrast(b, surface) ? a : b));
-  setInline(el, "color", best);
+  const next = readableColor(fg, bg, Math.min(4.5, originalContrast));
+  if (next) setInline(el, "color", next);
+}
+
+const hasPlaceholder = (el: Element): el is Field => (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !!el.placeholder;
+
+/** A field's placeholder is text too: it stays as readable as it was, up to the same goal. */
+function fixPlaceholder(el: Field, original: Original["placeholder"]) {
+  const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color);
+  if (!fg) return;
+  const goal = Math.min(4.5, original?.contrast ?? 4.5), bg = textSurface(el, goal);
+  const next = bg ? readableColor(fg, bg, goal) : original && original.color !== color ? original.color : null;
+  if (next) layerRule(el, "::placeholder", `color:${next}!important`);
 }
 
 /**
