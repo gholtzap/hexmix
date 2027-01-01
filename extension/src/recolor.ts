@@ -61,7 +61,10 @@ let canvas: RGBA | null = null;
 /** The color behind most of the page: the root's own, or that of a wrapper covering most of it. */
 let surface: RGBA | null = null;
 /** Pictures on the page, in page coordinates, to notice text drawn over them. */
-let pictures: { el: Element; left: number; top: number; right: number; bottom: number }[] = [];
+type Placed = { el: Element; left: number; top: number; right: number; bottom: number };
+let pictures: Placed[] = [];
+/** Empty boxes that draw a gradient and lie behind or over others, like a glow along a section's edge. */
+let glows: Placed[] = [];
 let palette: Palette | null = null;
 let overrides: Overrides = {};
 let applied = false;
@@ -148,6 +151,11 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
       const next = fn(triplet);
       return next ? toHslTriplet(next) : value;
     }
+  }
+  if (model && (fn === mapColor || fn === mapInDark) && value.includes("gradient(")) {
+    const layers = splitLayers(value), map = fn;
+    if (layers.length > 1) return layers.map((layer) => visit(layer, prop, fn)).join(",");
+    if (fadesToPage(value)) fn = (color) => fadeColor(color) ?? map(color);
   }
   return value.replace(custom ? tokens : tokensWithNames, (token: string): string => {
     if (/^url\(/i.test(token)) return recolorURL(token, fn);
@@ -471,11 +479,11 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }, 
       const stops: RGBA[] = [];
       visit(style.backgroundImage, "x", (c) => (stops.push(c), null));
       const under = base && base.a > 0.5 ? base : stops.some((c) => c.a > 0.5) ? effectiveBackground(visualParent(node), at) : null;
-      const box = at && under ? node.getBoundingClientRect() : null, there = box && linearAt(style, box, at!);
+      const box = at && under ? node.getBoundingClientRect() : null, there = box && gradientAt(style, box, at!);
       if (there) {
         if (slope) {
           slope.box = node;
-          for (const end of textEnds(el!)) { const color = linearAt(style, box, end); if (color) slope.ends.push(over(color, under!)); }
+          for (const end of textEnds(el!)) { const color = gradientAt(style, box, end); if (color) slope.ends.push(over(color, under!)); }
         }
         return over(there, under!);
       }
@@ -503,13 +511,31 @@ function textEnds(el: Element) {
   return [{ x: left, y }, { x: right, y }, { x, y: top }, { x, y: bottom }];
 }
 
+/** The center and radii of a radial gradient in a box, from what comes before its colors, or null when it can't be worked out. */
+function radialShape(value: string, w: number, h: number) {
+  const size = (part: string, whole: number) => (part.endsWith("%") ? (parseFloat(part) / 100) * whole : /^-?[\d.]+px$/.test(part) ? parseFloat(part) : NaN);
+  const [form, place = "50% 50%"] = value.split(/\s*\bat\s+/);
+  const sides: Record<string, string> = { left: "0%", top: "0%", center: "50%", right: "100%", bottom: "100%" };
+  const spot = place.split(/\s+/).map((part) => sides[part] ?? part);
+  const x = size(spot[0], w), y = size(spot[1] ?? "50%", h);
+  const sizes = form.split(/\s+/).filter((part) => /^-?[\d.]/.test(part)), circle = /circle/.test(form) || sizes.length === 1;
+  const near = /closest/.test(form), pick = near ? Math.min : Math.max;
+  const sx = pick(Math.abs(x), Math.abs(w - x)), sy = pick(Math.abs(y), Math.abs(h - y));
+  let rx = sx, ry = sy;
+  if (sizes.length) [rx, ry] = [size(sizes[0], w), size(sizes[1] ?? sizes[0], h)];
+  // Out to a corner, an ellipse keeps the proportions it has out to the sides.
+  else if (!/side/.test(form)) [rx, ry] = circle ? [Math.hypot(sx, sy), Math.hypot(sx, sy)] : [sx * Math.SQRT2, sy * Math.SQRT2];
+  else if (circle) rx = ry = pick(sx, sy);
+  return [x, y, rx, ry].every(Number.isFinite) && rx > 0 && ry > 0 ? { x, y, rx, ry } : null;
+}
+
 /**
- * The color of a box's linear gradient at a point on the screen, or null when the background is
+ * The color of a box's linear or radial gradient at a point on the screen, or null when the background is
  * anything else: several layers, a sized or repeating gradient, or one the color can't be read from.
  */
-function linearAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: number }): RGBA | null {
+function gradientAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: number }): RGBA | null {
   const image = style.backgroundImage;
-  const inner = image.match(/^linear-gradient\((.*)\)$/)?.[1];
+  const [, kind, inner] = image.match(/^(linear|radial)-gradient\((.*)\)$/) ?? [];
   // A gradient has no size of its own, so covering or fitting the box fills it like the default.
   if (!inner || !/^(auto( auto)?|cover|contain|100%( 100%)?)$/.test(style.backgroundSize) || style.backgroundAttachment === "fixed") return null;
   const args: string[] = [];
@@ -520,26 +546,35 @@ function linearAt(style: CSSStyleDeclaration, box: DOMRect, at: { x: number; y: 
     else if (inner[i] === "," && depth === 0) { args.push(inner.slice(start, i).trim()); start = i + 1; }
   }
   args.push(inner.slice(start).trim());
-  // The direction, as a unit vector on the screen; the default runs top to bottom.
-  const w = box.width, h = box.height;
-  let dx = 0, dy = 1;
-  const first = args[0];
-  const angle = first.match(/^(-?[\d.]+)(deg|turn|rad|grad)$/);
-  if (angle) {
-    const turns = { deg: 1 / 360, turn: 1, rad: 1 / (2 * Math.PI), grad: 1 / 400 }[angle[2] as "deg"] * parseFloat(angle[1]);
-    dx = Math.sin(turns * 2 * Math.PI); dy = -Math.cos(turns * 2 * Math.PI);
-    args.shift();
-  } else if (first.startsWith("to ")) {
-    const sx = /right/.test(first) ? 1 : /left/.test(first) ? -1 : 0, sy = /bottom/.test(first) ? 1 : /top/.test(first) ? -1 : 0;
-    // Toward a corner, the gradient runs at right angles to the other diagonal.
-    [dx, dy] = sx && sy ? [sx * h, sy * w] : [sx, sy];
-    const n = Math.hypot(dx, dy) || 1;
-    dx /= n; dy /= n;
-    args.shift();
+  const w = box.width, h = box.height, first = args[0];
+  // How far along the gradient the point is, and the gradient's length in pixels.
+  let t = 0, length = 0;
+  if (kind === "radial") {
+    const shaped = /^(circle|ellipse|closest|farthest|at |-?[\d.]+(px|%))/.test(first), shape = radialShape(shaped ? first : "", w, h);
+    if (!shape) return null;
+    if (shaped) args.shift();
+    length = shape.rx;
+    t = Math.hypot((at.x - box.left - shape.x) / shape.rx, (at.y - box.top - shape.y) / shape.ry);
+  } else {
+    // The direction, as a unit vector on the screen; the default runs top to bottom.
+    let dx = 0, dy = 1;
+    const angle = first.match(/^(-?[\d.]+)(deg|turn|rad|grad)$/);
+    if (angle) {
+      const turns = { deg: 1 / 360, turn: 1, rad: 1 / (2 * Math.PI), grad: 1 / 400 }[angle[2] as "deg"] * parseFloat(angle[1]);
+      dx = Math.sin(turns * 2 * Math.PI); dy = -Math.cos(turns * 2 * Math.PI);
+      args.shift();
+    } else if (first.startsWith("to ")) {
+      const sx = /right/.test(first) ? 1 : /left/.test(first) ? -1 : 0, sy = /bottom/.test(first) ? 1 : /top/.test(first) ? -1 : 0;
+      // Toward a corner, the gradient runs at right angles to the other diagonal.
+      [dx, dy] = sx && sy ? [sx * h, sy * w] : [sx, sy];
+      const n = Math.hypot(dx, dy) || 1;
+      dx /= n; dy /= n;
+      args.shift();
+    }
+    length = Math.abs(w * dx) + Math.abs(h * dy);
+    t = ((at.x - (box.left + w / 2)) * dx + (at.y - (box.top + h / 2)) * dy) / length + 0.5;
   }
-  const length = Math.abs(w * dx) + Math.abs(h * dy);
   if (!length) return null;
-  const t = ((at.x - (box.left + w / 2)) * dx + (at.y - (box.top + h / 2)) * dy) / length + 0.5;
   // Stops, each with a color and up to two positions along the line, as fractions.
   const stops: { color: RGBA; pos: number | null }[] = [];
   for (const arg of args) {
@@ -632,16 +667,18 @@ function pageElements(): Element[] {
 
 /** Measures pictures again where they are now: a carousel slides its photos after the page is first read. */
 function placePictures() {
-  pictures = pictures.filter((p) => p.el.isConnected).map((p) => {
-    const rect = p.el.getBoundingClientRect();
-    return { el: p.el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY };
-  });
+  const place = ({ el }: Placed): Placed => {
+    const rect = el.getBoundingClientRect();
+    return { el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY };
+  };
+  [pictures, glows] = [pictures, glows].map((list) => list.filter((p) => p.el.isConnected).map(place));
 }
 
 async function scan() {
   stats = new Map();
   originals = new WeakMap();
   pictures = [];
+  glows = [];
   const sheets = await readableSheets();
   rgbVariables = new Set();
   const styles: CSSStyleDeclaration[] = [];
@@ -696,6 +733,9 @@ async function scan() {
     if (style.backgroundImage !== "none") {
       const stops: RGBA[] = [];
       visit(style.backgroundImage, "x", (color) => (stops.push(color), null));
+      if (area && /^(absolute|fixed)$/.test(style.position) && !el.childElementCount && !textOf(el) && /^(linear|radial)-gradient/.test(style.backgroundImage)) {
+        glows.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
+      }
       for (const stop of stops) record(stop, (area * gradientWeight) / stops.length);
     }
     if (parseFloat(style.borderTopWidth) > 0) {
@@ -884,6 +924,28 @@ function grayFor(l: number) {
   const goal = Math.min(faint, contrast(gray(l), gray(bg.l)) * 1.01);
   while (t < 1 && contrast(hex(at(t)), surface) < goal) t += 0.005;
   return at(t);
+}
+
+/** Whether a gradient on a light page runs from a color into the page's own, like a glow along a section's edge. */
+function fadesToPage(value: string) {
+  const { bg } = model!;
+  let fades = false;
+  if (bg.l >= 0.85 && !/url\(/i.test(value)) visit(value, "x", (color) => { const lch = toOklch(color); if (color.a === 1 && isNeutral(lch) && Math.abs(lch.l - bg.l) <= 0.05) fades = true; return null; });
+  return fades;
+}
+
+/**
+ * A tint in a gradient that fades into the page: as far from its family's color toward the palette's
+ * background as it was toward the page's. Lighter tints alone would grow brighter on a dark palette,
+ * and then turn dark all at once. Null for a color that isn't on the way to the page.
+ */
+function fadeColor(color: RGBA): RGBA | null {
+  const { bg, clusters, target } = model!, lch = toOklch(color), key = hex(color);
+  const cluster = overrides[key] || isNeutral(lch) ? null : nearestCluster(clusters, lch);
+  if (!cluster || cluster.rep.l >= 0.85 || lch.l <= cluster.rep.l) return null;
+  const next = mix(target[cluster.role], target.background, Math.min(1, (lch.l - cluster.rep.l) / (bg.l - cluster.rep.l)));
+  if (!produced.has(hex(next))) produced.set(hex(next), key);
+  return { ...next, a: color.a };
 }
 
 /** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
@@ -1489,7 +1551,7 @@ function surfaceColors(el: Element): Surface | null {
     if (image !== "none") {
       // A linear gradient's color where the element is, over what's under it.
       const box = el.getBoundingClientRect();
-      const there = linearAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, node.getBoundingClientRect(), { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+      const there = gradientAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, node.getBoundingClientRect(), { x: box.left + box.width / 2, y: box.top + box.height / 2 });
       if (!there) return null;
       // Where the gradient is solid, what's under it doesn't show.
       if (there.a >= 0.99) return { before: { ...there, a: 1 }, after: { ...map(there), a: 1 } };
@@ -1563,6 +1625,15 @@ function pictureUnder(el: Element, layer = false): Element | null {
     if (holds(below, p.el) && !(layer ? drawnOver(p.el, el) : layerOver(p.el, el, rect))) return p.el;
   }
   return null;
+}
+
+/** The glows that show between some text and the box it's on, from the lowest up. */
+function glowsUnder(el: Element, rect: DOMRect): Element[] {
+  const x = rect.left + rect.width / 2 + scrollX, y = rect.top + rect.height / 2 + scrollY;
+  const near = glows.filter((g) => x >= g.left && x <= g.right && y >= g.top && y <= g.bottom && g.el.checkVisibility({ opacityProperty: true }));
+  if (!near.length) return [];
+  const below = surfaceOf(el);
+  return near.map((g) => g.el).filter((glow) => holds(below, glow) && !drawnOver(glow, el));
 }
 
 /**
@@ -1866,6 +1937,13 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
   const between = bg && !picture ? boxBetween(el) : null;
   if (between && bg) bg = over(between, bg);
+  // A glow under the text shows over its box.
+  if (bg && !picture && !between) for (const glow of glowsUnder(el, box)) {
+    const look = getComputedStyle(glow), frame = glow.getBoundingClientRect(), faded = parseFloat(look.opacity);
+    const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(look, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
+    if (slope) { const below = bg; slope.ends = textEnds(el).map((end, i) => shine(end, slope.ends[i] ?? below)); }
+    bg = shine({ x: box.left + box.width / 2, y: box.top + box.height / 2 }, bg);
+  }
   // The gradient's ends only count while it's what the text is on.
   if (slope && (picture || between)) { slope.box = null; slope.ends.length = 0; }
   return bg;
