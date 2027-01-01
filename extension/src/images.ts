@@ -311,11 +311,29 @@ export function createImages(host: ImageHost) {
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
       // An animation is judged by its first frame.
       const graphic = analyze(bitmap, isLossy(head));
+      if (!graphic && !animated) keepCopy(url, bitmap);
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
     }
   }
+
+  /** Small copies of photos with see-through parts, by URL: what's under those parts shows, and the page can't read a picture from another site. */
+  const copies = new Map<string, ImageData>();
+  const recheckedFor = new WeakMap<Element, string>();
+
+  function keepCopy(url: string, bitmap: ImageBitmap) {
+    const scale = Math.min(1, 64 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(bitmap, 0, 0, width, height);
+    const copy = context.getImageData(0, 0, width, height);
+    for (let i = 3; i < copy.data.length; i += 4) if (copy.data[i] < 250) { copies.set(url, copy); break; }
+    if (copies.size > maxSources) copies.delete(copies.keys().next().value!);
+  }
+
+  /** The small copy of an image that is a photo with see-through parts, once it's downloaded. */
+  const copyOf = (el: Element) => (el instanceof HTMLImageElement && copies.size ? copies.get(bare(urlsOf(el)[0] ?? "")) ?? null : null);
 
   /** The picture's bytes: directly when the browser allows it, otherwise through the extension on sites the user allowed. */
   async function bytesOf(url: string): Promise<Blob | null> {
@@ -982,6 +1000,8 @@ export function createImages(host: ImageHost) {
         hide(el);
         // Photos, animations and pictures the extension can't read are toned instead; tiny or broken ones are left alone.
         if (done.kind === "photo" || done.kind === "unreadable") tone(el, true);
+        // What's on its see-through parts was taken to be on a photo until now.
+        if (copyOf(el) && recheckedFor.get(el) !== url) { recheckedFor.set(el, url); recheck(el); }
         return;
       }
       tone(el, false);
@@ -1067,6 +1087,11 @@ export function createImages(host: ImageHost) {
       if (!shownURL) return restore(el);
       write(el, track(el), attrOf(el), shownURL);
     }
+    recheck(el);
+  }
+
+  /** Has what's drawn on a picture checked again, together with what's on others that change at about the same time. */
+  function recheck(el: Element) {
     swappedNow.push(el);
     clearTimeout(swapTimer);
     swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; releaseBrief(); if (active) host.swapped(list); }, 60);
@@ -1443,7 +1468,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, copyOf, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
