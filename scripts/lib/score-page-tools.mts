@@ -205,6 +205,20 @@ export function installTools() {
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
 
   const hittable = switchable(() => `*${strong}{pointer-events:auto!important}`);
+  const swatch = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true})!;
+  /** A text's color after the filters on the boxes it's in, as the browser works them out. */
+  const filtered = (color: [number, number, number, number], el: Element) => {
+    for (let box: Element | null = el; box; box = box.parentElement ?? (box.getRootNode() as ShadowRoot).host ?? null) {
+      const filter = nativeStyle(box).filter.match(/\b(?:brightness|contrast|saturate|grayscale|invert|sepia|hue-rotate)\([^)]*\)/g)?.join(' ');
+      if (!filter) continue;
+      swatch.filter = filter;
+      swatch.fillStyle = `rgb(${color[0]} ${color[1]} ${color[2]})`;
+      swatch.fillRect(0, 0, 1, 1);
+      const [r, g, b] = swatch.getImageData(0, 0, 1, 1).data;
+      color = [r, g, b, color[3]];
+    }
+    return color;
+  };
   /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
   const veilOver = (el: Element, [left, top, right, bottom]: Box): Veil | null => {
     const root = el.getRootNode() as Document | ShadowRoot, over: [number, number, number, number][] = [];
@@ -281,7 +295,7 @@ export function installTools() {
         const empty = field && !(el as HTMLInputElement).value;
         const style = empty ? nativeStyle(el, '::placeholder') : nativeStyle(el), color = rgba(style.webkitTextFillColor || style.color);
         color[3] *= opacity(el) * (empty ? +style.opacity : 1);
-        out.push({id: number(el), name: name(el), boxes, color, emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null});
+        out.push({id: number(el), name: name(el), boxes, color: filtered(color, el), emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null});
       }
       hittable(false);
       return out;

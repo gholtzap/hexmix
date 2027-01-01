@@ -12,7 +12,7 @@ type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
 type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
 /** `behind` is the ::before or ::after box that fills the element with a solid color, like a pill drawn behind a label. `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
-type Original = { colors: Record<string, string>; textContrast?: number; on?: string; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; fills?: Partial<Record<Layer, RGBA>>; behind?: Layer; inDark?: boolean };
+type Original = { colors: Record<string, string>; textContrast?: number; on?: string; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; fills?: Partial<Record<Layer, RGBA>>; shadows?: Partial<Record<Layer, string>>; behind?: Layer; inDark?: boolean };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -151,8 +151,8 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
       const shade = prop === "box-shadow" && model && (fn === mapColor || fn === mapInDark) ? shadeOf(layers.filter(dropShadow)) : 0, map = fn;
       const ring = shade ? (color: RGBA) => { const next = map(color); return next && color.a < 0.3 ? { ...next, a: inkFor(color, next, shade) } : next; } : fn;
       const out = layers.map((layer) => (dropShadow(layer) ? layer : visit(layer, "ring", ring)));
-      // A card set off by its shadow alone gets a faint ring for it.
-      const edge = shade && layers.every((layer) => dropShadow(layer) || clear(layer)) ? edgeFor(shade) : null;
+      // A card set off by its shadow alone gets a faint ring for it. A highlight drawn inside the card doesn't set it off.
+      const edge = shade && layers.every((layer) => dropShadow(layer) || clear(layer) || /\binset\b/.test(layer)) ? edgeFor(shade) : null;
       return (edge ? [...out, `0 0 0 1px ${edge}`] : out).join(",");
     }
   }
@@ -731,6 +731,7 @@ function placePictures() {
 async function scan() {
   stats = new Map();
   originals = new WeakMap();
+  filters = new Map();
   pictures = [];
   glows = [];
   const sheets = await readableSheets();
@@ -759,6 +760,7 @@ async function scan() {
       if (contentOf(el, layer) === "none") continue;
       const look = getComputedStyle(el, layer), shade = tint(look), fill = look.display === "none" ? null : parseColor(look.backgroundColor);
       if (shade) (original.layers ??= {})[layer] = shade;
+      if (look.display !== "none" && look.boxShadow !== "none" && splitLayers(look.boxShadow).some(dropShadow)) (original.shadows ??= {})[layer] = look.boxShadow;
       if (!fill || fill.a < 0.99) continue;
       (original.fills ??= {})[layer] = fill;
       if (look.position === "absolute" && parseFloat(look.opacity) >= 0.5 && parseFloat(look.width) >= (el as HTMLElement).offsetWidth * 0.9 && parseFloat(look.height) >= (el as HTMLElement).offsetHeight * 0.9) original.behind = layer;
@@ -766,6 +768,7 @@ async function scan() {
     const parent = visualParent(el);
     if (parent && originals.get(parent)?.inDark) original.inDark = true;
     originals.set(el, original);
+    if (style.filter !== "none" && colorFilter.test(style.filter)) filters.set(el, style.filter);
     // Hidden elements keep their originals for later but don't count toward the page's colors, and
     // neither do the shapes of masks and clip paths, which are never seen.
     if (style.display === "none" || style.visibility === "hidden" || shaping(el)) continue;
@@ -814,11 +817,11 @@ async function scan() {
       // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
       // element shown only through its contents has no box of its own, but its text shows.
       if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
-      if (fg && bg) { original.textContrast = seenContrast(fg, bg); original.on = hex(bg); }
+      if (fg && bg) { original.textContrast = throughFilters(el, () => seenContrast(fg, bg)); original.on = hex(bg); }
     }
     if (hasPlaceholder(el)) {
       const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color), bg = effectiveBackground(el);
-      if (fg && bg) original.placeholder = { color, contrast: seenContrast(fg, bg) };
+      if (fg && bg) original.placeholder = { color, contrast: throughFilters(el, () => seenContrast(fg, bg)) };
     }
   } } finally { passContent = null; }
 }
@@ -1623,6 +1626,7 @@ function fixColors(el: Element): string | undefined {
   keepLayerScrims(el, original, computed);
   if (map !== mapColor) mapLayers(el, original, map);
   mapFills(el, original, map);
+  mapShadows(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && backsCanvas(el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
@@ -2065,6 +2069,18 @@ function mapFills(el: Element, original: Original | undefined, map: (color: RGBA
   }
 }
 
+/**
+ * A ::before or ::after box's dark shadow stays dark, as a box's own does. Its color can come from a
+ * variable, which turns light with the palette's text color, and the shadow would glow over what's under it.
+ */
+function mapShadows(el: Element, original: Original | undefined, map: (color: RGBA) => RGBA) {
+  if (!original?.shadows) return;
+  for (const [layer, shadow] of Object.entries(original.shadows) as [Layer, string][]) {
+    const next = visit(shadow, "box-shadow", map);
+    if (colorsIn(getComputedStyle(el, layer).boxShadow).join() !== colorsIn(next).join()) layerRule(el, layer, `box-shadow:${next}!important`);
+  }
+}
+
 /** The color of the ::before or ::after box that fills an element behind its contents, if it has one. */
 function layerFill(el: Element): RGBA | null {
   const layer = originals.get(el)?.behind, color = layer ? parseColor(getComputedStyle(el, layer).backgroundColor) : null;
@@ -2204,9 +2220,38 @@ function over(color: RGBA, surface: RGBA): RGBA {
   return { r: blend("r"), g: blend("g"), b: blend("b"), a: 1 };
 }
 
+/** Boxes whose filter changes the colors of everything in them, like a muted app window drawn in a hero. */
+let filters = new Map<Element, string>();
+const colorFilter = /\b(?:brightness|contrast|saturate|grayscale|invert)\(/;
+/** What those filters do to a color, where the text being checked is. */
+let lens: ((color: RGBA) => RGBA) | null = null;
+
+/** Runs a check of an element's contrast with its colors seen through the filters over it. */
+function throughFilters<T>(el: Element, check: () => T): T {
+  const over: string[] = [];
+  if (filters.size) for (let box: Element | null = el; box; box = visualParent(box)) { const filter = filters.get(box); if (filter) over.push(filter); }
+  if (!over.length) return check();
+  const outer = lens;
+  lens = (color) => over.reduce(filtered, color);
+  try { return check(); } finally { lens = outer; }
+}
+
+/** A solid color after a CSS filter's brightness, contrast and saturation, which browsers clamp after each step. */
+function filtered(color: RGBA, filter: string): RGBA {
+  let { r, g, b } = color;
+  const clamp = (v: number) => Math.min(255, Math.max(0, v));
+  for (const [, name, value] of filter.matchAll(/\b(brightness|contrast|saturate|grayscale|invert)\(([\d.]+)\)/g)) {
+    const k = +value, gray = 0.213 * r + 0.715 * g + 0.072 * b, kept = name === "grayscale" ? 1 - Math.min(1, k) : k;
+    const change = (v: number) => clamp(name === "brightness" ? v * k : name === "contrast" ? (v - 127.5) * k + 127.5 : name === "invert" ? v * (1 - 2 * k) + 255 * k : gray + (v - gray) * kept);
+    [r, g, b] = [change(r), change(g), change(b)];
+  }
+  return { r, g, b, a: color.a };
+}
+
 /** The contrast of a color on a surface as it's seen, with the surface showing through a see-through color. */
 function seenContrast(color: RGBA, surface: RGBA, fade = 1) {
-  return contrast(hex(over(fade < 1 ? { ...color, a: color.a * fade } : color, surface)), hex(surface));
+  const ink = over(fade < 1 ? { ...color, a: color.a * fade } : color, surface);
+  return lens ? contrast(hex(lens(ink)), hex(lens(surface))) : contrast(hex(ink), hex(surface));
 }
 
 /** A color that reaches a contrast on every surface its text is on: the same one made less see-through if that's enough, or else the palette's text or background color, or black or white. Null if it's fine as it is. */
@@ -2280,6 +2325,10 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
 }
 
 function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
+  throughFilters(el, () => fixText(el, originalContrast, style));
+}
+
+function fixText(el: Element, originalContrast: number, style: CSSStyleDeclaration) {
   const fg = parseColor(style.color);
   if (!fg) return;
   // Along a gradient, the text may be harder to read at its ends than in its middle.
@@ -2318,15 +2367,15 @@ function fixLetters(el: Element, surface: RGBA, on?: RGBA | null | "") {
   const before = box && originals.get(box)?.colors["background-image"];
   if (!box || !on || !before || !before.includes("gradient(") || before.includes("url(")) return;
   const goals: number[] = [];
-  visit(before, "x", (color) => (goals.push(Math.min(4.5, contrast(hex(over(color, on)), hex(on)))), null));
-  const now = getComputedStyle(box).backgroundImage, under = hex(surface);
+  visit(before, "x", (color) => (goals.push(Math.min(4.5, seenContrast(color, on))), null));
+  const now = getComputedStyle(box).backgroundImage;
   let at = 0;
   const next = visit(now, "x", (color) => {
     const goal = goals[at++] ?? 1;
-    if (contrast(hex(over(color, surface)), under) >= goal - 0.05) return null;
+    if (seenContrast(color, surface) >= goal - 0.05) return null;
     for (let t = 0.05; t <= 1; t += 0.05) for (const value of [0, 255]) {
       const moved = mix(color, { r: value, g: value, b: value, a: 1 }, t, color.a);
-      if (contrast(hex(over(moved, surface)), under) >= goal) return moved;
+      if (seenContrast(moved, surface) >= goal) return moved;
     }
     return null;
   });
@@ -2351,7 +2400,7 @@ function fixPlaceholder(el: Field, original: Original["placeholder"]) {
   const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color);
   if (!fg) return;
   const goal = Math.min(4.5, original?.contrast ?? 4.5), bg = textSurface(el, goal);
-  const next = bg ? readableColor(fg, [bg], goal) : original && original.color !== color ? original.color : null;
+  const next = bg ? throughFilters(el, () => readableColor(fg, [bg], goal)) : original && original.color !== color ? original.color : null;
   if (next) layerRule(el, "::placeholder", `color:${next}!important`);
 }
 
