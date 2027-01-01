@@ -480,10 +480,10 @@ function coverURL(style: CSSStyleDeclaration) {
   return style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1] ?? "";
 }
 
-/** The one picture a box's background repeats in both directions, like a texture, if that's all it draws. */
-function tiledURL(style: CSSStyleDeclaration) {
-  if (style.backgroundRepeat !== "repeat") return null;
-  return style.backgroundImage.match(/^url\("([^"]+)"\)$/)?.[1] ?? null;
+/** The one picture a box's background covers it with, repeated like a texture or drawn once as large as the box, if that's all it draws. */
+function filledURL(style: CSSStyleDeclaration, node: Element) {
+  const url = style.backgroundImage.match(/^url\("([^"]+)"\)$/)?.[1] ?? null;
+  return url && (style.backgroundRepeat === "repeat" || images.covers(url, style, node.getBoundingClientRect())) ? url : null;
 }
 
 /** Whether every background layer is sized to cover only a thin strip of its box. */
@@ -535,8 +535,8 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
           // A recolored picture's own average color stands in for it, unless it barely covers the box, like a thin grid.
           if (!average || average.a >= 0.5) return average && { ...average, a: 1 };
         }
-        // So does that of a solid one repeated all over the box.
-        const tile = url === null ? tiledURL(style) : null, color = tile && images.averageOf(tile);
+        // So does that of a solid one that fills the box some other way.
+        const filled = url === null ? filledURL(style, node) : null, color = filled && images.averageOf(filled);
         if (color && color.a >= 0.98) return { ...color, a: 1 };
         if (base && base.a > 0.5) return base;
         continue;
