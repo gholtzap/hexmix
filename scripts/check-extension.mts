@@ -1332,7 +1332,8 @@ try {
   await pics.waitForFunction(old => { const c = getComputedStyle(document.getElementById('denseset')!).content; return c.includes('blob:') && c !== old; }, oneX, {timeout: 8000})
     .catch(() => { throw new Error('An image set’s picture for a denser screen is not recolored'); });
   await cdp.send('Emulation.clearDeviceMetricsOverride');
-  await pics.waitForFunction(old => getComputedStyle(document.getElementById('denseset')!).content === old, oneX, {timeout: 8000})
+  // The picture is the same whether it's set on the image or is the first choice of a recolored image set.
+  await pics.waitForFunction(old => devicePixelRatio === 1 && getComputedStyle(document.getElementById('denseset')!).content.replace(/^image-set\((url\("[^"]*"\)) 1dppx.*$/, '$1') === old, oneX, {timeout: 8000})
     .catch(() => { throw new Error('An image set’s 1x picture does not come back'); });
   // A narrow window switches a picture element to its narrow source, which is recolored in turn.
   await recolored('#artdir');
