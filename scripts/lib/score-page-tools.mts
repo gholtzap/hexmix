@@ -1,7 +1,9 @@
 // Runs inside the page being scored. It reads the page and, between screenshots, hides its text or
 // flattens its photos. It knows nothing of what Hexmix did: every decision here is made from the page.
 export type Box = [left: number, top: number, right: number, bottom: number];
-export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]};
+export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null};
+/** See-through boxes drawn over a text: what they add to each channel, and the share of what's under them that they let through. */
+export type Veil = {add: [number, number, number]; through: number};
 export type Control = {id: number; name: string; box: Box};
 export type Tools = {
   markPhotos(): Promise<void>; photos(shade: 'black' | 'white' | null): Promise<void>; hideText(on: boolean): void; hideOnly(ids: number[]): void; still(): void;
@@ -202,6 +204,21 @@ export function installTools() {
   const pictograph = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
   const opacity = (el: Element) => { let value = 1; for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) value *= +nativeStyle(n).opacity; return value; };
 
+  const hittable = switchable(() => `*${strong}{pointer-events:auto!important}`);
+  /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
+  const veilOver = (el: Element, [left, top, right, bottom]: Box): Veil | null => {
+    const root = el.getRootNode() as Document | ShadowRoot, over: [number, number, number, number][] = [];
+    for (const node of root.elementsFromPoint((left + right) / 2 - scrollX, (top + bottom) / 2 - scrollY)) {
+      if (node.contains(el) || el.contains(node)) break;
+      const style = nativeStyle(node), [r, g, b, a] = rgba(style.backgroundColor), solid = a * opacity(node);
+      if (style.backgroundImage !== 'none' || solid > 0.98) return null;
+      if (solid) over.push([r, g, b, solid]);
+    }
+    const veil: Veil = {add: [0, 0, 0], through: 1};
+    for (const [r, g, b, a] of over.reverse()) { [r, g, b].forEach((v, c) => { veil.add[c] += (v - veil.add[c]) * a; }); veil.through *= 1 - a; }
+    return over.length && veil.through > 0.2 ? veil : null;
+  };
+
   // A background cut to the shape of the letters is part of the text, and is hidden with it.
   for (const el of all().found) if (/^text(, text)*$/.test(nativeStyle(el).backgroundClip)) nativeAttribute(el, 'data-score-lettered', '');
 
@@ -246,6 +263,7 @@ export function installTools() {
     still,
     texts(limit) {
       still();
+      hittable(true);
       const out: TextItem[] = [];
       for (const el of all().found) {
         if (/^(script|style|title|noscript|option)$/.test(el.localName) || el.closest('svg')) continue;
@@ -263,8 +281,9 @@ export function installTools() {
         const empty = field && !(el as HTMLInputElement).value;
         const style = empty ? nativeStyle(el, '::placeholder') : nativeStyle(el), color = rgba(style.webkitTextFillColor || style.color);
         color[3] *= opacity(el) * (empty ? +style.opacity : 1);
-        out.push({id: number(el), name: name(el), boxes, color, emoji});
+        out.push({id: number(el), name: name(el), boxes, color, emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null});
       }
+      hittable(false);
       return out;
     },
     /** Logos, icons and see-through boxes with an outline: what can be drawn on a photo beside text. */

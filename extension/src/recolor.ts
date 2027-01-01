@@ -775,8 +775,10 @@ async function scan() {
     if (area && (el.matches(pictureSelector) || coverURL(style) !== null)) {
       pictures.push({ el, left: rect.left + scrollX, top: rect.top + scrollY, right: rect.right + scrollX, bottom: rect.bottom + scrollY });
     }
-    record(parseColor(style.backgroundColor), area * boost);
     const fill = parseColor(style.backgroundColor);
+    // The dark layer behind a dialog covers the page, but isn't what the page is drawn on.
+    const dims = backdrop(el, fill);
+    record(fill, dims ? 1 : area * boost);
     // A box fills like a panel when it's large, or wide and tall enough to hold a line of text with
     // room around it, like a pale callout across an article, or when it's a block as wide as a
     // sidebar row, like a selected item in a menu. Tags and highlights sit in a line of text.
@@ -787,7 +789,7 @@ async function scan() {
     if (fill && fill.a >= 0.99 && (area >= 40000 || (rect.width >= 400 && rect.height >= 40)) && !el.closest(interactive)) original.inDark = isDarkFill(fill);
     if (fill && fill.a > 0 && stats.has(hex(fill))) stats.get(hex(fill))!.filled = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
-    if (area >= pageArea * 0.6 && opaque(parseColor(style.backgroundColor))) surface = parseColor(style.backgroundColor);
+    if (area >= pageArea * 0.6 && !dims && opaque(fill)) surface = fill;
     if (style.backgroundImage !== "none") {
       const stops: RGBA[] = [];
       visit(style.backgroundImage, "x", (color) => (stops.push(color), null));

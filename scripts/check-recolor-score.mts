@@ -41,6 +41,8 @@ const faint: Record<string, string> = {
 };
 // Letters cut out of a gradient, with no color of their own, and letters in a plain color with such a gradient still under them.
 const lettered = page('.big{font-size:48px;line-height:1.2;background:linear-gradient(90deg,#1d4ed8,#7e22ce);background-clip:text;-webkit-background-clip:text}.clear{color:transparent}', '<h1>Words</h1><p>Some words before the big ones.</p><div><span class="big clear">Drawn with a gradient</span></div><div><span class="big">In a plain color over one</span></div>');
+// A dialog's dark layer over the page tints its text and what the text is on alike.
+const dimmed = page('.layer{position:fixed;inset:0;pointer-events:none;background:rgb(0 0 0 / .6)}.box{position:fixed;left:400px;top:300px;padding:32px;background:#ffffff}', '<h1>Under a dialog</h1><p>Words that are still there, under the dark layer.</p><p style="color:#2563eb">Some of them in blue.</p><div class="layer"></div><div class="box">In the dialog</div>');
 const saved = {url: 'https://score.test/', html, files: {}}, engine = await readFile('extension/dist/recolor.js', 'utf8');
 
 const style = (selector: string, css: string) => `{const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(`html:not(#own) body ${selector}{${css}}`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];}`;
@@ -68,6 +70,8 @@ for (const [what, html] of Object.entries(faint)) {
 }
 const {score: cutOut} = await scoreSaved({...saved, html: lettered}, engine);
 assert.deepEqual(cutOut.pass, first.pass, `Letters over a gradient of their own shape are clean: ${JSON.stringify(cutOut)}`);
+const {score: under} = await scoreSaved({...saved, html: dimmed}, engine);
+assert.deepEqual(under.pass, first.pass, `Text under a dialog's dark layer is clean: ${JSON.stringify(under)}`);
 const {score: pale} = await scoreSaved({...saved, html: lettered}, engine, {apply: "document.querySelector('.clear').style.setProperty('background-image', 'linear-gradient(#8887, #8887)', 'important')"});
 assert.equal(pale.pass.unreadable, false, `Pale letters drawn with a gradient fail "unreadable": ${JSON.stringify(pale)}`);
 console.log('Pale letters drawn with a gradient: caught by "unreadable"');
