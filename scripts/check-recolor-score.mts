@@ -1,0 +1,38 @@
+// Checks the recoloring score itself: a page Hexmix recolors well is clean, and breaking Hexmix in one
+// way at a time fails the check meant to catch it. Build the extension first.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {scoreSaved} from './lib/score-saved.mts';
+import type {Score} from './lib/recolor-score.mts';
+
+const html = `<!doctype html><html lang="en"><head><title>Score</title><style>
+body{margin:0;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}main{padding:32px;max-width:900px}
+.card{background:#f4f4f5;border:1px solid #a1a1aa;padding:24px;margin:24px 0}.btn{display:inline-block;background:#2563eb;color:#ffffff;border:0;padding:12px 24px;font:inherit}
+.note{color:#52525b}.band{background:#1e3a8a;color:#ffffff;padding:24px}</style></head>
+<body><main><h1>A plain page</h1><p>Some text to read on the page.</p><div class="card"><h2>A card</h2><p class="note">A quieter note in the card.</p><button class="btn">Start</button></div>
+<div class="band"><p>Text on a dark band.</p></div><input placeholder="Search" style="border:1px solid #71717a;background:#ffffff;padding:8px;font:inherit"></main></body></html>`;
+const saved = {url: 'https://score.test/', html, files: {}}, engine = await readFile('extension/dist/recolor.js', 'utf8');
+
+const style = (selector: string, css: string) => `{const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(`html:not(#own) body ${selector}{${css}}`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];}`;
+const breaks: [string, keyof Score['pass'], {apply?: string; reset?: string}][] = [
+  ['A button left in its own color', 'missed', {apply: style('.btn', 'background:#2563eb!important')}],
+  ['Text too close to its background', 'unreadable', {apply: style('.note', 'color:color-mix(in srgb, currentColor 30%, transparent)!important')}],
+  ['A placeholder too close to its field', 'unreadable', {apply: style('input::placeholder', 'color:rgb(128 128 128 / .3)!important')}],
+  ['A card with no edge', 'lost', {apply: style('.card', 'background:transparent!important;border-color:transparent!important')}],
+  ['A color from no palette', 'offPalette', {apply: style('main', 'background:#ff00ff!important')}],
+  ['Text that changed size', 'damage', {apply: style('h1', 'font-size:40px!important')}],
+  ['An error on the page', 'damage', {apply: "setTimeout(() => { throw new Error('Broken on purpose'); }, 0)"}],
+  ['A color left behind after closing', 'damage', {reset: style('.card', 'background:#f2b872!important')}],
+];
+
+const [first, second] = [await scoreSaved(saved, engine), await scoreSaved(saved, engine)].map(({score}) => score);
+assert.deepEqual(first.pass, {missed: true, unreadable: true, lost: true, offPalette: true, damage: true}, `A page recolored well is clean: ${JSON.stringify(first)}`);
+assert.deepEqual(first, second, 'The same page and build get the same score');
+for (const [what, check, spoil] of breaks) {
+  const {score} = await scoreSaved(saved, engine, spoil);
+  assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);
+  console.log(`${what}: caught by "${check}"`);
+}
+const {score: busy} = await scoreSaved(saved, engine, {apply: "for (const el of document.querySelectorAll('*')) getComputedStyle(el)"});
+assert(busy.work.elements > first.work.elements, 'More work is counted');
+console.log('More work than before: counted');

@@ -40,6 +40,8 @@ node scripts/score-recolor.mts steady --runs=3
 
 A site whose runs differ is left out of the total, and the differences are written beside the results.
 
+`npm run test:score` checks the score itself. It breaks Hexmix in one way at a time, such as a button left in its own color, and makes sure the right check fails.
+
 ## Using it to improve Hexmix
 
 Fix the cause that affects the most sites. Don't add rules for one site. Keep a change when it makes more sites clean, or misses less on the same number, and no check gets worse.

@@ -66,7 +66,11 @@ export function watchWork() {
   const frames = () => new Promise<void>((resolve) => { frame(() => frame(() => frame(() => resolve()))); });
   const pass = async (ms: number) => {
     await frames(); await idle();
-    for (let at = 0; at < ms; at += 10) { await (window as any).__pwClock.controller.runFor(10); await idle(); }
+    for (let at = 0; at < ms; at += 10) {
+      // An error in one of the page's timers is the page's, and is counted there.
+      try { await (window as any).__pwClock.controller.runFor(10); } catch (error) { reportError(error); }
+      await idle();
+    }
     await frames(); await idle();
   };
   window.__real = {

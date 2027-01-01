@@ -5,6 +5,8 @@ export const pagesDir = process.env.SCORE_PAGES ?? 'artifacts/score/pages';
 export const viewport = {width: 1280, height: 800};
 export type Saved = {url: string; html: string; files: Record<string, {file: string; type: string}>};
 
+export const readSaved = async (name: string): Promise<Saved> => JSON.parse(await readFile(`${pagesDir}/${name}.json`, 'utf8'));
+
 // A font for use only when it's there at once shows or not by how fast it came, and a later redraw can
 // bring it in. Served as a font to wait for, it shows from the start, as on a second visit.
 const steadyFonts = (css: string) => css.replace(/(font-display\s*:\s*)(optional|fallback|auto|block)/g, '$1swap');
@@ -14,8 +16,7 @@ const steadyHeights = (css: string) => css.replace(/(?<![\w.#-])(-?\d*\.?\d+)[ds
 const steady = (css: string) => steadyHeights(steadyFonts(css));
 
 /** Serves a saved page to a browser, and nothing else: a request the page didn't make when it was saved fails. */
-export async function serve(context: BrowserContext, name: string) {
-  const saved: Saved = JSON.parse(await readFile(`${pagesDir}/${name}.json`, 'utf8'));
+export async function serve(context: BrowserContext, saved: Saved) {
   const state = {url: saved.url, busy: 0};
   await context.route('**/*', async (route) => {
     const request = route.request(), url = request.url();
