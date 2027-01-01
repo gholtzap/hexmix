@@ -11,8 +11,8 @@ import { createImages, imageAttributes, keepVisible, type Surface } from "./imag
 type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
 type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
-/** `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
-type Original = { colors: Record<string, string>; textContrast?: number; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; inDark?: boolean };
+/** `behind` is the ::before or ::after box that fills the element with a solid color, like a pill drawn behind a label. `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
+type Original = { colors: Record<string, string>; textContrast?: number; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; fills?: Partial<Record<Layer, RGBA>>; behind?: Layer; inDark?: boolean };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -456,6 +456,8 @@ function strip(style: CSSStyleDeclaration, box: DOMRect) {
 
 function effectiveBackground(el: Element | null, at?: { x: number; y: number }, own?: CSSStyleDeclaration, slope?: Slope): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
+    const fill = layerFill(node);
+    if (fill) return fill;
     const style = node === el && own ? own : getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
     if (style.backgroundImage !== "none") {
@@ -702,8 +704,12 @@ async function scan() {
     for (const prop of el instanceof SVGElement ? elementProps : boxProps) colors[prop] = style.getPropertyValue(prop);
     const original: Original = { colors };
     for (const layer of ["::before", "::after"] as const) {
-      const shade = tint(el, layer);
+      if (contentOf(el, layer) === "none") continue;
+      const look = getComputedStyle(el, layer), shade = tint(look), fill = look.display === "none" ? null : parseColor(look.backgroundColor);
       if (shade) (original.layers ??= {})[layer] = shade;
+      if (!fill || fill.a < 0.99) continue;
+      (original.fills ??= {})[layer] = fill;
+      if (look.position === "absolute" && parseFloat(look.opacity) >= 0.5 && parseFloat(look.width) >= (el as HTMLElement).offsetWidth * 0.9 && parseFloat(look.height) >= (el as HTMLElement).offsetHeight * 0.9) original.behind = layer;
     }
     const parent = visualParent(el);
     if (parent && originals.get(parent)?.inDark) original.inDark = true;
@@ -750,7 +756,7 @@ async function scan() {
     const text = textOf(el);
     if (text) {
       const size = parseFloat(style.fontSize);
-      const fg = parseColor(style.color), bg = effectiveBackground(el, undefined, style);
+      const fg = parseColor(style.color), bg = effectiveBackground(el, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, style);
       // Text that takes no space, like a video player's popups inside a hidden panel, isn't seen. An
       // element shown only through its contents has no box of its own, but its text shows.
       if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
@@ -775,7 +781,9 @@ function buildModel() {
   // is a very dark or very light one in any tint, like a deep purple page.
   const pageLike = (lch: OKLCH) => lch.c <= 0.07 || lch.l <= 0.3 || lch.l >= 0.9;
   const bg = (page && (neutral(page) || pageLike(toOklch(page.color))) ? page : null) ?? heaviest(neutrals.length ? neutrals : entries, (s) => s.area) ?? { color: parseColor("#ffffff")!, area: 0, text: 0 };
-  const texts = entries.filter((s) => s.text > 0 && s !== bg);
+  // The page's text is what can be read on its background. White headlines on a light page's dark
+  // sections can outweigh it, and the page's grays have no room between two colors that are alike.
+  const texts = entries.filter((s) => s.text > 0 && s !== bg && Math.abs(toOklch(s.color).l - toOklch(bg.color).l) >= 0.3);
   const neutralTexts = texts.filter(neutral);
   const text = heaviest(neutralTexts.length ? neutralTexts : texts, (s) => s.text) ?? { color: parseColor(toOklch(bg.color).l > 0.5 ? "#000000" : "#ffffff")!, area: 0, text: 0 };
 
@@ -1490,6 +1498,7 @@ function fixColors(el: Element) {
   keepScrim(el, original, computed);
   keepLayerScrims(el, original, computed);
   if (map !== mapColor) mapLayers(el, original, map);
+  mapFills(el, original, map);
   // A box a canvas fills keeps its color, like the canvas does.
   if (original && backsCanvas(el) && computed.backgroundColor !== original.colors["background-color"]) {
     setInline(el, "background-color", original.colors["background-color"]);
@@ -1750,9 +1759,7 @@ function keepScrim(el: Element, original: Original | undefined, computed: CSSSty
 }
 
 /** A see-through background drawn by a ::before or ::after box: a gradient or a partly see-through color. */
-function tint(el: Element, layer: Layer): Shade | null {
-  if (contentOf(el, layer) === "none") return null;
-  const style = getComputedStyle(el, layer);
+function tint(style: CSSStyleDeclaration): Shade | null {
   if (style.display === "none") return null;
   const color = parseColor(style.backgroundColor), image = style.backgroundImage;
   const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
@@ -1823,6 +1830,24 @@ function mapLayers(el: Element, original: Original | undefined, map: (color: RGB
     layerRule(el, layer, `background-color:${visit(shade.color, "background-color", map)}!important;background-image:${visit(shade.image, "background-image", map)}!important`);
     layerKept.add(el);
   }
+}
+
+/**
+ * Recolors the solid background of a ::before or ::after box that still has the page's own color. CSS
+ * can work one out from another, like `oklch(from var(--blue) .94 c h)`, which no rewritten rule changes.
+ */
+function mapFills(el: Element, original: Original | undefined, map: (color: RGBA) => RGBA) {
+  if (!original?.fills) return;
+  for (const [layer, fill] of Object.entries(original.fills) as [Layer, RGBA][]) {
+    const now = parseColor(getComputedStyle(el, layer).backgroundColor), next = map(fill);
+    if (now && hex(now) === hex(fill) && hex(next) !== hex(fill)) layerRule(el, layer, `background-color:${format(next)}!important`);
+  }
+}
+
+/** The color of the ::before or ::after box that fills an element behind its contents, if it has one. */
+function layerFill(el: Element): RGBA | null {
+  const layer = originals.get(el)?.behind, color = layer ? parseColor(getComputedStyle(el, layer).backgroundColor) : null;
+  return color && color.a >= 0.99 ? color : null;
 }
 
 function scrim(el: Element, original: Original) {
@@ -2027,6 +2052,9 @@ function fixContrast(el: Element, originalContrast = 4.5, style = getComputedSty
   if (!bg) {
     const before = originals.get(el)?.colors, shadow = before?.["text-shadow"];
     if (before && hex(fg) !== hex(parseColor(before.color)!)) setInline(el, "color", before.color);
+    // So does the outline of a see-through button there, when it's drawn in the text's color.
+    const side = before?.["border-top-color"];
+    if (side && side === before.color && (parseColor(before["background-color"])?.a ?? 0) < 0.5 && style.borderTopWidth !== "0px" && style.borderTopColor !== side) setInline(el, "border-color", side);
     if (shadow && shadow !== "none" && getComputedStyle(el).textShadow !== shadow) setInline(el, "text-shadow", shadow);
     return;
   }
