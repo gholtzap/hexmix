@@ -70,7 +70,7 @@ main { padding: 24px; }
 <p><span class="prop" id="prop">Registered property</span> <span class="ld" id="ld">light-dark()</span> <span class="icon" id="icon"></span></p>
 <p><input type="checkbox" id="check" checked> <select id="select"><option>Option</option></select> <span id="selectable">Selectable text</span></p>
 <iframe id="same" src="/frame" width="200" height="60"></iframe> <iframe id="cross" src="BLOCKED/frame" width="200" height="60"></iframe> <iframe id="inline" srcdoc="<body style='margin:0;background:#fff'><div id='fbtn' style='background:#2563eb;color:#fff;padding:8px'>Written in place</div></body>" width="200" height="60"></iframe>
-<div style="background:url(/img/photo.png?onphoto) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span></div>
+<div style="background:url(/img/photo.png?onphoto) center/cover;padding:16px"><span id="onphoto" style="color:#fff">Text on a photo</span> <a id="onphotobutton" href="#" style="color:#fff;border:1px solid #fff">Join</a></div>
 <div style="background:#ffffff;width:320px;height:400px"><div style="position:relative;height:120px"><img alt="" src="BLOCKED/img/lightphoto.png?cover" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"><a id="oncover" href="#" style="position:relative;color:#18181b;font-size:20px">Pricing</a></div></div>
 <div style="position:relative"><img alt="" width="300" height="80" style="display:block" src="/img/lightphoto.png"><span id="onlightphoto" style="position:absolute;left:16px;top:24px;color:#fff;font-size:24px">Headline on a bright photo</span></div>
 <p><a id="iconlink" href="#" style="color:#1d4ed8;background:url(/icon.png) right center no-repeat;padding-right:16px">Link with an icon</a></p>
@@ -374,6 +374,8 @@ const c = document.getElementById('canvas').getContext('2d'); c.fillStyle = '#c0
 const lockedPage = `<!doctype html><html lang="en"><head><title>Locked</title></head><body style="position:fixed;width:100%;margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><main style="padding:24px"><h1>Top stories</h1><p>Plain text on a white page.</p></main><section style="background:#111111;color:#ffffff;height:900px;padding:24px"><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2><h2>Watch the latest video stories from around the world tonight</h2></section><div style="height:2400px">More stories</div><div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="position:fixed;left:30%;top:30%;background:#ffffff;padding:24px">Legal terms</div></div></body></html>`;
 // A dark page whose headline is over a video, but on a page-colored layer drawn over the video with a round window
 // cut in it, so the video shows only on the right.
+const faintPage = `<!doctype html><html lang="en"><head><title>Faint</title><style>#field::placeholder{color:#757575}#faintfield::placeholder{color:rgba(0,0,0,.55)}</style></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><p>Plain text on a white page.</p><p id="caption" style="color:rgba(0,0,0,.55)">A see-through caption</p><div id="gradient" style="background:linear-gradient(90deg,#2563eb,#1e40af);color:#ffffff;padding:1px 0"><p id="ongradient">Text all the way along a gradient, from one side of the window to the other, in white letters on blue that change to another blue</p></div><div style="background:#f4f4f5;padding:24px"><input id="field" placeholder="Search" style="border:0;background:#ffffff"><input id="faintfield" placeholder="Search" style="border:0;background:transparent"></div></body></html>`;
+const canvasPage = `<!doctype html><html lang="en"><head><title>Canvas</title></head><body style="margin:0;background:#ffffff;color:#18181b;font:16px system-ui"><p>Plain text on a white page.</p><div style="position:relative;width:600px;height:260px"><div id="undercanvas" style="position:absolute;inset:0;background:radial-gradient(#ffa577,#a960ee)"></div><div style="position:relative;z-index:1"><canvas width="600" height="160" style="position:absolute;left:0;top:50px"></canvas></div></div><div style="position:relative;width:600px;height:260px"><div id="overcanvas" style="position:absolute;inset:0;z-index:2;background:radial-gradient(#ffa577,#a960ee)"></div><canvas width="600" height="160" style="position:absolute;left:0;top:50px"></canvas></div></body></html>`;
 const videoHeroPage = `<!doctype html><html lang="en"><head><title>Video hero</title></head><body style="margin:0;background:#000000;color:#ffffff;font:16px system-ui"><p>Plain white text on a black page, for reading.</p><section style="position:relative;height:420px"><video width="400" height="420" style="position:absolute;left:260px;top:0;background:#333"></video><div style="position:absolute;left:260px;top:0;width:400px;height:420px;background:#000000;-webkit-mask-image:radial-gradient(circle at 75% 50%, transparent 120px, #000 121px);mask-image:radial-gradient(circle at 75% 50%, transparent 120px, #000 121px)"></div><h2 id="videohead" style="position:relative;width:640px;margin:0;padding-top:40px;font:800 40px/1.2 system-ui;color:#ffffff;white-space:nowrap">The ultimate home of music<br>for<br>fans</h2></section><p>More white text on the black page.</p></body></html>`;
 const blank = `<!doctype html><html lang="en"><head><title>Blank</title><meta name="viewport" content="width=device-width"><style>html { background: #ffffff; } body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; font: 16px/1.5 system-ui, sans-serif; } main { padding: 24px; } .btn { display: inline-block; background: #2563eb; color: #fff; padding: 12px 24px; }</style></head><body><main><h1>Plain page</h1><p>Some text to recolor.</p><span class="btn">Button</span></main></body></html>`;
 const cspPage = `<!doctype html><html lang="en"><head><title>Policy</title></head><body style="background:#fff;color:#18181b"><img id="logo" src="/img/logo.svg?csp" width="100" height="40" alt="Logo"><object id="obj" data="/img/logo.svg?cspobj" type="image/svg+xml" width="100" height="40"></object><div id="bg" style="width:64px;height:64px;background-image:url('/img/flat.png?cspbg')"></div></body></html>`;
@@ -492,6 +494,8 @@ const servers = await Promise.all(['site', 'cdn', 'blocked', 'pictures'].map(kin
       res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': `object-src 'self'${path === '/csp-data' ? ' data:' : ''}`});
       return res.end(cspPage);
     }
+    if (req.url === '/faint') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(faintPage); }
+    if (req.url === '/canvas') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(canvasPage); }
     if (req.url === '/videohero') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(videoHeroPage); }
     if (req.url === '/locked') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(lockedPage); }
     if (req.url === '/paleled') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(paleLedPage); }
@@ -646,6 +650,7 @@ try {
   const onPicture = await color(fixture, '#onpicture', 'color');
   assert(ratio(onPicture, pictureNow) >= 4.5, `Text on a recolored picture is readable on it: ${onPicture} on ${pictureNow}`);
   assert.equal(await color(fixture, '#onphoto', 'color'), '#ffffff', 'Text on a background photo keeps its color');
+  assert.equal(await color(fixture, '#onphotobutton', 'border-top-color'), '#ffffff', 'The outline of a button on a background photo keeps its color with its text');
   // A menu laid over the hero's background photo, outside the hero, is on the photo too.
   assert.equal(await color(fixture, '#overphoto', 'color'), '#ffffff', 'A link laid over a background photo keeps its color');
   // So does a white logo there: the photo keeps its colors, and the logo was drawn for it.
@@ -1328,7 +1333,8 @@ try {
   await pics.waitForFunction(old => { const c = getComputedStyle(document.getElementById('denseset')!).content; return c.includes('blob:') && c !== old; }, oneX, {timeout: 8000})
     .catch(() => { throw new Error('An image set’s picture for a denser screen is not recolored'); });
   await cdp.send('Emulation.clearDeviceMetricsOverride');
-  await pics.waitForFunction(old => getComputedStyle(document.getElementById('denseset')!).content === old, oneX, {timeout: 8000})
+  // The picture is the same whether it's set on the image or is the first choice of a recolored image set.
+  await pics.waitForFunction(old => devicePixelRatio === 1 && getComputedStyle(document.getElementById('denseset')!).content.replace(/^image-set\((url\("[^"]*"\)) 1dppx.*$/, '$1') === old, oneX, {timeout: 8000})
     .catch(() => { throw new Error('An image set’s 1x picture does not come back'); });
   // A narrow window switches a picture element to its narrow source, which is recolored in turn.
   await recolored('#artdir');
@@ -1584,6 +1590,49 @@ try {
     await dockOf(locked).getByRole('button', {name: 'Restore original colors and close'}).click();
     await dockOf(locked).waitFor({state: 'detached'});
     await locked.close();
+  }
+  // See-through text and a field's placeholder stay readable, though neither is solid text in the page.
+  {
+    const faint = await context.newPage();
+    faint.on('pageerror', e => errors.push(e.message));
+    await faint.goto(`${site.url}/faint`);
+    await openDock(context, faint);
+    await faint.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 8000});
+    await faint.waitForTimeout(500);
+    const seen = (selector: string, layer?: string) => faint.locator(selector).evaluate((el, layer) => {
+      const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d')!, boxes: Element[] = [];
+      const read = () => '#' + [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+      for (let box: Element | null = el; box; box = box.parentElement) boxes.unshift(box);
+      for (const box of boxes) { c.fillStyle = getComputedStyle(box).backgroundColor; c.fillRect(0, 0, 1, 1); }
+      const surface = read();
+      c.fillStyle = getComputedStyle(el, layer).color; c.fillRect(0, 0, 1, 1);
+      return [read(), surface];
+    }, layer);
+    for (const [selector, layer] of [['#caption'], ['#field', '::placeholder'], ['#faintfield', '::placeholder']]) {
+      const [text, surface] = await seen(selector, layer);
+      assert(ratio(text, surface) >= 4.4, `Faint text stays readable: ${selector} ${text} on ${surface}`);
+    }
+    const ends = await faint.locator('#gradient').evaluate(el => getComputedStyle(el).backgroundImage.match(/rgb\([^)]*\)/g)!.map(c => '#' + c.match(/\d+/g)!.map(v => Number(v).toString(16).padStart(2, '0')).join('')));
+    const onGradient = await color(faint, '#ongradient', 'color');
+    for (const end of ends) assert(ratio(onGradient, end) >= 4.4, `Text on a gradient is readable at both ends: ${onGradient} on ${ends}`);
+    await dockOf(faint).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(faint).waitFor({state: 'detached'});
+    await faint.close();
+  }
+  // A gradient under a canvas is a backdrop and is recolored. One drawn over it was made for the picture and stays.
+  {
+    const charts = await context.newPage();
+    charts.on('pageerror', e => errors.push(e.message));
+    await charts.goto(`${site.url}/canvas`);
+    await openDock(context, charts);
+    await charts.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 255, 255)', null, {timeout: 8000});
+    await charts.waitForTimeout(500);
+    const image = (id: string) => charts.locator(id).evaluate(el => getComputedStyle(el).backgroundImage);
+    assert.doesNotMatch(await image('#undercanvas'), /rgb\(255, 165, 119\)/, 'A gradient drawn under a canvas is recolored');
+    assert.match(await image('#overcanvas'), /rgb\(255, 165, 119\)/, 'A gradient drawn over a canvas keeps its colors');
+    await dockOf(charts).getByRole('button', {name: 'Restore original colors and close'}).click();
+    await dockOf(charts).waitFor({state: 'detached'});
+    await charts.close();
   }
   // A headline on a layer drawn over a video stays readable on that layer.
   {

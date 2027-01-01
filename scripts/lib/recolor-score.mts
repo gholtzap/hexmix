@@ -1,0 +1,248 @@
+// The recoloring score. Each number is worked out from screenshots and the page itself, so the same
+// page and the same build give the same numbers. See docs/recolor-score.md.
+import type {CDPSession, Page} from 'playwright';
+import type {Palette} from '../../src/lib/palette.ts';
+import {decode, type Bitmap} from './png.mts';
+import type {Box, Control, TextItem, Tools} from './score-page-tools.mts';
+
+declare global { interface Window { __score: Tools } }
+
+// Two tinted palettes, one light and one dark, in colors pages don't use, so that a color left
+// behind can't pass for one of theirs.
+export const palettes: Record<'light' | 'dark', Palette> = {
+  light: {text: '#2b1a3f', background: '#f3e9d8', primary: '#0b7a6f', secondary: '#f2b872', accent: '#c2367a'},
+  dark: {text: '#e6f2d9', background: '#1d2a3a', primary: '#ff9466', secondary: '#37536b', accent: '#8fd6c4'},
+};
+export const limits = {same: 2, readable: 4.5, edge: 1.2, palette: 0.02, maxHeight: 5000};
+
+export type Miss = {name: string; pixels: number; x: number; y: number};
+export type Look = {missed: number; unreadable: string[]; lost: string[]; offPalette: number; moved: number};
+export type Score = {
+  missed: number; misses: Miss[]; unreadable: number; lost: number; offPalette: number;
+  damage: {moved: number; errors: number; unrestored: number}; work: {elements: number; writes: number};
+  excluded: number; pass: Record<string, boolean>; looks: Record<string, Look>;
+};
+export type Shots = Record<string, Bitmap>;
+
+/** What a page under test can do: take on a palette, and go back to its own colors. Each resolves once the page is still. */
+export type Subject = {apply(palette: Palette): Promise<void>; reset(): Promise<void>};
+
+const linear = Float64Array.from({length: 256}, (_, v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+const light = (r: number, g: number, b: number) => 0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b];
+const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+const at = (shot: Bitmap, i: number) => light(shot.data[i * 3], shot.data[i * 3 + 1], shot.data[i * 3 + 2]);
+const differs = (a: Bitmap, b: Bitmap, i: number, by = limits.same) => Math.abs(a.data[i * 3] - b.data[i * 3]) > by || Math.abs(a.data[i * 3 + 1] - b.data[i * 3 + 1]) > by || Math.abs(a.data[i * 3 + 2] - b.data[i * 3 + 2]) > by;
+
+function oklab(r: number, g: number, b: number): [number, number, number] {
+  const [R, G, B] = [linear[r], linear[g], linear[b]];
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B), m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B), s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+
+/** How far a color is from the palette: from the nearest blend of two of its colors, or of one of them with black or white. */
+export function paletteDistance(palette: Palette) {
+  const points = [...Object.values(palette), '#000000', '#ffffff'].map((c) => oklab(...rgb(c)));
+  const known = new Map<number, number>();
+  return (r: number, g: number, b: number) => {
+    const key = (r << 16) | (g << 8) | b;
+    let best = known.get(key);
+    if (best !== undefined) return best;
+    const p = oklab(r, g, b);
+    best = Infinity;
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) {
+      const from = points[i], along = points[j].map((v, k) => v - from[k]);
+      const t = Math.min(1, Math.max(0, along.reduce((sum, v, k) => sum + v * (p[k] - from[k]), 0) / along.reduce((sum, v) => sum + v * v, 0)));
+      best = Math.min(best, Math.hypot(...along.map((v, k) => p[k] - from[k] - v * t)));
+    }
+    known.set(key, best);
+    return best;
+  };
+}
+
+function inside(box: Box, shot: Bitmap): Box {
+  return [Math.max(0, box[0]), Math.max(0, box[1]), Math.min(shot.width, box[2]), Math.min(shot.height, box[3])];
+}
+function* pixels(box: Box, shot: Bitmap) {
+  const [left, top, right, bottom] = inside(box, shot);
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) yield y * shot.width + x;
+}
+
+/** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. */
+function textContrast(ink: number[], behind: Bitmap, [r, g, b, a]: TextItem['color'], painted: Bitmap) {
+  const values = ink.map((i) => {
+    const under = [0, 1, 2].map((c) => behind.data[i * 3 + c]), surface = light(under[0], under[1], under[2]);
+    // Letters filled with a picture or gradient have no color of their own; the painted one stands for it.
+    if (a < 0.02) return ratio(at(painted, i), surface);
+    const mixed = [r, g, b].map((v, c) => Math.round(v * a + under[c] * (1 - a)));
+    return ratio(light(mixed[0], mixed[1], mixed[2]), surface);
+  }).sort((x, y) => x - y);
+  return values[Math.floor(values.length * 0.1)];
+}
+
+/** How clearly a box stands out from what's around it, on its clearest side. */
+function edgeContrast(box: Box, shot: Bitmap, excluded: Uint8Array) {
+  const [left, top, right, bottom] = box, width = right - left, height = bottom - top;
+  const sides: [number, number, number, number, number][] = [[left, top, 1, 0, width], [left, bottom - 1, 1, 0, width], [left, top, 0, 1, height], [right - 1, top, 0, 1, height]];
+  let best = 1;
+  sides.forEach(([x, y, dx, dy, length], side) => {
+    // The direction out of the box on this side.
+    const out = side === 0 ? [0, -1] : side === 1 ? [0, 1] : side === 2 ? [-1, 0] : [1, 0];
+    const values: number[] = [];
+    for (let n = 0; n < 15; n++) {
+      const along = Math.round(length * (0.2 + 0.6 * (n / 14))), px = x + dx * along, py = y + dy * along;
+      const look = (depth: number) => { const X = px + out[0] * depth, Y = py + out[1] * depth; return X < 0 || Y < 0 || X >= shot.width || Y >= shot.height ? -1 : Y * shot.width + X; };
+      const outer = look(3);
+      if (outer < 0 || excluded[outer]) continue;
+      let most = 1;
+      for (const depth of [1, 0, -1, -2, -3]) { const i = look(depth); if (i >= 0 && !excluded[i]) most = Math.max(most, ratio(at(shot, i), at(shot, outer))); }
+      values.push(most);
+    }
+    if (values.length >= 5) best = Math.max(best, values.sort((a, b) => a - b)[values.length >> 1]);
+  });
+  return best;
+}
+
+/** Puts texts whose boxes overlap in different groups, so each can be hidden without the others. One that overlaps none is in no group. */
+function overlapping(texts: TextItem[]) {
+  const meet = (a: Box, b: Box) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 1 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 1;
+  const groups: TextItem[][] = [], touched = texts.filter((text) => texts.some((other) => other !== text && text.boxes.some((a) => other.boxes.some((b) => meet(a, b)))));
+  for (const text of touched) {
+    const free = groups.find((group) => !group.some((other) => text.boxes.some((a) => other.boxes.some((b) => meet(a, b)))));
+    if (free) free.push(text); else groups.push([text]);
+  }
+  return groups;
+}
+
+export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, errors: string[]): Promise<{score: Score; shots: Shots}> {
+  const height = Math.min(limits.maxHeight, await page.evaluate(() => window.__score.height()));
+  const shoot = async (): Promise<Bitmap> => {
+    await page.evaluate(() => window.__score.still());
+    const {data} = await cdp.send('Page.captureScreenshot', {format: 'png', optimizeForSpeed: true});
+    return decode(Buffer.from(data, 'base64'));
+  };
+  // The page is measured in a window as tall as it is, and used in an ordinary one. Changing the window
+  // makes responsive pictures load again, so each change waits for them.
+  const resize = async (tall: boolean) => {
+    await page.setViewportSize({width: 1280, height: tall ? height : 800});
+    await page.evaluate(async () => { await window.__real.idle(); await Promise.allSettled([...document.images].map((img) => img.decode())); await window.__real.idle(); });
+  };
+  const textless = async () => {
+    await page.evaluate(() => window.__score.hideText(true));
+    const shot = await shoot();
+    await page.evaluate(() => window.__score.hideText(false));
+    return shot;
+  };
+
+  // The page as it is: its text, its controls, and where its photos show.
+  await resize(true);
+  const original = await shoot(), originalBehind = await textless();
+  const texts = await page.evaluate((h) => window.__score.texts(h), height), controls = await page.evaluate((h) => window.__score.controls(h), height);
+  // Texts in the same place are hidden in turn, to tell whose letters are seen. One under a picture or a panel has none.
+  const without = new Map<number, Bitmap>();
+  for (const group of overlapping(texts)) {
+    await page.evaluate((ids) => window.__score.hideOnly(ids), group.map((text) => text.id));
+    const shot = await shoot();
+    for (const text of group) without.set(text.id, shot);
+  }
+  await page.evaluate(() => window.__score.hideOnly([]));
+  const boxes = await page.evaluate(() => window.__score.boxes());
+  await page.evaluate(() => window.__score.markPhotos());
+  const flat: Bitmap[] = [];
+  for (const shade of ['black', 'white'] as const) { await page.evaluate((s) => window.__score.photos(s), shade); flat.push(await textless()); }
+  await page.evaluate(() => window.__score.photos(null));
+  const total = original.width * original.height, excluded = new Uint8Array(total);
+  for (let i = 0; i < total; i++) if (differs(flat[0], flat[1], i)) excluded[i] = 1;
+  for (const text of texts) for (const box of text.emoji) for (const i of pixels(box, original)) excluded[i] = 1;
+  // A drawing with photo around at least half of it was made for the photo, and is left as it is.
+  const photo = excluded.slice();
+  for (const box of await page.evaluate((h) => window.__score.drawings(h), height)) {
+    const [left, top, right, bottom] = inside(box, original);
+    let around = 0, onPhoto = 0;
+    const look = (x: number, y: number) => { if (x < 0 || y < 0 || x >= original.width || y >= original.height) return; around++; onPhoto += photo[y * original.width + x]; };
+    for (let x = left; x < right; x++) { look(x, top - 3); look(x, bottom + 2); }
+    for (let y = top; y < bottom; y++) { look(left - 3, y); look(right + 2, y); }
+    if (around && onPhoto >= around / 2) for (const i of pixels(box, original)) excluded[i] = 1;
+  }
+
+  // Where each text's letters are. Text on a photo is left alone, as the photo is.
+  const inks = new Map<number, {text: TextItem; ink: number[]; before: number}>();
+  for (const text of texts) {
+    const ink: number[] = [];
+    let onPhoto = 0;
+    for (const box of text.boxes) for (const i of pixels(box, original)) if (differs(original, without.get(text.id) ?? originalBehind, i, 24)) { if (excluded[i]) onPhoto++; else ink.push(i); }
+    if (ink.length < 6 || onPhoto > ink.length) continue;
+    inks.set(text.id, {text, ink, before: textContrast(ink, originalBehind, text.color, original)});
+  }
+  const edges = controls.map((control) => ({control, before: edgeContrast(control.box, originalBehind, excluded)})).filter((c) => c.before >= limits.edge);
+
+  const workBefore = await page.evaluate(() => window.__score.work());
+  const shots: Shots = {original}, looks: Record<string, Look> = {}, allowed: Record<string, Uint8Array> = {};
+  for (const [name, palette] of Object.entries(palettes)) {
+    await resize(false);
+    await subject.apply(palette);
+    await resize(true);
+    const shot = shots[name] = await shoot(), behind = await textless();
+    const now = new Map((await page.evaluate((h) => window.__score.texts(h), height)).map((t) => [t.id, t]));
+    const after = await page.evaluate(() => window.__score.boxes());
+    let moved = 0;
+    for (let i = 0; i < boxes.length; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(boxes[i + k] - after[i + k]) > 0.5)) moved++;
+    const unreadable: string[] = [], exempt = allowed[name] = new Uint8Array(total);
+    for (const [id, {text, ink, before}] of inks) {
+      const goal = Math.min(limits.readable, before), color = now.get(id)?.color;
+      const contrast = color ? textContrast(ink, behind, color, shot) : 1;
+      // The engine compares whole colors, so a rounding step either way is the same contrast.
+      if (contrast < goal - 0.05) unreadable.push(`${text.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${text.boxes[0]?.slice(0, 2)}`);
+      // Black or white is right where neither of the palette's own text colors can be read.
+      if (color && [0, 255].some((v) => color.slice(0, 3).every((c) => c === v)) && [palette.text, palette.background].every((c) => textContrast(ink, behind, [...rgb(c), 1], shot) < goal - 0.05)) for (const box of text.boxes) for (const i of pixels(box, shot)) if (differs(original, originalBehind, i)) exempt[i] = 1;
+    }
+    const lost = edges.flatMap(({control, before}) => { const contrast = edgeContrast(control.box, behind, excluded); return contrast < limits.edge ? [`${control.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${control.box}`] : []; });
+    const distance = paletteDistance(palette);
+    let sum = 0, counted = 0;
+    for (let i = 0; i < total; i++) if (!excluded[i]) { sum += distance(shot.data[i * 3], shot.data[i * 3 + 1], shot.data[i * 3 + 2]); counted++; }
+    looks[name] = {missed: 0, unreadable, lost, offPalette: counted ? Math.round(sum / counted * 1e5) / 1e5 : 0, moved};
+  }
+
+  // A pixel is missed when it is as it was under both palettes.
+  const missed = new Uint8Array(total);
+  let count = 0, out = 0;
+  for (let i = 0; i < total; i++) {
+    if (excluded[i]) { out++; continue; }
+    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
+  }
+  const misses = await locate(page, missed, original);
+
+  await resize(false);
+  await subject.reset();
+  await resize(true);
+  const restored = shots.restored = await shoot();
+  let unrestored = 0;
+  for (let i = 0; i < total; i++) if (differs(original, restored, i)) unrestored++;
+  const work = await page.evaluate(() => window.__score.work());
+  const all = Object.values(looks), most = (values: number[]) => Math.max(...values);
+  const score = {
+    missed: count, misses, unreadable: all.reduce((n, l) => n + l.unreadable.length, 0), lost: all.reduce((n, l) => n + l.lost.length, 0), offPalette: most(all.map((l) => l.offPalette)),
+    damage: {moved: most(all.map((l) => l.moved)), errors: errors.length, unrestored}, work: {elements: work.elements - workBefore.elements, writes: work.writes - workBefore.writes},
+    excluded: Math.round(out / total * 1e4) / 1e4, looks, pass: {} as Record<string, boolean>,
+  };
+  score.pass = {missed: !score.missed, unreadable: !score.unreadable, lost: !score.lost, offPalette: score.offPalette <= limits.palette, damage: !score.damage.moved && !score.damage.errors && !unrestored};
+  const overlay = shots.missed = {...shots.dark, data: shots.dark.data.slice()};
+  for (let i = 0; i < total; i++) { const k = i * 3; if (missed[i]) { overlay.data[k] = 255; overlay.data[k + 1] = 0; overlay.data[k + 2] = 255; } else if (excluded[i]) for (let c = 0; c < 3; c++) overlay.data[k + c] = 128 + (overlay.data[k + c] >> 2); }
+  return {score, shots};
+}
+
+/** Groups the missed pixels by the element they're drawn by, largest first. */
+async function locate(page: Page, missed: Uint8Array, shot: Bitmap): Promise<Miss[]> {
+  const cells = new Map<string, {pixels: number; x: number; y: number}>();
+  for (let i = 0; i < missed.length; i++) if (missed[i]) {
+    const x = i % shot.width, y = Math.floor(i / shot.width), key = `${x >> 4},${y >> 4}`, cell = cells.get(key);
+    if (cell) cell.pixels++; else cells.set(key, {pixels: 1, x, y});
+  }
+  const found = new Map<string, Miss>();
+  for (const cell of [...cells.values()].sort((a, b) => b.pixels - a.pixels).slice(0, 300)) {
+    const name = await page.evaluate(([x, y]) => window.__score.describe(x, y), [cell.x, cell.y]);
+    const miss = found.get(name);
+    if (miss) miss.pixels += cell.pixels; else found.set(name, {name, ...cell});
+  }
+  return [...found.values()].sort((a, b) => b.pixels - a.pixels).slice(0, 12);
+}
