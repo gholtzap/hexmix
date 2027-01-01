@@ -13,12 +13,26 @@ Each site is recolored with one light and one dark palette, then put back. A sit
 
 | Check | What is counted | Passes at |
 | --- | --- | --- |
-| Missed pixels | Pixels still in the site's own colors under both palettes | 0 |
+| Missed pixels | Pixels that are the same under both palettes and still in the site's own colors | 0 |
 | Unreadable text | Text with a contrast under 4.5, or under what it had if that was lower. It's measured against the pixels behind the letters. | 0 |
 | Lost controls | Buttons, fields and cards that stood out from their surroundings (1.2 or more) and no longer do | 0 |
 | Off-palette color | The average distance of all colors from the palette and its blends, in OKLab | 0.02 |
 | Damage | Elements that moved, new page errors, and pixels that differ after closing Hexmix | 0 |
 | Work | Elements read and styles written. It replaces time, which changes from run to run. | No more than before |
+
+Text is judged as it's seen:
+
+- Under a dialog's dark layer, without the layer.
+- Under a CSS filter, with the filter applied.
+- Faded together with its box, with what's behind the box showing through both.
+- Drawn with a gradient, by the clearest pixel in its letters.
+
+## What the score can't see
+
+- Words and logos inside a picture. A recolored picture can pass while its own lettering fades away.
+- Whether a photo was wrongly recolored. That counts as fewer missed pixels.
+
+So look at the pictures from `--shots` too, before keeping a change to how pictures are handled.
 
 ## What isn't counted
 
