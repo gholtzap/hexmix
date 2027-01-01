@@ -1800,7 +1800,9 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // Nor is a small shaded icon cut out of its background, like a gray microphone.
   const cutOut = Math.max(bitmap.width, bitmap.height) <= 64 && opaque / (data.length / 4) < 0.75;
   const levels = grays.map((n) => n / opaque).sort((a, b) => b - a);
-  if (!wordmark && !cutOut && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
+  // Nor is a small line drawing, whose grays are only the edges between its black and its white.
+  const lines = Math.max(bitmap.width, bitmap.height) <= 64 && pairs > 0 && smoothPairs / pairs < 0.35;
+  if (!wordmark && !cutOut && !lines && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {

@@ -15,12 +15,15 @@ const steadyFonts = (css: string) => css.replace(/(font-display\s*:\s*)(optional
 const steadyHeights = (css: string) => css.replace(/(?<![\w.#-])(-?\d*\.?\d+)[dsl]?vh\b/g, (_, amount) => `${(Number(amount) * viewport.height) / 100}px`);
 export const steady = (css: string) => steadyHeights(steadyFonts(css));
 
+// The browser refuses a stylesheet that doesn't match the hash its link gives, and `steady` changes a few.
+const withoutHashes = (html: string) => html.replace(/(<(?:link|script)\b[^>]*?)\sintegrity="[^"]*"/g, '$1');
+
 /** Serves a saved page to a browser, and nothing else: a request the page didn't make when it was saved fails. */
 export async function serve(context: BrowserContext, saved: Saved) {
   const state = {url: saved.url, busy: 0};
   await context.route('**/*', async (route) => {
     const request = route.request(), url = request.url();
-    if (url === saved.url && request.isNavigationRequest()) return route.fulfill({contentType: 'text/html; charset=utf-8', body: steady(saved.html)});
+    if (url === saved.url && request.isNavigationRequest()) return route.fulfill({contentType: 'text/html; charset=utf-8', body: steady(withoutHashes(saved.html))});
     const found = saved.files[url];
     if (!found) return route.abort();
     state.busy++;

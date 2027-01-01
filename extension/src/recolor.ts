@@ -12,7 +12,7 @@ type Overrides = Record<string, Role>;
 /** `panel` marks a color filling at least one box as large as a panel, like a floating banner. */
 type Stat = { color: RGBA; area: number; text: number; panel?: boolean; line?: boolean; filled?: boolean };
 /** `behind` is the ::before or ::after box that fills the element with a solid color, like a pill drawn behind a label. `inDark` marks a large dark area, like a black bar across a light page, and everything in it. */
-type Original = { colors: Record<string, string>; textContrast?: number; on?: string; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; fills?: Partial<Record<Layer, RGBA>>; shadows?: Partial<Record<Layer, string>>; behind?: Layer; inDark?: boolean };
+type Original = { colors: Record<string, string>; textContrast?: number; on?: string; tiny?: boolean; placeholder?: { color: string; contrast: number }; layers?: Partial<Record<Layer, Shade>>; fills?: Partial<Record<Layer, RGBA>>; shadows?: Partial<Record<Layer, string>>; behind?: Layer; inDark?: boolean; pictures?: Partial<Record<Layer, string>> };
 /** A ::before or ::after box, and the background it is drawn with. */
 type Layer = "::before" | "::after";
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -36,6 +36,7 @@ const colorProperty = /color|background|border|shadow|fill|stroke|outline|caret|
 const functional = "(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\((?:[^()]|\\([^()]*\\))*\\)";
 const named = "\\b(?:white|black|gray|grey|silver|red|blue|green|navy|orange|purple|yellow|teal|maroon)\\b";
 const urlToken = `url\\((?:"[^"]*"|'[^']*'|[^)]*)\\)`;
+const variableAlpha = /rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s*\/\s*(var\((?:[^()]|\([^()]*\))*\))\s*\)/g;
 const tokens = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}`, "g");
 const tokensWithNames = new RegExp(`${urlToken}|#[0-9a-fA-F]{3,8}\\b|${functional}|${named}`, "gi");
 const brandRoles: Role[] = ["primary", "accent", "secondary"];
@@ -157,11 +158,14 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
     const layers = splitLayers(value);
     // A solid edge with no blur, like the dark side of a raised button, is part of the box.
     const dropShadow = (layer: string) => darkens(layer, prop === "box-shadow");
-    if (layers.some(dropShadow)) {
+    // A ring thinner than a pixel is drawn fainter than its color, so it needs more of it.
+    const hairline = (layer: string) => prop === "box-shadow" && /(?:^|\s)0?\.\d+px(?:\s|$)/.test(layer);
+    if (layers.some(dropShadow) || layers.some(hairline)) {
       // A black shadow doesn't show on a dark palette, so the ring drawn with it makes up for it.
       const shade = prop === "box-shadow" && model && (fn === mapColor || fn === mapInDark) ? shadeOf(layers.filter(dropShadow)) : 0, map = fn;
-      const ring = shade ? (color: RGBA) => { const next = map(color); return next && color.a < 0.3 ? { ...next, a: inkFor(color, next, shade) } : next; } : fn;
-      const out = layers.map((layer) => (dropShadow(layer) ? layer : visit(layer, "ring", ring)));
+      const ring = (least: number) => shade || (least > 1.02 && model && (map === mapColor || map === mapInDark)) ? (color: RGBA) => { const next = map(color); return next && color.a < 0.3 ? { ...next, a: inkFor(color, next, shade, least) } : next; } : fn;
+      const deeper = prop === "box-shadow" && model && (map === mapColor || map === mapInDark) ? shadowGain() : 1;
+      const out = layers.map((layer) => (dropShadow(layer) ? (deeper > 1 ? visit(layer, "ring", (color) => (color.a < 0.3 ? { ...color, a: color.a * deeper } : null)) : layer) : visit(layer, "ring", ring(hairline(layer) ? 1.08 : 1.02))));
       // A card set off by its shadow alone gets a faint ring for it. A highlight drawn inside the card doesn't set it off.
       const edge = shade && layers.every((layer) => dropShadow(layer) || clear(layer) || /\binset\b/.test(layer)) ? edgeFor(shade) : null;
       return (edge ? [...out, `0 0 0 1px ${edge}`] : out).join(",");
@@ -179,6 +183,11 @@ function visit(value: string, prop: string, fn: (color: RGBA) => RGBA | null): s
     if (layers.length > 1) return layers.map((layer) => visit(layer, prop, fn)).join(",");
     if (fadesToPage(value)) fn = (color) => fadeColor(color) ?? map(color);
   }
+  // A color whose opacity is a variable, as in Tailwind's `rgb(37 99 235 / var(--tw-bg-opacity, 1))`, keeps the variable.
+  if (value.includes("/") && value.includes("var(")) value = value.replace(variableAlpha, (whole, r, g, b, alpha) => {
+    const next = fn({ r: +r, g: +g, b: +b, a: 1 });
+    return next ? `rgb(${[next.r, next.g, next.b].map(Math.round).join(" ")} / ${alpha})` : whole;
+  });
   // A see-through outline or tint can need more ink. The steps of a gradient keep theirs, to stay in line with each other.
   const inked = prop === "ring" || ((fn === mapColor || fn === mapInDark) && !value.includes("gradient("));
   return value.replace(custom ? tokens : tokensWithNames, (token: string): string => {
@@ -471,6 +480,12 @@ function coverURL(style: CSSStyleDeclaration) {
   return style.backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1] ?? "";
 }
 
+/** The one picture a box's background repeats in both directions, like a texture, if that's all it draws. */
+function tiledURL(style: CSSStyleDeclaration) {
+  if (style.backgroundRepeat !== "repeat") return null;
+  return style.backgroundImage.match(/^url\("([^"]+)"\)$/)?.[1] ?? null;
+}
+
 /** Whether every background layer is sized to cover only a thin strip of its box. */
 function strip(style: CSSStyleDeclaration, box: DOMRect) {
   const thin = (part: string, length: number) => (part.endsWith("%") ? parseFloat(part) < 50 : part.endsWith("px") ? parseFloat(part) < length / 2 : false);
@@ -501,8 +516,11 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
   for (let node = el; node; node = visualParent(node)) {
     // Text fades with the boxes between it and what it's on.
     if (slope) slope.fade = fade;
-    const fill = layerFill(node);
-    if (fill) return fill;
+    const fill = layerFill(node, at);
+    if (fill) {
+      if (slope && at) for (const end of textEnds(el!)) { const color = layerFill(node, end); if (color) slope.ends.push(color); }
+      return fill;
+    }
     const style = node === el && own ? own : getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
     fade *= parseFloat(style.opacity);
@@ -517,6 +535,9 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
           // A recolored picture's own average color stands in for it, unless it barely covers the box, like a thin grid.
           if (!average || average.a >= 0.5) return average && { ...average, a: 1 };
         }
+        // So does that of a solid one repeated all over the box.
+        const tile = url === null ? tiledURL(style) : null, color = tile && images.averageOf(tile);
+        if (color && color.a >= 0.98) return { ...color, a: 1 };
         if (base && base.a > 0.5) return base;
         continue;
       }
@@ -687,9 +708,10 @@ function canvasNow() {
 /**
  * The text an element draws in its own color. Text put into a component's slot is drawn in the
  * slot's color, from inside the component, so it counts for the slot and not for the element.
- * So does text its ::before and ::after boxes draw, like an icon font's glyph.
+ * So does text its ::before and ::after boxes draw, like an icon font's glyph, and a field's own, even before anything is typed in it.
  */
 const textOf = (el: Element) => {
+  if (writable(el)) return el.value.trim() || "x";
   const nodes = el instanceof HTMLSlotElement ? el.assignedNodes({ flatten: true }) : Array.from(el.childNodes).filter((node) => !(node as Text).assignedSlot);
   const own = nodes.filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent!.trim()).join(" ").trim();
   return own || generatedText(el);
@@ -707,7 +729,11 @@ function generatedText(el: Element) {
   }
   return text.trim();
 }
+/** A field or button whose text is its value. */
+const writable = (el: Element): el is HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement =>
+  el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && !/^(hidden|checkbox|radio|range|color|file|image)$/.test(el.type));
 const hasText = (el: Element) => {
+  if (writable(el)) return true;
   if (el instanceof HTMLSlotElement) return !!textOf(el);
   for (let node = el.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === Node.TEXT_NODE && /\S/.test((node as Text).data) && !(node as Text).assignedSlot) return true;
@@ -746,6 +772,7 @@ async function scan() {
   originals = new WeakMap();
   filters = new Map();
   dimmed.clear();
+  frosted.clear();
   pictures = [];
   glows = [];
   slabs = [];
@@ -775,16 +802,21 @@ async function scan() {
       if (contentOf(el, layer) === "none") continue;
       const look = getComputedStyle(el, layer), shade = tint(look), fill = look.display === "none" ? null : parseColor(look.backgroundColor);
       if (shade) (original.layers ??= {})[layer] = shade;
+      if (look.display !== "none" && look.backgroundImage.includes("url(")) (original.pictures ??= {})[layer] = look.backgroundImage;
       if (look.display !== "none" && look.boxShadow !== "none" && splitLayers(look.boxShadow).some((layer) => darkens(layer))) (original.shadows ??= {})[layer] = look.boxShadow;
-      if (!fill || fill.a < 0.99) continue;
-      (original.fills ??= {})[layer] = fill;
+      const painted = !!fill && fill.a < 0.99 && look.display !== "none" && paintsSolid(look.backgroundImage);
+      if (!fill || (fill.a < 0.99 && !painted)) continue;
+      if (!painted) (original.fills ??= {})[layer] = fill;
       if (look.position === "absolute" && parseFloat(look.opacity) >= 0.5 && parseFloat(look.width) >= (el as HTMLElement).offsetWidth * 0.9 && parseFloat(look.height) >= (el as HTMLElement).offsetHeight * 0.9) original.behind = layer;
     }
     const parent = visualParent(el);
     if (parent && originals.get(parent)?.inDark) original.inDark = true;
     originals.set(el, original);
     if (style.filter !== "none" && colorFilter.test(style.filter)) filters.set(el, style.filter);
+    // Blended by lightness alone, a box shows as gray as with a filter.
+    else if (style.mixBlendMode === "luminosity") filters.set(el, "grayscale(1)");
     if (+style.opacity < 0.95 && +style.opacity > 0.2) dimmed.add(el);
+    if (style.backdropFilter !== "none" && style.backdropFilter.includes("blur(")) frosted.add(el);
     // Hidden elements keep their originals for later but don't count toward the page's colors, and
     // neither do the shapes of masks and clip paths, which are never seen.
     if (style.display === "none" || style.visibility === "hidden" || shaping(el)) continue;
@@ -808,7 +840,7 @@ async function scan() {
       (!style.display.startsWith("inline") && rect.width >= 160 && rect.height >= 24);
     if (fill && fill.a > 0.5 && panelSized) stats.get(hex(fill))!.panel = true;
     // A bar, footer or code block with a dark fill of its own; a light one inside it is light again.
-    if (fill && fill.a >= 0.99 && (area >= 40000 || (rect.width >= 400 && rect.height >= 40)) && !el.closest(interactive)) original.inDark = isDarkFill(fill);
+    if (fill && fill.a >= 0.99 && (area >= 40000 || (rect.width >= 400 && rect.height >= 40)) && !el.closest(interactive)) original.inDark = isDarkFill(fill) || (!!original.inDark && isDimFill(fill));
     if (fill && fill.a > 0 && stats.has(hex(fill))) stats.get(hex(fill))!.filled = true;
     // Elements come in document order, so the innermost wrapper covering most of the page wins.
     if (area >= pageArea * 0.6 && !dims && opaque(fill)) surface = fill;
@@ -837,6 +869,8 @@ async function scan() {
       // element shown only through its contents has no box of its own, but its text shows.
       if (area || style.display === "contents") record(fg, 0, text.length * size * size * (el.closest(interactive) ? interactiveWeight : 1));
       if (fg && bg) { original.textContrast = throughFilters(el, () => seenContrast(fg, bg)); original.on = hex(bg); }
+      // Letters in a picture of an app, scaled down until their lines are thinner than a pixel, are drawn fainter than their color.
+      if (el instanceof HTMLElement && el.offsetWidth && rect.width < el.offsetWidth * 0.9 && parseFloat(style.fontSize) * (rect.width / el.offsetWidth) < 9) original.tiny = true;
     }
     if (hasPlaceholder(el)) {
       const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color), bg = effectiveBackground(el);
@@ -955,7 +989,11 @@ function mapColor(color: RGBA): RGBA {
     mapped.set(key, next);
     produced.set(hex(next), key);
   }
-  return { ...next, a: color.a > 0 && color.a < 0.3 ? inkFor(color, next) : color.a };
+  if (color.a <= 0 || color.a >= 0.3) return { ...next, a: color.a };
+  const a = inkFor(color, next), { target } = model!;
+  // A pale outline on a dark page can't be seen on a light palette however solid it gets; in the text's color it can.
+  if (a >= 0.5 && !overrides[key] && contrast(hex(over({ ...next, a }, target.background)), hex(target.background)) < 1.2) return { ...target.text, a: inkFor(color, target.text) };
+  return { ...next, a };
 }
 
 /** How dark a box's black shadows are right beside it, where a blurred one is at half strength. None on a palette light enough to show them. */
@@ -976,6 +1014,19 @@ function edgeFor(shade: number): string | null {
   return format({ ...target.text, a });
 }
 
+/**
+ * How much stronger a shadow must be to show on a light palette as it did on white. The same black at the
+ * same strength darkens a tinted background less than white. A strong one shows anyway, and none shows on a dark palette.
+ */
+function shadowGain() {
+  const { bg, target } = model!, page = hex(fromOklch(bg)), now = hex(target.background), shows = (a: number, on: string) => contrast(hex(over({ r: 0, g: 0, b: 0, a }, parseColor(on)!)), on);
+  if (toOklch(target.background).l < 0.7 || toOklch(parseColor(page)!).l < 0.7) return 1;
+  const goal = shows(0.1, page) * 1.04;
+  let gain = 1;
+  while (gain < 1.5 && shows(0.1 * gain, now) < goal) gain += 0.05;
+  return gain;
+}
+
 /** Whether a shadow has no color to see. */
 function clear(shadow: string) {
   let seen = false;
@@ -988,12 +1039,12 @@ function clear(shadow: string) {
  * is easy to see on white, but the palette's own text color at a tenth can be lost on its background.
  * `shade` is what a shadow added to it.
  */
-function inkFor(before: RGBA, after: RGBA, shade = 0) {
-  const { bg, target } = model!, page = fromOklch(bg), key = `${hex(before)} ${before.a} ${shade}`;
+function inkFor(before: RGBA, after: RGBA, shade = 0, least = 1.02) {
+  const { bg, target } = model!, page = fromOklch(bg), key = `${hex(before)} ${before.a} ${hex(after)} ${shade} ${least}`;
   let a = inks.get(key);
   if (a === undefined) {
     a = before.a;
-    const shows = (ink: RGBA, surface: RGBA) => contrast(hex(over(ink, surface)), hex(surface)), goal = Math.min(faint, contrast(hex(over(before, over({ r: 0, g: 0, b: 0, a: shade }, page))), hex(page)) * 1.02);
+    const shows = (ink: RGBA, surface: RGBA) => contrast(hex(over(ink, surface)), hex(surface)), goal = Math.min(faint, contrast(hex(over(before, over({ r: 0, g: 0, b: 0, a: shade }, page))), hex(page)) * least);
     const { l, c } = toOklch(before);
     if (goal >= 1.03 && (l < 0.3 || c < 0.05) && !overrides[hex(before)]) while (a < 0.5 && shows({ ...after, a }, target.background) < goal) a += 0.005;
     inks.set(key, a);
@@ -1001,6 +1052,8 @@ function inkFor(before: RGBA, after: RGBA, shade = 0) {
   return a;
 }
 
+/** A lighter card on a dark area is still part of it, with a faint tint or without. */
+const isDimFill = (color: RGBA) => { const lch = toOklch(color); return lch.c < 0.05 && lch.l < 0.5; };
 const isDarkFill = (color: RGBA) => { const lch = toOklch(color); return isNeutral(lch) && lch.l <= 0.4; };
 
 /** An element the page added after it was read is where its nearest container from then is. */
@@ -1026,7 +1079,8 @@ const staysDark = () => model!.bg.l > 0.5 && toOklch(model!.target.background).l
 
 function mapInDark(color: RGBA): RGBA {
   const key = hex(color), lch = toOklch(color);
-  if (overrides[key] || !isNeutral(lch)) return mapColor(color);
+  // A dark shade with a faint tint, like an olive card on an olive section, is a shade of the area too.
+  if (overrides[key] || !(isNeutral(lch) || (lch.c < 0.05 && lch.l < 0.5))) return mapColor(color);
   const { background, text } = model!.target;
   // Black goes a little deeper than the palette's background, far enough that the area still reads as its own.
   const deeper = (t: number) => mix(background, { r: 0, g: 0, b: 0, a: 1 }, t);
@@ -1051,7 +1105,16 @@ function shadeOfPage(lch: OKLCH) {
 function grayFor(l: number) {
   const { bg, text, target } = model!;
   const span = text.l - bg.l;
-  const at = (t: number) => mix(target.background, target.text, t);
+  // Past either end, a shade is that end's color with black or white in it, as far from the page's as
+  // carrying on would take it. Carrying on would also make it more vivid, and mixing all the way leaves no color.
+  const at = (t: number) => {
+    const far = mix(target.background, target.text, t);
+    if (t >= 0 && t <= 1) return far;
+    const [end, other] = t > 1 ? [target.text, hex(target.background)] : [target.background, hex(target.text)], tip = toOklab(far).L < toOklab(end).L ? 0 : 255, goal = contrast(hex(far), other);
+    let share = 0;
+    while (share < 0.7 && contrast(hex(mix(end, { r: tip, g: tip, b: tip, a: 1 }, share)), other) < goal) share += 0.02;
+    return mix(end, { r: tip, g: tip, b: tip, a: 1 }, share);
+  };
   let t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (l - bg.l) / span));
   if (t <= 0) return at(t);
   const gray = (l: number) => hex(fromOklch({ l, c: 0, h: 0 })), surface = hex(target.background);
@@ -1213,7 +1276,7 @@ const images = createImages({
         for (const el of pageElements()) {
           // A layer kept for the picture under it, like a white fade over a drawing, follows a picture that is recolored after all.
           const original = originals.get(el);
-          if (original && ownInline.get(el)?.has("background-image") && scrim(el, original) && onRecolored(el)) {
+          if (original && ownInline.get(el)?.has("background-image") && !lettered(getComputedStyle(el)) && scrim(el, original) && onRecolored(el)) {
             for (const prop of ["background-color", "background-image"]) setInline(el, prop, visit(original.colors[prop], prop, mapFor(el)));
           }
           if (!onChanged(el)) continue;
@@ -1707,7 +1770,7 @@ function fixColors(el: Element): string | undefined {
   for (const [prop, value] of writes) setInline(el, prop, value);
   keepScrim(el, original, computed);
   keepLayerScrims(el, original, computed);
-  if (map !== mapColor) mapLayers(el, original, map);
+  if (map !== mapColor) { mapLayers(el, original, map); mapLayerPictures(el, original, map); }
   mapFills(el, original, map);
   if (map === mapColor) mapTints(el, original, map);
   mapShadows(el, original, map);
@@ -1729,18 +1792,22 @@ function fixColors(el: Element): string | undefined {
 function keepButton(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   if (!original) return;
   const button = el.matches(interactive);
-  if (!button && !isCard(el, computed)) return;
+  if (!button && !cardSized(el, computed)) return;
   const image = original.colors["background-image"], drawn = image !== "none";
   if (drawn && (!/gradient\(/.test(image) || image.includes("url("))) return;
   const before = drawn ? blendOf(image) : parseColor(original.colors["background-color"] ?? "");
   if (!before || before.a < (drawn ? 0.99 : 0.05)) return;
+  if (!button && !drawn && before.a >= 0.5 && floats(el, computed)) return liftCard(el, before);
   // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
   if (pictureUnder(el, true)) return;
   const now = drawn ? blendOf(computed.backgroundImage) : parseColor(computed.backgroundColor);
-  const surface = surfaceColors(el);
+  // A see-through bar can lie over a hero that isn't around it.
+  const surface = ((button || before.a < 0.99) && boxUnder(el, visualParent(el))) || surfaceColors(el);
   if (!now || !surface) return;
-  if (!button && before.a < 0.99) return;
-  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepSoftEdge(before, button ? keepVisible(before, now, surface) : now, surface);
+  if (!button && edged(computed, surface.after)) return;
+  let next = before.a < 0.99 ? keepTint(before, now, surface) : keepSoftEdge(before, button ? keepVisible(before, now, surface) : now, surface);
+  // A tile with a gradient can stand out at one end only, so that end is checked too.
+  if (drawn) next = throughFilters(el, () => keepFarEnd(image, computed.backgroundImage, now, next, surface));
   if (hex(next) === hex(now) && next.a === now.a) return;
   if (drawn) {
     const step = toOklab(next).L - toOklab(now).L;
@@ -1751,12 +1818,46 @@ function keepButton(el: Element, original: Original | undefined, computed: CSSSt
   setInline(el, "background-color", format(next));
 }
 
-/** Whether only its own color sets a box apart: one of a card's size, narrower than the page, with no border or shadow. */
-function isCard(el: Element, computed: CSSStyleDeclaration) {
+/** Whether a box has a color and a card's size, narrower than the page. */
+function cardSized(el: Element, computed: CSSStyleDeclaration) {
   if (computed.backgroundImage === "none" && !(parseColor(computed.backgroundColor)?.a ?? 0)) return false;
-  if (computed.boxShadow !== "none" || ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(computed.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0)) return false;
   const { width, height } = el.getBoundingClientRect();
   return width >= 80 && height >= 40 && width <= innerWidth * 0.95;
+}
+
+/** Makes a card a little lighter than what it's on, in place of the shadow that set it apart. */
+function liftCard(el: Element, before: RGBA) {
+  const now = parseColor(getComputedStyle(el).backgroundColor), surface = surfaceColors(el);
+  if (!now || !surface) return;
+  const shows = (color: RGBA) => contrast(hex(over(color, surface.after)), hex(surface.after)), lab = toOklab(now);
+  if (shows(now) >= 1.2) return;
+  for (let L = lab.L; L <= 1; L += 0.01) {
+    const next = fromOklab({ ...lab, L }, now.a);
+    if (shows(next) < 1.25) continue;
+    nudged.set(hex(next), hex(before));
+    setInline(el, "background-color", format(next));
+    return;
+  }
+}
+
+/**
+ * Whether a card floats on a shadow that a dark palette hides and no ring makes up for: one drawn by a
+ * filter, or on a card scaled down so far that the ring is thinner than a pixel.
+ */
+function floats(el: Element, computed: CSSStyleDeclaration) {
+  const filter = computed.filter.match(/drop-shadow\((?:[^()]|\([^()]*\))*\)/g);
+  if (filter) return edgeFor(shadeOf(filter)) !== null;
+  const shadows = computed.boxShadow === "none" ? [] : splitLayers(computed.boxShadow).filter((layer) => darkens(layer) && !clear(layer));
+  return !!shadows.length && el instanceof HTMLElement && el.getBoundingClientRect().width < el.offsetWidth * 0.9 && edgeFor(shadeOf(shadows)) !== null;
+}
+
+/** Whether a border or a shadow that can be seen on a surface sets a box apart from it. A shadow can't on a dark one. */
+function edged(computed: CSSStyleDeclaration, surface: RGBA) {
+  if (computed.boxShadow !== "none" && toOklch(surface).l >= 0.45) return true;
+  return ["top", "right", "bottom", "left"].some((side) => {
+    const line = parseColor(computed.getPropertyValue(`border-${side}-color`));
+    return parseFloat(computed.getPropertyValue(`border-${side}-width`)) > 0 && !!line && contrast(hex(over(line, surface)), hex(surface)) >= 1.2;
+  });
 }
 
 /** The average of a gradient's colors, which are solid only when it is. */
@@ -1768,10 +1869,25 @@ function blendOf(image: string): RGBA | null {
   return { r: mean("r"), g: mean("g"), b: mean("b"), a: Math.min(...colors.map((color) => color.a)) };
 }
 
+/** The blend of a gradient moved so its most visible end still shows, when it did and no end would. */
+function keepFarEnd(image: string, drawnImage: string, now: RGBA, next: RGBA, surface: Surface): RGBA {
+  const ends = (value: string) => { const colors: RGBA[] = []; visit(value, "scrim", (color) => (colors.push(color), null)); return colors; };
+  const most = (colors: RGBA[], on: RGBA) => Math.max(...colors.map((color) => seenContrast(color, on)));
+  const was = Math.min(1.6, most(ends(image), surface.before)), colors = ends(drawnImage), lab = toOklab(now), start = toOklab(next).L - lab.L;
+  const moved = (by: number) => colors.map((color) => { const own = toOklab(color); return fromOklab({ ...own, L: Math.min(1, Math.max(0, own.L + by)) }, color.a); });
+  const goal = Math.max(1.25, was);
+  if (was < 1.2 || most(moved(start), surface.after) >= goal) return next;
+  for (let by = 0.01; by <= 0.3; by += 0.01) for (const way of start < 0 || (!start && lab.L < toOklab(surface.after).L) ? [-by, by] : [by, -by])
+    if (most(moved(start + way), surface.after) >= goal) return fromOklab({ ...lab, L: Math.min(1, Math.max(0, lab.L + start + way)) }, now.a);
+  return next;
+}
+
 /** A button that stood out only a little, like a yellow one on white, keeps that little: lighter or darker than what it's on, as it was. */
 function keepSoftEdge(before: RGBA, now: RGBA, surface: Surface): RGBA {
   const was = Math.min(1.5, contrast(hex(before), hex(surface.before)));
-  if (was < 1.2 || contrast(hex(now), hex(surface.after)) >= Math.max(1.2, 1 + (was - 1) * 0.6)) return now;
+  // The faintest steps, like those between the shades of a dark panel, have nothing to give away.
+  const least = was < 1.2 ? 1 + (was - 1) * 0.8 : Math.max(1.2, 1 + (was - 1) * 0.6);
+  if (was < 1.1 || contrast(hex(now), hex(surface.after)) >= least) return now;
   const lab = toOklab(now), side = toOklab(before).L >= toOklab(surface.before).L ? 1 : -1;
   for (const way of [side, -side]) for (let L = lab.L; L >= 0 && L <= 1; L += way * 0.01) {
     const next = fromOklab({ ...lab, L }, now.a);
@@ -1839,7 +1955,9 @@ function surfaceColors(el: Element): Surface | null {
       return { before: over(there, under.before), after: over(map(there), under.after) };
     }
     if (!base || base.a <= 0.5) continue;
-    return { before: base, after: map(base) };
+    // One that was given a color of its own, to stand out from what it's on, has that one.
+    const given = original && ownInline.get(node)?.has("background-color") ? parseColor(style.backgroundColor) : null;
+    return { before: base, after: given ?? map(base) };
   }
   return surface ? { before: surface, after: mapColor(surface) } : null;
 }
@@ -2021,33 +2139,46 @@ function glowsUnder(el: Element, rect: DOMRect): Element[] {
  * at the text's center, which only works on screen, or is a slab.
  */
 function boxBetween(el: Element): Surface | null {
+  // Nothing can be between an element's own solid color and its text.
+  return (parseColor(getComputedStyle(el).backgroundColor)?.a ?? 0) > 0.5 ? null : boxUnder(el);
+}
+
+/** The same for an element, seen through the boxes around `from`. */
+function boxUnder(el: Element, from: Element | null = el): Surface | null {
   const rect = el.getBoundingClientRect();
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   if (!rect.width || !rect.height) return null;
   const own = getComputedStyle(el);
-  // Nothing can be between an element's own solid color and its text.
-  if ((parseColor(own.backgroundColor)?.a ?? 0) > 0.5) return null;
   // Boxes listed before the text are drawn over it, like a cookie banner, unless the text can't be hit.
   let under = own.pointerEvents === "none";
   if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) for (const node of document.elementsFromPoint(x, y)) {
     if (holds(el, node)) { under = true; continue; }
     if (!under || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
-    if (holds(node, el) || node.matches(pictureSelector)) break;
+    if (node.matches(pictureSelector)) { if (drawn(node)) break; continue; }
+    if (holds(node, el)) {
+      // A see-through box around it, like a bar floating over a hero, shows what's under the bar.
+      if (hides(node) || originals.get(node)?.behind) break;
+      continue;
+    }
     // A box with glows painted on it is more than its color.
     if (glows.some((glow) => glow.el === node)) continue;
-    const colors = boxColors(node);
-    if (colors) return underTints(el, node, colors);
+    const colors = boxColors(node, { x, y });
+    if (colors) return from && underTints(from, node, colors);
   }
   const slab = slabUnder(el, rect);
-  return slab && !glows.some((glow) => glow.el === slab) ? underTints(el, slab, boxColors(slab)!) : null;
+  return slab && from && !glows.some((glow) => glow.el === slab) ? underTints(from, slab, boxColors(slab)!) : null;
 }
 
 /** A box's own background, as the page had it and with the palette, when it's solid and shows. It may not be recolored yet, so its color is worked out from the page's own. */
-function boxColors(box: Element): Surface | null {
+function boxColors(box: Element, at?: { x: number; y: number }): Surface | null {
   const original = originals.get(box), before = parseColor(original?.colors["background-color"] ?? getComputedStyle(box).backgroundColor);
   if (!before || before.a <= 0.5 || !box.checkVisibility({ opacityProperty: true })) return null;
-  return { before, after: !original || keepsBackground(box) ? before : mapFor(box)(before) };
+  const map = !original || keepsBackground(box) ? (color: RGBA) => color : mapFor(box), after = map(before);
+  // A faint glow painted on the box adds to its color.
+  const style = getComputedStyle(box), image = original?.colors["background-image"] ?? style.backgroundImage;
+  const tint = at && image !== "none" ? gradientAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, box.getBoundingClientRect(), at) : null;
+  return tint && tint.a > 0 ? { before: over(tint, before), after: over({ ...map(tint), a: tint.a }, after) } : { before, after };
 }
 
 /** The topmost slab an element lies on. */
@@ -2237,9 +2368,21 @@ function keepLayerScrims(el: Element, original: Original | undefined, style: CSS
     if (now.backgroundColor === shade.color && now.backgroundImage === shade.image) continue;
     // A layer put behind the page's contents, like a backdrop fading into a grid, isn't over another picture.
     if (!own && parseInt(now.zIndex) < 0) continue;
+    // Nor is one that lets nothing through, like a hero's backdrop painted under its artwork.
+    if (!own && paintsSolid(shade.image)) continue;
     layerRule(el, layer, `background-color:${shade.color}!important;background-image:${shade.image}!important`);
     layerKept.add(el);
   }
+}
+
+/** Whether one of a background's gradients is solid all over, so nothing under it shows. */
+function paintsSolid(image: string) {
+  return splitLayers(image).some((layer) => {
+    const stops: RGBA[] = [];
+    // Read one by one, as `visit` passes over a color that is fully clear.
+    if (/^\s*(linear|radial|conic)-gradient\(/.test(layer)) for (const [token] of layer.matchAll(tokensWithNames)) { const color = parseColor(token); if (color) stops.push(color); }
+    return stops.length > 0 && stops.every((color) => color.a >= 0.99) && !/\btransparent\b/.test(layer);
+  });
 }
 
 /** A fade or tint a ::before or ::after box draws in a dark area, like the end of a scrolling list, blends into that area. */
@@ -2248,6 +2391,14 @@ function mapLayers(el: Element, original: Original | undefined, map: (color: RGB
   for (const [layer, shade] of Object.entries(original.layers) as [Layer, Shade][]) {
     layerRule(el, layer, `background-color:${visit(shade.color, "background-color", map)}!important;background-image:${visit(shade.image, "background-image", map)}!important`);
     layerKept.add(el);
+  }
+}
+
+/** A picture one of them draws in a dark area, like a grain over a section, stays as dark as the area. */
+function mapLayerPictures(el: Element, original: Original | undefined, map: (color: RGBA) => RGBA) {
+  for (const [layer, image] of Object.entries(original?.pictures ?? {}) as [Layer, string][]) {
+    const next = visit(image, "background-image", map);
+    if (next !== image && urlsIn(next) !== urlsIn(getComputedStyle(el, layer).backgroundImage)) layerRule(el, layer, `background-image:${next}!important`);
   }
 }
 
@@ -2286,16 +2437,36 @@ function mapShadows(el: Element, original: Original | undefined, map: (color: RG
 }
 
 /** The color of the ::before or ::after box that fills an element behind its contents, if it has one. */
-function layerFill(el: Element): RGBA | null {
-  const layer = originals.get(el)?.behind, color = layer ? parseColor(getComputedStyle(el, layer).backgroundColor) : null;
-  return color && color.a >= 0.99 ? color : null;
+function layerFill(el: Element, at?: { x: number; y: number }): RGBA | null {
+  const layer = originals.get(el)?.behind;
+  if (!layer) return null;
+  const style = getComputedStyle(el, layer), color = parseColor(style.backgroundColor);
+  if (!paintsSolid(style.backgroundImage)) return color && color.a >= 0.99 ? color : null;
+  // A gradient has its color at the point asked for, in the box it's placed in.
+  const box = el.getBoundingClientRect(), edges = getComputedStyle(el);
+  const frame = new DOMRect(box.left + parseFloat(edges.borderLeftWidth) + (parseFloat(style.left) || 0), box.top + parseFloat(edges.borderTopWidth) + (parseFloat(style.top) || 0), parseFloat(style.width), parseFloat(style.height));
+  const there = gradientAt(style, frame, at ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 });
+  return there && there.a >= 0.99 ? { ...there, a: 1 } : null;
+}
+
+/** Whether a box is a narrow fade into the page's own color, like the end of a scrolling row. It belongs to the page even where it crosses a photo. */
+function edgeFade(el: Element, image: string) {
+  if (!/^linear-gradient\(/.test(image) || image.includes("url(")) return false;
+  const colors: RGBA[] = [], page = hex(fromOklch(model!.bg));
+  visit(image, "scrim", (color) => (colors.push(color), null));
+  // A stop that is fully clear isn't among the colors.
+  if (!colors.some((color) => color.a >= 0.99) || colors.every((color) => color.a >= 0.99) || colors.some((color) => color.a > 0.05 && contrast(hex(color), page) > 1.05)) return false;
+  const { width, height } = el.getBoundingClientRect();
+  return Math.min(width, height) <= 120;
 }
 
 function scrim(el: Element, original: Original) {
   const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
   // A gradient over a solid color of the box's own doesn't let the picture through.
   const tinted = color && color.a > 0 ? color.a < 1 : /gradient\(/.test(image) && !/url\(/.test(image);
-  return !!tinted && !!(pictureUnder(el, true) || backdrop(el, color));
+  if (edgeFade(el, image)) return false;
+  // Nor does a color that is nearly solid.
+  return !!tinted && !!((!(color && color.a >= 0.9) && pictureUnder(el, true)) || backdrop(el, color));
 }
 
 /** Whether a box keeps its own background: a box a canvas fills, or a see-through layer that keepScrim keeps. */
@@ -2337,6 +2508,8 @@ function solidPicture(picture: Element, text: Element) {
  * So is an empty box of the same size laid under the canvas, like the fill of a card drawn by a shader.
  */
 function canvasBox(canvas: HTMLCanvasElement): Element | null {
+  // One that isn't shown, like an effect that never started, leaves the box as it is.
+  if (!canvas.checkVisibility({ opacityProperty: true })) return null;
   const inner = canvas.getBoundingClientRect();
   const solid = (el: Element) => (parseColor(originals.get(el)?.colors["background-color"] ?? "")?.a ?? 0) > 0.5;
   let layer: Element = canvas;
@@ -2438,6 +2611,8 @@ function over(color: RGBA, surface: RGBA): RGBA {
 let filters = new Map<Element, string>();
 /** Boxes that are partly see-through as a whole. */
 const dimmed = new Set<Element>();
+/** Boxes that blur what's behind them, which can be a pattern or a drawing whose color isn't known. */
+const frosted = new Set<Element>();
 const colorFilter = /\b(?:brightness|contrast|saturate|grayscale|invert)\(/;
 /** What those filters do to a color, where the text being checked is. */
 let lens: ((color: RGBA) => RGBA) | null = null;
@@ -2598,11 +2773,17 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
   // The contrast it had was worked out from its own boxes, without one stacked between them and the text.
   if (slope.on && ink) originalContrast = seenContrast(ink, over(slope.on, on || slope.on));
   if (parseColor(style.webkitTextFillColor)?.a === 0) return fixLetters(el, bg, on);
-  const faded = slope.fade < 0.95 && slope.fade > 0.2 && ink && on ? Math.min(4.5, seenContrast(ink, on, slope.fade)) : 0;
-  const goal = Math.min(4.5, originalContrast), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal, slope.fade, faded, ink && on ? veilOver(el, ink, on) : null);
+  const faded = slope.fade < 0.95 && slope.fade > 0.2 && ink && on ? Math.min(4.5, seenContrast(ink, on, slope.fade) * 1.05) : 0;
+  const veil = ink && on ? veilOver(el, ink, on) : null;
+  // On frosted glass, more of the contrast it had is kept, as what shows through can take some away.
+  const glass = frosted.size > 0 && [...frosted].some((box) => holds(box, el) && (parseColor(getComputedStyle(box).backgroundColor)?.a ?? 0) < 0.9);
+  // See-through letters are drawn a little fainter than their color, so those that were hard to read get a little more.
+  const kept = ink && ink.a < 0.99 && originalContrast < 4.5 ? Math.min(4.5, originalContrast * 1.06) : originalContrast;
+  const goal = Math.min(before?.tiny ? 6.5 : glass ? 5.6 : 4.5, kept), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal, slope.fade, faded, veil);
   if (!next) return;
   setInline(el, "color", next);
   const color = parseColor(next)!;
+  if (veil && !slope.ends.length) deepen(surfaceOf(el), color, veil);
   if (ink) turnShadow(el, ink, color, before!.colors["text-shadow"]);
   // A glow is see-through, so what's under it holds back how far one step moves the color.
   for (let tries = 0; slope.box && tries < 4 && surfaces.some((surface) => seenContrast(color, surface) < goal); tries++) {
@@ -2611,6 +2792,20 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
     const now = textSurface(el, originalContrast, style, slope);
     if (!now) break;
     surfaces.splice(0, surfaces.length, now, ...slope.ends);
+  }
+}
+
+/** Moves a faded box's own color away from its text, as little as it takes, where no color of text can be read through the fading. */
+function deepen(box: Element, text: RGBA, veil: Veil) {
+  const style = getComputedStyle(box), fill = parseColor(style.backgroundColor), had = originals.get(box)?.colors["background-color"];
+  if (!fill || fill.a < 0.99 || !had || style.backgroundImage !== "none" || !dimmed.has(box) || throughVeil(text, fill, veil.after, veil.fade) >= veil.goal) return;
+  const away = toOklch(text).l > 0.5 ? { r: 0, g: 0, b: 0, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+  for (let t = 0.05; t < 1; t += 0.05) {
+    const next = mix(fill, away, t);
+    if (throughVeil(text, next, veil.after, veil.fade) < veil.goal) continue;
+    nudged.set(hex(next), hex(parseColor(had)!));
+    setInline(box, "background-color", format(next));
+    return;
   }
 }
 
@@ -2624,13 +2819,16 @@ function fixLetters(el: Element, surface: RGBA, on?: RGBA | null | "") {
   visit(before, "x", (color) => (goals.push(Math.min(4.5, seenContrast(color, on))), null));
   const now = getComputedStyle(box).backgroundImage;
   let at = 0;
-  const next = visit(now, "x", (color) => {
-    const goal = goals[at++] ?? 1;
-    if (seenContrast(color, surface) >= goal - 0.05) return null;
+  const next = visit(now, "ring", (color) => {
+    // Drawn letters are a little fainter than their color, the thinner the more.
+    const goal = (goals[at++] ?? 1) * 1.08;
+    if (seenContrast(color, surface) >= goal) return null;
     for (let t = 0.05; t <= 1; t += 0.05) for (const value of [0, 255]) {
       const moved = mix(color, { r: value, g: value, b: value, a: 1 }, t, color.a);
       if (seenContrast(moved, surface) >= goal) return moved;
     }
+    // A see-through color can be too thin to reach it in any shade.
+    for (let a = color.a + 0.02; color.a > 0.05 && a < 1; a += 0.02) if (seenContrast({ ...color, a }, surface) >= goal) return { ...color, a };
     return null;
   });
   if (next !== now) setInline(box, "background-image", next);
@@ -2787,7 +2985,10 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
     registered = propertyRules(sheets);
     writeDefaults(registered);
     for (const sheet of sheets) rewriteSheet(sheet);
-    for (const el of elements.slice(0, elementLimit)) fixElement(el);
+    // Glows come first, as text under or over one is fitted to the color it has.
+    const lit = new Set(glows.map((glow) => glow.el));
+    for (const el of lit) fixElement(el);
+    for (const el of elements.slice(0, elementLimit)) if (!lit.has(el)) fixElement(el);
     images.considerIcons();
     themeSignature = signature();
   }); } finally { passRoots = passContent = null; }
