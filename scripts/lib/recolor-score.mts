@@ -80,8 +80,12 @@ function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil,
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = i + dy * painted.width + dx; if (j >= 0 && j < painted.width * painted.height) { const [x, y, z] = seen(painted, j); most = Math.max(most, ratio(light(x, y, z), surface)); } }
       return most;
     }
-    // A text faded together with its box differs from it by that much less. Faded alone, its box shows through.
-    const mixed = [r, g, b].map((v, c) => Math.round(Math.min(255, Math.max(0, on ? under[c] + (v - on[c]) * a : v * a + under[c] * (1 - a)))));
+    // Through a text faded together with its box, what's behind the box shows. Through a text faded alone, the box does.
+    const mixed = [r, g, b].map((v, c) => {
+      if (!on) return Math.round(v * a + under[c] * (1 - a));
+      const box = on.solid * on.shows, back = (under[c] - on.color[c] * box) / (1 - box), own = Math.min(1, a / on.shows);
+      return Math.round(Math.min(255, Math.max(0, v * a + under[c] * (1 - own) + back * own * (1 - on.shows))));
+    });
     return ratio(light(mixed[0], mixed[1], mixed[2]), surface);
   }).sort((x, y) => x - y);
   return values[Math.floor(values.length * 0.1)];

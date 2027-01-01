@@ -1,7 +1,9 @@
 // Runs inside the page being scored. It reads the page and, between screenshots, hides its text or
 // flattens its photos. It knows nothing of what Hexmix did: every decision here is made from the page.
 export type Box = [left: number, top: number, right: number, bottom: number];
-export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: [number, number, number] | null};
+export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: Faded | null};
+/** The box a text is on when the two are faded together: its color, how solid that is, and how much of both shows. */
+export type Faded = {color: [number, number, number]; solid: number; shows: number};
 /** See-through boxes drawn over a text: what they add to each channel, and the share of what's under them that they let through. */
 export type Veil = {add: [number, number, number]; through: number};
 export type Control = {id: number; name: string; box: Box};
@@ -224,12 +226,11 @@ export function installTools() {
   };
   /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
   /** The color of the box a text is on, when the two are faded together, like a see-through button. What's behind it shows through both alike. */
-  const fadedWith = (el: Element): [number, number, number] | null => {
+  const fadedWith = (el: Element): Faded | null => {
     for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) {
       const style = nativeStyle(n), [r, g, b, a] = rgba(style.backgroundColor);
       if (style.backgroundImage !== 'none') return null;
-      if (a > 0.99) return opacity(n) < 0.99 ? [r, g, b] : null;
-      if (a > 0) return null;
+      if (a > 0) return opacity(n) < 0.99 ? {color: [r, g, b], solid: a, shows: opacity(n)} : null;
     }
     return null;
   };
