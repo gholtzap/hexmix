@@ -13,7 +13,7 @@ const steadyFonts = (css: string) => css.replace(/(font-display\s*:\s*)(optional
 
 // The whole page is measured in a window as tall as it is, so sizes that follow the window's height keep the height they had.
 const steadyHeights = (css: string) => css.replace(/(?<![\w.#-])(-?\d*\.?\d+)[dsl]?vh\b/g, (_, amount) => `${(Number(amount) * viewport.height) / 100}px`);
-const steady = (css: string) => steadyHeights(steadyFonts(css));
+export const steady = (css: string) => steadyHeights(steadyFonts(css));
 
 /** Serves a saved page to a browser, and nothing else: a request the page didn't make when it was saved fails. */
 export async function serve(context: BrowserContext, saved: Saved) {

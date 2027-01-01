@@ -1,24 +1,27 @@
 // Scores the extension's recoloring on saved pages. Record them first with record-score-pages.mts.
-//   node scripts/score-recolor.mts <label> [--held] [--shots] [--engine=file] [--runs=n] [--against=label] [name ...]
+// With --previews, scores the sample pages on hexmix.dev instead, from the app running at APP_URL.
+//   node scripts/score-recolor.mts <label> [--held] [--previews] [--shots] [--engine=file] [--runs=n] [--against=label] [name ...]
 // Writes artifacts/score/<label>/results.json, which is the same, byte for byte, for the same build.
 import {access, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {encode} from './lib/png.mts';
 import type {Score} from './lib/recolor-score.mts';
 import {pagesDir, readSaved} from './lib/score-pages.mts';
+import {previews, scorePreview} from './lib/score-previews.mts';
 import {scoreSaved} from './lib/score-saved.mts';
 import {held, sites} from './lib/score-sites.mts';
 
 const flags = process.argv.slice(2).filter((a) => a.startsWith('--')), [label = 'candidate', ...only] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const flag = (name: string) => flags.find((f) => f.startsWith(`--${name}=`))?.split('=')[1];
-const engine = await readFile(flag('engine') ?? 'extension/dist/recolor.js', 'utf8'), runs = Number(flag('runs') ?? 1), out = `artifacts/score/${label}`;
+const onSite = flags.includes('--previews'), app = process.env.APP_URL ?? 'http://127.0.0.1:3000', known = onSite ? previews : flags.includes('--held') ? held : sites;
+const engine = onSite ? '' : await readFile(flag('engine') ?? 'extension/dist/recolor.js', 'utf8'), runs = Number(flag('runs') ?? 1), out = `artifacts/score/${label}`;
 await mkdir(out, {recursive: true});
-const unknown = only.filter((name) => !(name in sites) && !(name in held));
+const unknown = only.filter((name) => !(name in known));
 if (unknown.length) throw new Error(`No such site: ${unknown.join(', ')}`);
-const wanted = Object.keys(flags.includes('--held') ? held : sites).filter((name) => !only.length || only.includes(name)), names: string[] = [];
-for (const name of wanted) if (await access(`${pagesDir}/${name}.json`).then(() => true, () => false)) names.push(name);
+const wanted = Object.keys(known).filter((name) => !only.length || only.includes(name)), names: string[] = [];
+for (const name of wanted) if (onSite || await access(`${pagesDir}/${name}.json`).then(() => true, () => false)) names.push(name);
 
 async function run(name: string, shots: boolean): Promise<Score> {
-  const {score, shots: pictures} = await scoreSaved(await readSaved(name), engine);
+  const {score, shots: pictures} = onSite ? await scorePreview(app, previews[name]) : await scoreSaved(await readSaved(name), engine);
   if (shots) for (const [shot, bitmap] of Object.entries(pictures)) await writeFile(`${out}/${name}-${shot}.png`, encode(bitmap));
   return score;
 }

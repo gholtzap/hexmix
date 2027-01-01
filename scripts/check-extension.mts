@@ -742,10 +742,13 @@ try {
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('wordmark')!).content.includes('blob:'), null, {timeout: 8000}).catch(() => {});
   const wordmarkCore = await pixelOf(fixture, '#wordmark', 15 / 160, 0.5);
   assert(lightness(wordmarkCore) > 450, `A black wordmark turns light on a dark palette: ${wordmarkCore}`);
-  // A logo on a dark bar laid over that photo, which keeps its colors as the photo's scrim, stays visible on it.
+  // A solid bar laid over that photo takes the palette's colors, as nothing shows through it, and the logo on it stays visible.
   await fixture.waitForFunction(() => getComputedStyle(document.getElementById('ribbonlogo')!).content.includes('blob:'), null, {timeout: 8000});
   const ribbonLogo = await pixelOf(fixture, '#ribbonlogo', 0.25, 0.5);
-  assert(ratio(ribbonLogo, '#0f495c') >= 3 && ratio(ribbonLogo, '#08141f') >= 3, `A logo on a kept gradient bar stays visible: ${ribbonLogo}`);
+  const ribbon = await fixture.evaluate(() => getComputedStyle(document.getElementById('ribbonlogo')!.parentElement!).backgroundImage);
+  const ends = [...ribbon.matchAll(/rgb\((\d+), (\d+), (\d+)\)/g)].map((m) => `#${m.slice(1).map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`);
+  assert(ends.length === 2 && !ends.includes('#0f495c') && !ends.includes('#08141f'), `A solid bar over a photo is recolored: ${ribbon}`);
+  assert(ends.every((end) => ratio(ribbonLogo, end) >= 3), `A logo on a gradient bar stays visible: ${ribbonLogo} on ${ribbon}`);
   await fixture.evaluate(() => scrollTo(0, 0));
   assert.equal(await color(fixture, '#onlightphoto', 'color'), '#ffffff', 'A headline on a bright photo keeps its color');
   // A photo the page can't read that's cropped to fill its box, like a hero, is solid under the text on it.

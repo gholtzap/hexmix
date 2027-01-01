@@ -68,13 +68,24 @@ function* pixels(box: Box, shot: Bitmap) {
   for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) yield y * shot.width + x;
 }
 
-/** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. */
-function textContrast(ink: number[], behind: Bitmap, [r, g, b, a]: TextItem['color'], painted: Bitmap) {
+/** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. Text under a see-through layer, like the one behind a dialog, is judged without the layer. */
+function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil, on}: Pick<TextItem, 'color' | 'veil' | 'on'>, painted: Bitmap) {
+  const seen = (shot: Bitmap, i: number) => [0, 1, 2].map((c) => veil ? Math.min(255, Math.max(0, Math.round((shot.data[i * 3 + c] - veil.add[c]) / veil.through))) : shot.data[i * 3 + c]);
   const values = ink.map((i) => {
-    const under = [0, 1, 2].map((c) => behind.data[i * 3 + c]), surface = light(under[0], under[1], under[2]);
-    // Letters filled with a picture or gradient have no color of their own; the painted one stands for it.
-    if (a < 0.02) return ratio(at(painted, i), surface);
-    const mixed = [r, g, b].map((v, c) => Math.round(v * a + under[c] * (1 - a)));
+    const under = seen(behind, i), surface = light(under[0], under[1], under[2]);
+    // Letters filled with a picture or gradient have no color of their own; the painted one stands for it. Their
+    // soft edges are part background, so the clearest pixel nearby is the letter's.
+    if (a < 0.02) {
+      let most = 1;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = i + dy * painted.width + dx; if (j >= 0 && j < painted.width * painted.height) { const [x, y, z] = seen(painted, j); most = Math.max(most, ratio(light(x, y, z), surface)); } }
+      return most;
+    }
+    // Through a text faded together with its box, what's behind the box shows. Through a text faded alone, the box does.
+    const mixed = [r, g, b].map((v, c) => {
+      if (!on) return Math.round(v * a + under[c] * (1 - a));
+      const box = on.solid * on.shows, back = (under[c] - on.color[c] * box) / (1 - box), own = Math.min(1, a / on.shows);
+      return Math.round(Math.min(255, Math.max(0, v * a + under[c] * (1 - own) + back * own * (1 - on.shows))));
+    });
     return ratio(light(mixed[0], mixed[1], mixed[2]), surface);
   }).sort((x, y) => x - y);
   return values[Math.floor(values.length * 0.1)];
@@ -162,7 +173,8 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     const look = (x: number, y: number) => { if (x < 0 || y < 0 || x >= original.width || y >= original.height) return; around++; onPhoto += photo[y * original.width + x]; };
     for (let x = left; x < right; x++) { look(x, top - 3); look(x, bottom + 2); }
     for (let y = top; y < bottom; y++) { look(left - 3, y); look(right + 2, y); }
-    if (around && onPhoto >= around / 2) for (const i of pixels(box, original)) excluded[i] = 1;
+    // A shape's edge can fall a pixel outside its rounded box.
+    if (around && onPhoto >= around / 2) for (const i of pixels([left - 1, top - 1, right + 1, bottom + 1], original)) excluded[i] = 1;
   }
 
   // Where each text's letters are. Text on a photo is left alone, as the photo is.
@@ -172,7 +184,7 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     let onPhoto = 0;
     for (const box of text.boxes) for (const i of pixels(box, original)) if (differs(original, without.get(text.id) ?? originalBehind, i, 24)) { if (excluded[i]) onPhoto++; else ink.push(i); }
     if (ink.length < 6 || onPhoto > ink.length) continue;
-    inks.set(text.id, {text, ink, before: textContrast(ink, originalBehind, text.color, original)});
+    inks.set(text.id, {text, ink, before: textContrast(ink, originalBehind, text, original)});
   }
   const edges = controls.map((control) => ({control, before: edgeContrast(control.box, originalBehind, excluded)})).filter((c) => c.before >= limits.edge);
 
@@ -189,12 +201,12 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     for (let i = 0; i < boxes.length; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(boxes[i + k] - after[i + k]) > 0.5)) moved++;
     const unreadable: string[] = [], exempt = allowed[name] = new Uint8Array(total);
     for (const [id, {text, ink, before}] of inks) {
-      const goal = Math.min(limits.readable, before), color = now.get(id)?.color;
-      const contrast = color ? textContrast(ink, behind, color, shot) : 1;
+      const goal = Math.min(limits.readable, before), item = now.get(id), color = item?.color;
+      const contrast = item ? textContrast(ink, behind, item, shot) : 1;
       // The engine compares whole colors, so a rounding step either way is the same contrast.
       if (contrast < goal - 0.05) unreadable.push(`${text.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${text.boxes[0]?.slice(0, 2)}`);
       // Black or white is right where neither of the palette's own text colors can be read.
-      if (color && [0, 255].some((v) => color.slice(0, 3).every((c) => c === v)) && [palette.text, palette.background].every((c) => textContrast(ink, behind, [...rgb(c), 1], shot) < goal - 0.05)) for (const box of text.boxes) for (const i of pixels(box, shot)) if (differs(original, originalBehind, i)) exempt[i] = 1;
+      if (color && [0, 255].some((v) => color.slice(0, 3).every((c) => c === v)) && [palette.text, palette.background].every((c) => textContrast(ink, behind, {color: [...rgb(c), 1], veil: item!.veil}, shot) < goal - 0.05)) for (const box of text.boxes) for (const i of pixels(box, shot)) if (differs(original, originalBehind, i)) exempt[i] = 1;
     }
     const lost = edges.flatMap(({control, before}) => { const contrast = edgeContrast(control.box, behind, excluded); return contrast < limits.edge ? [`${control.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${control.box}`] : []; });
     const distance = paletteDistance(palette);
@@ -203,12 +215,12 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     looks[name] = {missed: 0, unreadable, lost, offPalette: counted ? Math.round(sum / counted * 1e5) / 1e5 : 0, moved};
   }
 
-  // A pixel is missed when it is as it was under both palettes.
+  // A pixel is missed when it is as it was under both palettes, which then give it the same color.
   const missed = new Uint8Array(total);
   let count = 0, out = 0;
   for (let i = 0; i < total; i++) {
     if (excluded[i]) { out++; continue; }
-    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
+    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !differs(shots.light, shots.dark, i, 1) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
   }
   const misses = await locate(page, missed, original);
 

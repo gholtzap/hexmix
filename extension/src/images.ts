@@ -8,7 +8,8 @@ import { fromOklab, hex, toOklab, type RGBA } from "./color.ts";
 
 export type ImageHost = {
   /** Palette colors for a picture's own colors, most used first. */
-  mapColors(colors: RGBA[], weights: number[]): RGBA[];
+  /** With `dark`, for a picture on a large dark area that stays dark. */
+  mapColors(colors: RGBA[], weights: number[], dark?: boolean): RGBA[];
   /** Recolors one CSS value, such as an SVG fill. */
   value(value: string, prop: string, map?: ColorMap): string;
   /** Recolors the color declarations of a style, such as a rule in an SVG's own stylesheet. */
@@ -107,7 +108,7 @@ export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[], su
 
 /** What a picture became for one color mapping. */
 type Result =
-  | { kind: "recolored"; url: string; average: RGBA | null }
+  | { kind: "recolored"; url: string; average: RGBA | null; before?: RGBA | null }
   | { kind: "photo" }
   | { kind: "unreadable"; origin: string | null }
   | { kind: "skip" };
@@ -123,7 +124,8 @@ type Source =
 
 /** A flat-color picture's own colors and how many pixels use each. */
 /** A flat picture's main colors, and whether it lets what's under it show through. */
-type Graphic = { centers: RGBA[]; weights: number[]; open?: boolean };
+/** `soft` marks a large one with no see-through parts that is mostly a barely changing gradient. */
+type Graphic = { centers: RGBA[]; weights: number[]; open?: boolean; soft?: boolean };
 
 type Tracked = {
   /** The page's own attribute values, restored on reset. */
@@ -159,7 +161,7 @@ export function createImages(host: ImageHost) {
   const settled = new Map<string, Result>();
   const keysSeen: string[] = [];
   /** Every URL the extension made, with the picture it came from and the mapping it belongs to. */
-  const made = new Map<string, { from: string; key: string; average: RGBA | null }>();
+  const made = new Map<string, { from: string; key: string; average: RGBA | null; before?: RGBA | null }>();
   const tracked = new Map<Element, Tracked>();
   const filtered = new Set<Element>();
   const sprites = new Map<Document | ShadowRoot, { holder: SVGSVGElement; prefixes: Map<string, string> }>();
@@ -311,11 +313,29 @@ export function createImages(host: ImageHost) {
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
       // An animation is judged by its first frame.
       const graphic = analyze(bitmap, isLossy(head));
+      if (!graphic && !animated) keepCopy(url, bitmap);
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
     }
   }
+
+  /** Small copies of photos with see-through parts, by URL: what's under those parts shows, and the page can't read a picture from another site. */
+  const copies = new Map<string, ImageData>();
+  const recheckedFor = new WeakMap<Element, string>();
+
+  function keepCopy(url: string, bitmap: ImageBitmap) {
+    const scale = Math.min(1, 64 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(bitmap, 0, 0, width, height);
+    const copy = context.getImageData(0, 0, width, height);
+    for (let i = 3; i < copy.data.length; i += 4) if (copy.data[i] < 250) { copies.set(url, copy); break; }
+    if (copies.size > maxSources) copies.delete(copies.keys().next().value!);
+  }
+
+  /** The small copy of an image that is a photo with see-through parts, once it's downloaded. */
+  const copyOf = (el: Element) => (el instanceof HTMLImageElement && copies.size ? copies.get(bare(urlsOf(el)[0] ?? "")) ?? null : null);
 
   /** The picture's bytes: directly when the browser allows it, otherwise through the extension on sites the user allowed. */
   async function bytesOf(url: string): Promise<Blob | null> {
@@ -385,46 +405,48 @@ export function createImages(host: ImageHost) {
   };
 
   /** What a picture looks like under the current mapping, computed once per picture and mapping. */
-  function result(address: string, purpose: "element" | "css", surface?: Surface | null, gray = false): Promise<Result> {
+  function result(address: string, purpose: "element" | "css", surface?: Surface | null, gray = false, dark = false): Promise<Result> {
     const url = bare(address);
     const key = `${host.key()}|${photos && purpose === "css" ? "toned" : "plain"}`;
     // A picture shown on different surfaces, or only in grays, can need different copies.
-    const id = `${url}\n${key}${surface ? `\n${hex(surface.before)}>${hex(surface.after)}` : ""}${gray ? "\ngray" : ""}`;
+    const id = `${url}\n${key}${surface ? `\n${hex(surface.before)}>${hex(surface.after)}` : ""}${gray ? "\ngray" : ""}${dark ? "\ndark" : ""}`;
     let found = results.get(id);
     if (!found) {
       remember(key);
-      found = limit(() => render(url, key, purpose, surface, gray)).catch((): Result => ({ kind: "skip" }));
+      found = limit(() => render(url, key, purpose, surface, gray, false, dark)).catch((): Result => ({ kind: "skip" }));
       found.then((value) => {
         settled.set(id, value);
         // Only a recolored copy depends on the surface.
-        if ((surface || gray) && value.kind !== "recolored") settled.set(`${url}\n${key}`, value);
-        if (value.kind === "recolored") made.set(value.url, { from: url, key, average: value.average });
+        if ((surface || gray || dark) && value.kind !== "recolored") settled.set(`${url}\n${key}`, value);
+        if (value.kind === "recolored") made.set(value.url, { from: url, key, average: value.average, before: value.before });
       });
       results.set(id, found);
     }
     return found;
   }
 
-  async function render(url: string, key: string, purpose: "element" | "css", surface?: Surface | null, gray = false, brief = false): Promise<Result> {
+  async function render(url: string, key: string, purpose: "element" | "css", surface?: Surface | null, gray = false, brief = false, dark = false): Promise<Result> {
     const found = await source(url);
     if (found.kind === "skip") return found;
     if (found.kind === "unreadable") return found;
     // A page that allows neither blob: nor data: pictures can't show a recolored copy; the picture is toned like a photo.
     if (await urlMode() === "none") return { kind: "photo" };
     if (found.kind === "svg") {
-      const text = await recolorSVG(found.text, { standalone: true, base: url, surface, gray });
+      const text = await recolorSVG(found.text, { standalone: true, base: url, surface, gray, dark });
       if (text === null) return { kind: "skip" };
       const out = await publish(new Blob([text], { type: "image/svg+xml" }));
       return out ? { kind: "recolored", url: out, average: brief ? null : await svgAverage(out) } : { kind: "skip" };
     }
     if (found.graphic && found.animated) {
       // Recolored frame by frame where the browser can decode them; otherwise toned like a photo.
-      const out = await recolorAnimation(found.blob, found.graphic, surface, gray).catch(() => null);
+      const out = await recolorAnimation(found.blob, found.graphic, surface, gray, dark).catch(() => null);
       return out ? { kind: "recolored", ...out } : { kind: "photo" };
     }
     if (found.graphic) {
-      const out = await recolorRaster(found.blob, found.graphic, surface, gray);
-      return out ? { kind: "recolored", ...out } : { kind: "skip" };
+      const out = await recolorRaster(found.blob, found.graphic, surface, gray, dark);
+      const { centers, weights } = found.graphic, sum = weights.reduce((n, w) => n + w, 0);
+      const mean = (c: "r" | "g" | "b") => centers.reduce((n, color, i) => n + color[c] * weights[i], 0) / sum;
+      return out ? { kind: "recolored", ...out, before: sum ? { r: mean("r"), g: mean("g"), b: mean("b"), a: 1 } : null } : { kind: "skip" };
     }
     // Photos in CSS can't take a filter without toning the text on top, so they are toned pixel by pixel.
     if (purpose === "css" && key.endsWith("|toned") && !found.animated && !found.large) {
@@ -439,11 +461,13 @@ export function createImages(host: ImageHost) {
    * to its text, which can squeeze the grays of line art together; a gray that loses most of its
    * contrast with the graphic's main color keeps its distance in lightness from it instead.
    */
-  function targetsFor(shapes: Graphic, surface?: Surface | null, grays = false) {
+  function targetsFor(shapes: Graphic, surface?: Surface | null, grays = false, dark = false) {
     // A picture shown only in grays, like a logo row a page grays out, shows its colors' grays, and
     // those are what follow the palette.
     const graphic = grays ? { ...shapes, centers: shapes.centers.map(grayOf) } : shapes;
-    const mapped = host.mapColors(graphic.centers, graphic.weights);
+    const most = graphic.centers[graphic.weights.indexOf(Math.max(...graphic.weights))], shade = most && toOklab(most);
+    // A large dark picture, like a card with words drawn in it, stays dark as a dark box does.
+    const mapped = host.mapColors(graphic.centers, graphic.weights, dark || (!!graphic.soft && shade.L <= 0.4 && Math.hypot(shade.a, shade.b) < 0.04));
     // Where the picture is see-through, its colors are drawn on the surface under it.
     const under = graphic.open ? surface : null;
     const targets = under ? mapped.map((target, i) => keepVisible(graphic.centers[i], target, under)) : mapped;
@@ -465,7 +489,7 @@ export function createImages(host: ImageHost) {
     }), graphic.weights, under);
   }
 
-  async function recolorRaster(blob: Blob, graphic: Graphic, surface?: Surface | null, gray = false) {
+  async function recolorRaster(blob: Blob, graphic: Graphic, surface?: Surface | null, gray = false, dark = false) {
     let bitmap = await createImageBitmap(blob);
     const natural = [bitmap.width, bitmap.height];
     // A very large graphic is redrawn at a size still sharp on any screen.
@@ -483,7 +507,7 @@ export function createImages(host: ImageHost) {
       const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
       context.drawImage(bitmap, 0, 0);
       const image = context.getImageData(0, 0, width, height);
-      const targets = targetsFor(graphic, surface, gray);
+      const targets = targetsFor(graphic, surface, gray, dark);
       const average = remap(image.data, graphic.centers, targets);
       context.putImageData(image, 0, 0);
       let out = await context.canvas.convertToBlob({ type: "image/png" });
@@ -500,7 +524,7 @@ export function createImages(host: ImageHost) {
   }
 
   /** Recolors every frame of an animated GIF, PNG or WebP and puts them back together as an animated PNG. */
-  async function recolorAnimation(blob: Blob, graphic: Graphic, surface?: Surface | null, gray = false) {
+  async function recolorAnimation(blob: Blob, graphic: Graphic, surface?: Surface | null, gray = false, dark = false) {
     // Servers often send animations with no type or the wrong one; the file's first bytes say what it is.
     const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
     const ascii = (from: number, to: number) => String.fromCharCode(...head.subarray(from, to));
@@ -513,7 +537,7 @@ export function createImages(host: ImageHost) {
       await decoder.completed;
       const count = track?.frameCount ?? 0;
       if (count < 1) return null;
-      const targets = targetsFor(graphic, surface, gray);
+      const targets = targetsFor(graphic, surface, gray, dark);
       const frames: { png: Uint8Array; delay: number }[] = [];
       let average: RGBA | null = null;
       for (let i = 0; i < count; i++) {
@@ -575,7 +599,7 @@ export function createImages(host: ImageHost) {
    * Recolors an SVG document. A standalone file draws black where it sets no color, so that
    * black is recolored too; a sprite drawn by <use> inherits the page's colors instead.
    */
-  async function recolorSVG(text: string, options: { standalone: boolean; base?: string; surface?: Surface | null; gray?: boolean }): Promise<string | null> {
+  async function recolorSVG(text: string, options: { standalone: boolean; base?: string; surface?: Surface | null; gray?: boolean; dark?: boolean }): Promise<string | null> {
     const doc = parseSVG(text);
     if (!doc) return null;
     recolorDocument(doc, options);
@@ -585,7 +609,7 @@ export function createImages(host: ImageHost) {
       if (!href?.startsWith("data:image/") || /^data:image\/svg/i.test(href)) continue;
       const found = await source(href);
       if (found.kind !== "raster" || !found.graphic) continue;
-      const out = await recolorRaster(found.blob, found.graphic);
+      const out = await recolorRaster(found.blob, found.graphic, null, false, options.dark);
       if (!out) continue;
       const inline = out.url.startsWith("blob:") ? await dataURL(await (await fetch(out.url)).blob()) : out.url;
       if (out.url.startsWith("blob:")) URL.revokeObjectURL(out.url);
@@ -602,7 +626,7 @@ export function createImages(host: ImageHost) {
     return new XMLSerializer().serializeToString(doc);
   }
 
-  function recolorDocument(doc: XMLDocument, { standalone, base, surface, gray }: { standalone: boolean; base?: string; surface?: Surface | null; gray?: boolean }) {
+  function recolorDocument(doc: XMLDocument, { standalone, base, surface, gray, dark }: { standalone: boolean; base?: string; surface?: Surface | null; gray?: boolean; dark?: boolean }) {
     const root = doc.documentElement;
     // Masks and clip paths shape other elements by their lightness, so they keep their colors.
     const shaping = (el: Element) => !!el.closest("mask, clipPath");
@@ -665,7 +689,7 @@ export function createImages(host: ImageHost) {
     const total = found.reduce((sum, entry) => sum + entry.n, 0) || 1;
     const weights = found.map((entry) => entry.n / total);
     const shown = found.map((entry) => (gray ? grayOf(entry.color) : entry.color));
-    const mapped = host.mapColors(shown, weights);
+    const mapped = host.mapColors(shown, weights, dark);
     // One drawing's targets: its own colors and those every drawing shares, kept apart and visible.
     const settle = (at: number) => {
       const uses = (i: number) => (found[i].byPart.get(at) ?? 0) + (at === -1 ? 0 : found[i].byPart.get(-1) ?? 0);
@@ -734,20 +758,21 @@ export function createImages(host: ImageHost) {
 
   /**
    * The recolored picture for a CSS url(): its URL once ready, null when it stays as it is,
-   * or undefined while it is being made (the declaration is written again when it is).
+   * or undefined while it is being made (the declaration is written again when it is). A box in a
+   * large dark area that stays dark takes its own copy.
    */
-  function cssURL(url: string, wanted: boolean): string | null | undefined {
+  function cssURL(url: string, wanted: boolean, dark = false): string | null | undefined {
     if (!active) return null;
     // A value the extension already wrote, read back from the page: move it to the current mapping.
     url = fromOf(url) ?? url;
     const key = `${host.key()}|${photos ? "toned" : "plain"}`;
-    const done = settled.get(`${bare(url)}\n${key}`);
+    const done = settled.get(`${bare(url)}\n${key}${dark ? "\ndark" : ""}`);
     if (done) {
       if (done.kind === "unreadable" && done.origin && !/\.jpe?g(\?|#|$)/i.test(url)) host.blocked(done.origin);
       return done.kind === "recolored" ? done.url + fragmentOf(url) : null;
     }
     if (!wanted) return null;
-    void result(url, "css").then(() => {
+    void result(url, "css", null, false, dark).then(() => {
       if (!active) return;
       cssWaiting = true;
       clearTimeout(cssTimer);
@@ -759,6 +784,17 @@ export function createImages(host: ImageHost) {
   /** The average color of a recolored picture, for text drawn on it. */
   function averageOf(url: string) {
     return entryOf(url)?.average ?? null;
+  }
+
+  /** The average color of a recolored picture with no see-through parts, as the page had it and now, for a logo drawn on it. */
+  function surfaceIn(url: string): Surface | null {
+    const entry = entryOf(url);
+    return entry?.before && entry.average && entry.average.a >= 0.5 ? { before: entry.before, after: { ...entry.average, a: 1 } } : null;
+  }
+
+  /** Recolors a picture again that lies on one that has just been recolored. */
+  function refit(el: Element) {
+    if (active && el instanceof HTMLImageElement && shown.has(el)) void handle(el);
   }
 
   /** Whether a picture turned out not to be one, so the box shows only its background color. */
@@ -787,16 +823,16 @@ export function createImages(host: ImageHost) {
 
   const kinds = "img, input[type=image], video, canvas, image, feImage, object, embed, use";
 
-  /** Recolors a picture element, or tones it when it is a photo and photos are on. */
-  function consider(el: Element) {
+  /** Recolors a picture element, or tones it when it is a photo and photos are on. Its filter and the background the page gave it are read again only when they aren't given. */
+  function consider(el: Element, filter?: string, background?: string) {
     if (!active) return;
-    if (silhouette(el)) return;
+    if (silhouette(el, filter)) return;
     if (el instanceof HTMLLinkElement) {
       if (/\bicon\b/i.test(el.rel)) void handle(el);
       return;
     }
     if (!el.matches(kinds)) {
-      void backgroundOnPhoto(el);
+      void backgroundOnPhoto(el, background);
       return;
     }
     if (el instanceof HTMLCanvasElement) return tone(el, true);
@@ -982,6 +1018,8 @@ export function createImages(host: ImageHost) {
         hide(el);
         // Photos, animations and pictures the extension can't read are toned instead; tiny or broken ones are left alone.
         if (done.kind === "photo" || done.kind === "unreadable") tone(el, true);
+        // What's on its see-through parts was taken to be on a photo until now.
+        if (copyOf(el) && recheckedFor.get(el) !== url) { recheckedFor.set(el, url); recheck(el); }
         return;
       }
       tone(el, false);
@@ -1002,9 +1040,10 @@ export function createImages(host: ImageHost) {
    * keeps its colors, as an image there does. The page's rules share one recolored copy, so the
    * element is given the original.
    */
-  async function backgroundOnPhoto(el: Element) {
+  async function backgroundOnPhoto(el: Element, background?: string) {
     // The element's own background, then its ::before and ::after, like a wordmark beside a logo.
     for (const layer of [null, "::before", "::after"] as const) {
+      if (!layer && background && !background.includes("url(")) continue;
       const content = layer && host.contentOf(el, layer);
       if (content === "none" || content === "normal") continue;
       const style = getComputedStyle(el, layer);
@@ -1066,6 +1105,11 @@ export function createImages(host: ImageHost) {
       if (!shownURL) return restore(el);
       write(el, track(el), attrOf(el), shownURL);
     }
+    recheck(el);
+  }
+
+  /** Has what's drawn on a picture checked again, together with what's on others that change at about the same time. */
+  function recheck(el: Element) {
     swappedNow.push(el);
     clearTimeout(swapTimer);
     swapTimer = window.setTimeout(() => { const list = swappedNow; swappedNow = []; releaseBrief(); if (active) host.swapped(list); }, 60);
@@ -1211,13 +1255,11 @@ export function createImages(host: ImageHost) {
    * white logo for a dark header. That color follows the palette like any other, and stays visible
    * on the surface under it.
    */
-  function silhouette(el: Element) {
-    const filter = getComputedStyle(el).filter;
+  function silhouette(el: Element, filter = getComputedStyle(el).filter) {
     if (!filter.includes("brightness(0") || filter.includes("hexmix")) return false;
-    const level = flatLevel(filter);
+    const level = flatColor(filter);
     if (!level) return false;
-    const value = Math.round(level.value * 255);
-    const flat = { r: value, g: value, b: value, a: 1 };
+    const flat = level.color;
     let [color] = host.mapColors([flat], [1]);
     // It stays visible on what it's drawn on, like a white logo on a bar that stays dark.
     const surface = host.surfaceOf(el);
@@ -1443,7 +1485,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, copyOf, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, surfaceIn, refit, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
@@ -1742,8 +1784,9 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   if (Math.min(bitmap.width, bitmap.height) >= 150 && vivid / opaque >= 0.15 && hues.filter((n) => n > vivid * 0.02).length >= 7) return null;
   // A large picture with no see-through parts that is mostly soft gradient, like an ad banner with a
   // glow behind its words, is artwork: its shades would break into bands, and its words could lose
-  // their contrast with what's behind them.
-  if (Math.min(bitmap.width, bitmap.height) >= 100 && opaque / (data.length / 4) >= 0.95 && pairs > 0 && steps / pairs >= 0.3) return null;
+  // their contrast with what's behind them. One whose gradient stays near one color, like a card's
+  // barely shaded navy, moves as a whole instead.
+  const soft = Math.min(bitmap.width, bitmap.height) >= 100 && opaque / (data.length / 4) >= 0.95 && pairs > 0 && steps / pairs >= 0.3;
   // Black-and-white photos use only grays, so they look like few colors. Their tones spread over
   // many levels of gray, where a graphic's grays are a few flat ones; recoloring them would make
   // them look like negatives.
@@ -1767,7 +1810,13 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
       centers.push({ color, lab, n: bin.n });
     }
   }
-  return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95 };
+  if (soft) {
+    const [main] = [...centers].sort((a, b) => b.n - a.n);
+    const near = centers.filter((c) => Math.hypot(c.lab.L - main.lab.L, c.lab.a - main.lab.a, c.lab.b - main.lab.b) < 0.13);
+    // A photo taken at night is mostly dark too, but its darkness is made of many shades, and no one of them fills it.
+    if (main.n < opaque * 0.6 || bins.size >= 250 || near.reduce((sum, c) => sum + c.n, 0) < opaque * 0.85) return null;
+  }
+  return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95, soft };
 }
 
 /**
@@ -1903,32 +1952,43 @@ function fillMarkup(hex: string) {
   return `<filter id="hexmix-fill-${hex}" color-interpolation-filters="sRGB"><feFlood flood-color="#${hex}"/><feComposite in2="SourceAlpha" operator="in"/></filter>`;
 }
 
+/** What a filter function does to a color, as three rows of a matrix. Each amount is from 0 to 1, or above 1 for more color. */
+const filterRows: Record<string, (amount: number) => number[][]> = {
+  saturate: (s) => [[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s], [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s], [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]],
+  grayscale: (g) => filterRows.saturate(1 - Math.min(1, g)),
+  sepia: (v) => { const k = 1 - Math.min(1, v); return [[0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k], [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k], [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k]]; },
+  "hue-rotate": (angle) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [[0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928], [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283], [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]];
+  },
+};
+const turns: Record<string, number> = { deg: Math.PI / 180, grad: Math.PI / 200, rad: 1, turn: Math.PI * 2 };
+
 /**
- * The gray level a filter chain that starts with brightness(0) leaves every pixel at, and the
- * functions after it that keep their effect, like opacity() and drop-shadow(). Null when the
- * chain doesn't end in one flat color.
+ * The color a filter chain that starts with brightness(0) leaves every pixel at, and the functions
+ * after it that keep their effect, like opacity() and drop-shadow(). Tools that turn a color into a
+ * filter write chains like this. Null when the chain doesn't end in one flat color.
  */
-export function flatLevel(filter: string): { value: number; rest: string[] } | null {
+export function flatColor(filter: string): { color: RGBA; rest: string[] } | null {
   const parts = filter.match(/[a-z-]+\((?:[^()]|\([^()]*\))*\)/gi) ?? [];
-  let value: number | null = null;
+  let color: number[] | null = null;
   const rest: string[] = [];
   for (const part of parts) {
     const [, name, arg] = part.match(/^([a-z-]+)\((.*)\)$/i)!;
-    const amount = arg.trim() === "" ? 1 : arg.trim().endsWith("%") ? parseFloat(arg) / 100 : parseFloat(arg);
     if (name === "opacity" || name === "drop-shadow") { rest.push(part); continue; }
-    if (name === "brightness") {
-      if (amount === 0) value = 0;
-      else if (value !== null) value = Math.min(1, value * amount);
-      else return null;
-    } else if (value === null) {
+    const text = arg.trim(), amount = text === "" ? (name === "hue-rotate" ? 0 : 1) : text.endsWith("%") ? parseFloat(text) / 100 : parseFloat(text) * (name === "hue-rotate" ? turns[text.replace(/^[-+.\de]+/i, "")] ?? 1 : 1);
+    if (name === "brightness" && amount === 0) { color = [0, 0, 0]; continue; }
+    const rows = filterRows[name]?.(amount), change: ((v: number) => number) | undefined = name === "brightness" ? (v) => v * amount : name === "contrast" ? (v) => (v - 0.5) * amount + 0.5 : name === "invert" ? (v) => amount * (1 - v) + (1 - amount) * v : undefined;
+    if (!rows && !change) return null;
+    if (!color) {
+      if (name === "brightness") return null;
       // Changes before brightness(0) don't matter; it erases them.
       continue;
-    } else if (name === "invert") value = amount * (1 - value) + (1 - amount) * value;
-    else if (name === "contrast") value = Math.min(1, Math.max(0, (value - 0.5) * amount + 0.5));
-    else if (name === "grayscale" || name === "saturate" || name === "hue-rotate") continue;
-    else return null;
+    }
+    const from: number[] = color;
+    color = (rows ? rows.map((row) => row[0] * from[0] + row[1] * from[1] + row[2] * from[2]) : from.map(change!)).map((v) => Math.min(1, Math.max(0, v)));
   }
-  return value === null ? null : { value, rest };
+  return color && { color: { r: Math.round(color[0] * 255), g: Math.round(color[1] * 255), b: Math.round(color[2] * 255), a: 1 }, rest };
 }
 
 /** Gives a copied sprite's ids a prefix, and its references to them, so they can't clash with the page's. */
