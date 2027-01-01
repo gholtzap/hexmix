@@ -75,7 +75,7 @@ function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil,
     const under = seen(behind, i), surface = light(under[0], under[1], under[2]);
     // Letters filled with a picture or gradient have no color of their own; the painted one stands for it. Their
     // soft edges are part background, so the clearest pixel nearby is the letter's.
-    if (a < 0.02) {
+    if (a < 0.02 || on === 'drawn') {
       let most = 1;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = i + dy * painted.width + dx; if (j >= 0 && j < painted.width * painted.height) { const [x, y, z] = seen(painted, j); most = Math.max(most, ratio(light(x, y, z), surface)); } }
       return most;

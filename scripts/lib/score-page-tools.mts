@@ -1,7 +1,7 @@
 // Runs inside the page being scored. It reads the page and, between screenshots, hides its text or
 // flattens its photos. It knows nothing of what Hexmix did: every decision here is made from the page.
 export type Box = [left: number, top: number, right: number, bottom: number];
-export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: Faded | null};
+export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: Faded | 'drawn' | null};
 /** The box a text is on when the two are faded together: its color, how solid that is, and how much of both shows. */
 export type Faded = {color: [number, number, number]; solid: number; shows: number};
 /** See-through boxes drawn over a text: what they add to each channel, and the share of what's under them that they let through. */
@@ -226,10 +226,11 @@ export function installTools() {
   };
   /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
   /** The color of the box a text is on, when the two are faded together, like a see-through button. What's behind it shows through both alike. */
-  const fadedWith = (el: Element): Faded | null => {
+  const fadedWith = (el: Element): Faded | 'drawn' | null => {
     for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) {
       const style = nativeStyle(n), [r, g, b, a] = rgba(style.backgroundColor);
-      if (style.backgroundImage !== 'none') return null;
+      // Over a gradient, the box's color at each letter isn't known, so the drawn letter is measured.
+      if (style.backgroundImage !== 'none') return opacity(n) < 0.99 && !style.backgroundImage.includes('url(') ? 'drawn' : null;
       if (a > 0) return opacity(n) < 0.99 ? {color: [r, g, b], solid: a, shows: opacity(n)} : null;
     }
     return null;
@@ -319,12 +320,20 @@ export function installTools() {
     /** Logos, icons and see-through boxes with an outline: what can be drawn on a photo beside text. */
     drawings(limit) {
       still();
-      return all().found.filter((el) => {
-        if (el.parentElement?.closest('svg') || !shown(el, el.getBoundingClientRect(), limit)) return false;
-        if (el.matches('svg,img')) return true;
+      return all().found.flatMap((el) => {
+        const r = el.getBoundingClientRect();
+        if (el.parentElement?.closest('svg') || !shown(el, r, limit)) return [];
         const s = nativeStyle(el);
-        return s.backgroundImage.includes('url(') || rgba(s.backgroundColor)[3] < 0.5 && parseFloat(s.borderTopWidth) > 0;
-      }).map((el) => round(el.getBoundingClientRect()));
+        if (el.matches('svg,img') || s.backgroundImage.includes('url(') || rgba(s.backgroundColor)[3] < 0.5 && parseFloat(s.borderTopWidth) > 0) return [round(r)];
+        // A ::before or ::after box can draw an icon too. Placed inside its element, its box is known.
+        return ['::before', '::after'].flatMap((layer) => {
+          const l = nativeStyle(el, layer), [x, y, width, height] = [l.left, l.top, l.width, l.height].map(parseFloat);
+          if (l.content === 'none' || l.display === 'none' || !l.backgroundImage.includes('url(') || l.position !== 'absolute' || s.position === 'static' || !(width > 0 && height > 0)) return [];
+          const moved = new DOMMatrixReadOnly(l.transform === 'none' ? '' : l.transform);
+          const left = r.left + parseFloat(s.borderLeftWidth) + x + parseFloat(l.marginLeft) + moved.e, top = r.top + parseFloat(s.borderTopWidth) + y + parseFloat(l.marginTop) + moved.f;
+          return [round(new DOMRect(left, top, width, height))];
+        });
+      });
     },
     controls(limit) {
       still();

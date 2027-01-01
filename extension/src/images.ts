@@ -84,7 +84,9 @@ export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[], su
     const i = order[k];
     for (const j of order.slice(0, k)) {
       const was = contrast(hex(colors[i]), hex(colors[j]));
-      if (was < 3 || contrast(hex(out[i]), hex(out[j])) >= Math.min(3, was / 2)) continue;
+      // A pale pattern on white, like an avatar's, has little contrast to lose: half of it is as much as it can spare.
+      const now = contrast(hex(out[i]), hex(out[j]));
+      if (was < 3 ? was < 1.3 || now >= 1 + (was - 1) / 2 : now >= Math.min(3, was / 2)) continue;
       const from = toOklab(out[i]), under = toOklab(out[j]).L;
       const side = toOklab(colors[i]).L >= toOklab(colors[j]).L ? 1 : -1;
       const gap = Math.abs(toOklab(colors[i]).L - toOklab(colors[j]).L);
@@ -94,7 +96,7 @@ export function keepApart(colors: RGBA[], targets: RGBA[], weights: number[], su
         let step = gap, found: RGBA | null = null;
         for (; step <= 1; step += 0.05) {
           const next = at(dir, step);
-          if (contrast(hex(next), hex(out[j])) >= 3 && shows(i, next)) { found = next; break; }
+          if (contrast(hex(next), hex(out[j])) >= Math.min(3, was) && shows(i, next)) { found = next; break; }
         }
         if (found) { best = found; break; }
         const end = at(dir, 1);
@@ -1769,7 +1771,9 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   const shaded = 1 - opaque / (data.length / 4) >= 0.1 && pairs > 0 && smoothPairs / pairs >= 0.9 && families <= 3;
   // Sites save photos as JPEG, AVIF or lossy WebP. A product photo on a plain studio background uses
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
-  if (covered < (lossy ? 0.97 : 0.85) && !shaded) return null;
+  // At the size of an icon it's a logo, whose compressed edges are a larger part of it.
+  const icon = Math.max(bitmap.width, bitmap.height) <= 64 && families >= 1 && families <= 2;
+  if (covered < (lossy ? icon ? 0.94 : 0.97 : 0.85) && !shaded) return null;
   // A photo on a wide flat backdrop, like a cut-out of a person on a plain error page, passes that
   // count on its backdrop alone. Apart from the backdrop, a logo's few colors still cover nearly all
   // of it, where a photo spreads over hundreds of shades.
@@ -1793,8 +1797,10 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // A wordmark cut out on a see-through banner isn't a photo, even when its anti-aliased letters
   // and their halo spread over many grays.
   const wordmark = bitmap.width >= bitmap.height * 3 && opaque / (data.length / 4) < 0.6;
+  // Nor is a small shaded icon cut out of its background, like a gray microphone.
+  const cutOut = Math.max(bitmap.width, bitmap.height) <= 64 && opaque / (data.length / 4) < 0.75;
   const levels = grays.map((n) => n / opaque).sort((a, b) => b - a);
-  if (!wordmark && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
+  if (!wordmark && !cutOut && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {

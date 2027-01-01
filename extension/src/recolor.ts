@@ -5,7 +5,7 @@
 import { contrast, foregroundForSurface } from "../../browser/public/palette-contrast.ts";
 import type { Palette, Role } from "../../src/lib/palette.ts";
 import { setFonts } from "./page-fonts.ts";
-import { format, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
+import { format, fromOklab, fromOklch, hex, hslTriplet, hueDistance, mix, parseColor, toHslTriplet, toOklab, toOklch, type OKLCH, type RGBA } from "./color.ts";
 import { createImages, imageAttributes, keepVisible, type Surface } from "./images.ts";
 
 type Overrides = Record<string, Role>;
@@ -1723,17 +1723,57 @@ function fixColors(el: Element): string | undefined {
  * the label stays readable, but the button itself disappears.
  */
 function keepButton(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
-  const before = parseColor(original?.colors["background-color"] ?? "");
-  if (!before || before.a < 0.05 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
+  if (!original) return;
+  const button = el.matches(interactive);
+  if (!button && !isCard(el, computed)) return;
+  const image = original.colors["background-image"], drawn = image !== "none";
+  if (drawn && (!/gradient\(/.test(image) || image.includes("url("))) return;
+  const before = drawn ? blendOf(image) : parseColor(original.colors["background-color"] ?? "");
+  if (!before || before.a < (drawn ? 0.99 : 0.05)) return;
   // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
   if (pictureUnder(el, true)) return;
-  const now = parseColor(computed.backgroundColor);
+  const now = drawn ? blendOf(computed.backgroundImage) : parseColor(computed.backgroundColor);
   const surface = surfaceColors(el);
   if (!now || !surface) return;
-  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepVisible(before, now, surface);
+  if (!button && before.a < 0.99) return;
+  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepSoftEdge(before, button ? keepVisible(before, now, surface) : now, surface);
   if (hex(next) === hex(now) && next.a === now.a) return;
+  if (drawn) {
+    const step = toOklab(next).L - toOklab(now).L;
+    setInline(el, "background-image", visit(computed.backgroundImage, "scrim", (color) => { const lab = toOklab(color); return fromOklab({ ...lab, L: Math.min(1, Math.max(0, lab.L + step)) }, color.a); }));
+    return;
+  }
   nudged.set(hex(next), hex(before));
   setInline(el, "background-color", format(next));
+}
+
+/** Whether only its own color sets a box apart: one of a card's size, narrower than the page, with no border or shadow. */
+function isCard(el: Element, computed: CSSStyleDeclaration) {
+  if (computed.backgroundImage === "none" && !(parseColor(computed.backgroundColor)?.a ?? 0)) return false;
+  if (computed.boxShadow !== "none" || ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(computed.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0)) return false;
+  const { width, height } = el.getBoundingClientRect();
+  return width >= 80 && height >= 40 && width <= innerWidth * 0.95;
+}
+
+/** The average of a gradient's colors, which are solid only when it is. */
+function blendOf(image: string): RGBA | null {
+  const colors: RGBA[] = [];
+  visit(image, "scrim", (color) => (colors.push(color), null));
+  if (!colors.length) return null;
+  const mean = (channel: "r" | "g" | "b") => colors.reduce((sum, color) => sum + color[channel], 0) / colors.length;
+  return { r: mean("r"), g: mean("g"), b: mean("b"), a: Math.min(...colors.map((color) => color.a)) };
+}
+
+/** A button that stood out only a little, like a yellow one on white, keeps that little: lighter or darker than what it's on, as it was. */
+function keepSoftEdge(before: RGBA, now: RGBA, surface: Surface): RGBA {
+  const was = Math.min(1.5, contrast(hex(before), hex(surface.before)));
+  if (was < 1.2 || contrast(hex(now), hex(surface.after)) >= Math.max(1.2, 1 + (was - 1) * 0.6)) return now;
+  const lab = toOklab(now), side = toOklab(before).L >= toOklab(surface.before).L ? 1 : -1;
+  for (const way of [side, -side]) for (let L = lab.L; L >= 0 && L <= 1; L += way * 0.01) {
+    const next = fromOklab({ ...lab, L }, now.a);
+    if (contrast(hex(next), hex(surface.after)) >= was) return next;
+  }
+  return now;
 }
 
 /** A see-through fill, like a pale tag's, made more solid where it would no longer stand out as it did. */
@@ -1984,11 +2024,13 @@ function boxBetween(el: Element): Surface | null {
     if (!under || node.closest("[data-hexmix-ui]")) continue;
     // Below this, the text's own surface is what shows.
     if (holds(node, el) || node.matches(pictureSelector)) break;
+    // A box with glows painted on it is more than its color.
+    if (glows.some((glow) => glow.el === node)) continue;
     const colors = boxColors(node);
     if (colors) return underTints(el, node, colors);
   }
   const slab = slabUnder(el, rect);
-  return slab && underTints(el, slab, boxColors(slab)!);
+  return slab && !glows.some((glow) => glow.el === slab) ? underTints(el, slab, boxColors(slab)!) : null;
 }
 
 /** A box's own background, as the page had it and with the palette, when it's solid and shows. It may not be recolored yet, so its color is worked out from the page's own. */
@@ -2109,9 +2151,20 @@ function onRecolored(el: Element) {
  */
 function keepScrim(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   if (!original || !scrim(el, original) || onRecolored(el)) return;
-  const image = original.colors["background-image"];
+  const image = solidEnd(original.colors["background-image"]);
   if (computed.backgroundColor !== original.colors["background-color"]) setInline(el, "background-color", original.colors["background-color"]);
   if (computed.backgroundImage !== image) setInline(el, "background-image", image);
+}
+
+/**
+ * A dark fade over a picture that ends in a solid color hides the picture there, so what shows is the
+ * page's own black. It takes the palette's darkest shade, and stays as dark as the text on it needs.
+ */
+function solidEnd(image: string) {
+  const colors: RGBA[] = [];
+  visit(image, "scrim", (color) => (colors.push(color), null));
+  if (!colors.some((color) => color.a >= 0.99) || !colors.every((color) => color.a === 0 || toOklch(color).l <= 0.3)) return image;
+  return visit(image, "scrim", (color) => [mapColor(color), mapInDark(color)].find((next) => next && toOklch(next).l <= 0.3) ?? null);
 }
 
 /** A see-through background drawn by a ::before or ::after box: a gradient or a partly see-through color. */
@@ -2347,8 +2400,15 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   if (bg && !picture && !between) for (const glow of glowsUnder(el, box)) {
     const look = getComputedStyle(glow), frame = glow.getBoundingClientRect(), faded = parseFloat(look.opacity);
     const shine = (at: { x: number; y: number }, below: RGBA) => { const color = gradientAt(look, frame, at); return color ? over({ ...color, a: color.a * faded }, below) : below; };
+    // One with a color of its own is all that shows there, now and before.
+    const base = boxColors(glow), had = originals.get(glow)?.colors["background-image"], at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    if (base && base.after.a * faded >= 0.99) {
+      bg = { ...base.after, a: 1 };
+      const lit = had && slope ? gradientAt({ backgroundImage: had, backgroundSize: look.backgroundSize, backgroundAttachment: look.backgroundAttachment } as CSSStyleDeclaration, frame, at) : null;
+      if (slope) { slope.ends.length = 0; slope.on = lit ? over(lit, base.before) : base.before; }
+    }
     if (slope) { const below = bg; slope.ends = textEnds(el).map((end, i) => shine(end, slope.ends[i] ?? below)); slope.box ??= glow; }
-    bg = shine({ x: box.left + box.width / 2, y: box.top + box.height / 2 }, bg);
+    bg = shine(at, bg);
   }
   // See-through boxes of the text's own are over all of that, but not over a box that isn't one of its own.
   if (bg && tints.length && !between) { bg = tinted(bg, tints); if (slope) slope.ends = slope.ends.map((end) => tinted(end, tints)); }
@@ -2491,6 +2551,19 @@ function veilOver(el: Element, ink: RGBA, on: RGBA): Veil | null {
   return null;
 }
 
+/** A light edge under dark letters blurs them once they're light, so a shadow stays on the side of the text it was on. */
+function turnShadow(el: Element, ink: RGBA, color: RGBA, shadow: string | undefined) {
+  if (!shadow || shadow === "none") return;
+  const light = (c: RGBA) => toOklch(c).l, [text, page] = [palette!.text, palette!.background].map((c) => parseColor(c)!), now = getComputedStyle(el).textShadow;
+  const next = visit(shadow, "ring", (c) => {
+    const side = Math.sign(light(c) - light(ink));
+    if (Math.abs(light(c) - light(ink)) < 0.25) return null;
+    const away = side > 0 === light(text) > light(page) ? text : page;
+    return Math.sign(light(away) - light(color)) === side ? { ...away, a: c.a } : { ...(away === text ? page : text), a: c.a };
+  });
+  if (next !== now) setInline(el, "text-shadow", next);
+}
+
 function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
   throughFilters(el, () => fixText(el, originalContrast, style));
 }
@@ -2519,6 +2592,7 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
   if (!next) return;
   setInline(el, "color", next);
   const color = parseColor(next)!;
+  if (ink) turnShadow(el, ink, color, before!.colors["text-shadow"]);
   // A glow is see-through, so what's under it holds back how far one step moves the color.
   for (let tries = 0; slope.box && tries < 4 && surfaces.some((surface) => seenContrast(color, surface) < goal); tries++) {
     steepen(slope.box, color, surfaces, goal);
