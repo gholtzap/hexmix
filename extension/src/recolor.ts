@@ -1644,16 +1644,27 @@ function fixColors(el: Element): string | undefined {
  */
 function keepButton(el: Element, original: Original | undefined, computed: CSSStyleDeclaration) {
   const before = parseColor(original?.colors["background-color"] ?? "");
-  if (!before || before.a < 0.99 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
+  if (!before || before.a < 0.05 || !el.matches(interactive) || original?.colors["background-image"] !== "none") return;
   // On a picture, like a hero photo laid over its section's own background, the button was made for the picture.
   if (pictureUnder(el, true)) return;
   const now = parseColor(computed.backgroundColor);
   const surface = surfaceColors(el);
   if (!now || !surface) return;
-  const next = keepVisible(before, now, surface);
-  if (hex(next) === hex(now)) return;
+  const next = before.a < 0.99 ? keepTint(before, now, surface) : keepVisible(before, now, surface);
+  if (hex(next) === hex(now) && next.a === now.a) return;
   nudged.set(hex(next), hex(before));
   setInline(el, "background-color", format(next));
+}
+
+/** A see-through fill, like a pale tag's, made more solid where it would no longer stand out as it did. */
+function keepTint(before: RGBA, now: RGBA, surface: Surface): RGBA {
+  const shows = (color: RGBA, on: RGBA) => contrast(hex(over(color, on)), hex(on)), goal = Math.min(faint, shows(before, surface.before));
+  if (goal < 1.15) return now;
+  // Its own color first, then the palette's text and background colors, for one much like what it's on.
+  for (const color of [now, model!.target.text, model!.target.background]) {
+    for (let a = now.a; a < 0.95; a += 0.01) if (shows({ ...color, a }, surface.after) >= goal) return { ...color, a };
+  }
+  return now;
 }
 
 /**
@@ -2089,7 +2100,8 @@ function layerFill(el: Element): RGBA | null {
 
 function scrim(el: Element, original: Original) {
   const color = parseColor(original.colors["background-color"]), image = original.colors["background-image"];
-  const tinted = (color && color.a > 0 && color.a < 1) || (/gradient\(/.test(image) && !/url\(/.test(image));
+  // A gradient over a solid color of the box's own doesn't let the picture through.
+  const tinted = color && color.a > 0 ? color.a < 1 : /gradient\(/.test(image) && !/url\(/.test(image);
   return !!tinted && !!(pictureUnder(el, true) || backdrop(el, color));
 }
 

@@ -27,8 +27,16 @@ const mixed = `<!doctype html><html lang="en"><head><title>Mixed</title><style>b
 .light{background:#ffffff;color:#1e1919;min-height:1400px}.out{display:inline-block;border:2px solid #1e1919;color:#1e1919;padding:12px 24px}</style></head>
 <body><main style="background:#ffffff"><section style="background:#1e1919"><h2>A large headline on a dark part of the page, and some more of it</h2><h2>And another large headline that says a few more things</h2></section>
 <section class="light"><p>A little text.</p><a class="out" href="#">Get started</a></section></main></body></html>`;
+// A picture of 64 by 64 pixels in colors that keep changing, as a photo's do.
+const photo = (() => {
+  const size = 64, file = Buffer.alloc(54 + size * size * 3);
+  file.write('BM'); file.writeUInt32LE(file.length, 2); file.writeUInt32LE(54, 10); file.writeUInt32LE(40, 14);
+  file.writeInt32LE(size, 18); file.writeInt32LE(size, 22); file.writeUInt16LE(1, 26); file.writeUInt16LE(24, 28);
+  for (let i = 54, seed = 7; i < file.length; i++) { seed = (seed * 48271) % 2147483647; file[i] = seed % 256; }
+  return `data:image/bmp;base64,${file.toString('base64')}`;
+})();
 // Faint or layered colors, each on a page of its own: a panel under text, text faded by its box, a card's faint ring
-// with soft shadows, a card with only a shadow, a colored line, a tab over its track, text under a filter or a shadow, and a glow made of several gradients.
+// with soft shadows, a card with only a shadow, a colored line, a tab over its track, text under a filter or a shadow, a see-through button, a solid box over a photo, and a glow made of several gradients.
 const page = (css: string, body: string) => `<!doctype html><html lang="en"><head><title>Faint</title><style>body{margin:0;padding:32px;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}${css}</style></head><body>${body}</body></html>`;
 const faint: Record<string, string> = {
   'Text on a see-through panel': page('.code{background:#030712;border-radius:12px;padding:8px}.code pre{margin:0;padding:24px;background:rgb(255 255 255 / .1)}.code span{color:#7f9fb8}', '<h1>Code</h1><p>Some words before the code.</p><div class="code"><pre><span>const answer = 42; // the quiet part</span></pre></div>'),
@@ -39,6 +47,8 @@ const faint: Record<string, string> = {
   'A tab over a track beside it': page('.tabs{position:relative;display:flex;width:240px}.tabs button{position:relative;z-index:2;flex:1;height:44px;border:0;background:none;color:#131313;font:inherit}.tabs .on{background:#5200ff;color:#ffffff}.track{position:absolute;inset:0;z-index:1;background:#e9e9e9}', '<h1>Tabs</h1><p>Some words before the tabs.</p><div class="tabs"><button class="on">Latest</button><button>Following</button><div class="track"></div></div>'),
   'Text in a muted window': page('.window{background:#ffffff;padding:24px;width:360px;filter:saturate(.78) contrast(.84) brightness(1.07)}.window p{color:rgb(0 0 0 / .54)}', '<h1>A window</h1><p>Some words before the window.</p><div class="window"><p>In a window that is muted</p></div>'),
   'Text under the edge of a shadow': page(':root{--ink:#000000}.back,.front{position:absolute;top:140px;background:#ffffff}.back{left:32px;width:300px;height:200px;padding:16px;color:rgb(0 0 0 / .6)}.front{left:150px;width:300px;height:260px}.front::after{content:"";position:absolute;inset:0;box-shadow:0 0 60px color-mix(in srgb,var(--ink) 40%,transparent)}', '<h1>Two windows</h1><p>Some words before the windows.</p><div class="back">Words behind</div><div class="front"></div>'),
+  'A see-through button on a gradient': page('body{background:#000000;color:#ffffff}.banner{background:linear-gradient(91deg,#261733,#151a3f);padding:24px}.banner button{background:rgb(128 128 128 / .4);color:#ffffff;border:0;padding:12px 24px;font:inherit;margin-left:900px}', '<h1>A banner</h1><p>Some words before the banner.</p><div class="banner"><button>Learn more</button></div>'),
+  'A solid box with a glow over a photo': page(`.hero{position:relative;height:360px;margin:0 -32px}.hero img{width:100%;height:100%;object-fit:cover}.curve{position:absolute;left:0;right:0;bottom:0;height:140px;background:radial-gradient(50% 500% at 50% -420%,rgb(64 97 231 / .4) 80%,rgb(0 0 0 / .1)) #000000}body{background:#000000;color:#ffffff}`, `<h1>A hero</h1><div class="hero"><img src="${photo}" alt=""><div class="curve"></div></div><p>Some words after the photo.</p>`),
   'A glow made of several gradients': page('.hero{position:relative;background:#0b2c9e;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;inset:0;background:radial-gradient(40% 54% at 56% 18%,#0061fe 0%,rgba(0,97,254,0) 64%),radial-gradient(54% 48% at 28% 86%,#0b2c9e 0%,rgba(11,44,158,0) 64%)}.hero h2{position:relative;margin:0;padding-top:60px;text-align:center}', '<h1>A page</h1><p>Some words before the hero.</p><div class="hero"><div class="glow"></div><h2>A headline on the glow</h2></div>'),
 };
 // Letters cut out of a gradient, with no color of their own, and letters in a plain color with such a gradient still under them.
