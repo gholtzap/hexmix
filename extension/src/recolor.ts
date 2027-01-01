@@ -251,13 +251,13 @@ function recolorURL(token: string, fn: (color: RGBA) => RGBA | null): string {
     images.madeFrom(made, `data:image/svg+xml${svgData[2] ?? ""},${svgData[3]}`);
     return `url("${made}")`;
   }
-  if (fn !== mapColor || urlBase === null) return token;
+  if ((fn !== mapColor && fn !== mapInDark) || urlBase === null) return token;
   const raw = token.match(/^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)$/i);
   const value = raw && (raw[1] ?? raw[2] ?? raw[3]);
   if (!value || value.startsWith("#")) return token;
   let absolute: string;
   try { absolute = new URL(value, urlBase).href; } catch { return token; }
-  const next = images.cssURL(absolute, urlWanted);
+  const next = images.cssURL(absolute, urlWanted, fn === mapInDark);
   if (next === undefined) {
     urlPending = true;
     return token;
@@ -1011,8 +1011,11 @@ function isInDark(el: Element) {
  * thing on the page that way. It stays dark, and what's in it keeps its place between dark and light.
  */
 function mapFor(el: Element): (color: RGBA) => RGBA {
-  return isInDark(el) && model!.bg.l > 0.5 && toOklch(model!.target.background).l < 0.5 ? mapInDark : mapColor;
+  return isInDark(el) && staysDark() ? mapInDark : mapColor;
 }
+
+/** Whether large dark areas stay dark: on a light page with a dark palette. */
+const staysDark = () => model!.bg.l > 0.5 && toOklch(model!.target.background).l < 0.5;
 
 function mapInDark(color: RGBA): RGBA {
   const key = hex(color), lch = toOklch(color);
@@ -1100,8 +1103,10 @@ function toCluster(lch: OKLCH, cluster: Cluster, panel = false, large = false) {
  * Palette colors for a picture's colors. On a page with no brand colors of its own, a picture's
  * vivid colors, like a logo's, still take the palette's brand colors instead of turning gray.
  */
-function mapColors(colors: RGBA[], weights: number[]) {
-  if (model!.clusters.length) return colors.map(mapColor);
+function mapColors(colors: RGBA[], weights: number[], dark = false) {
+  // In a dark area that stays dark, only the grays differ: a picture's black stays as dark as its box.
+  const map = dark && staysDark() ? mapInDark : mapColor;
+  if (model!.clusters.length) return colors.map(map);
   const local: Cluster[] = [];
   colors
     .map((color, i) => ({ lch: toOklch(color), weight: weights[i] * toOklch(color).c, key: hex(color) }))
@@ -1117,7 +1122,7 @@ function mapColors(colors: RGBA[], weights: number[]) {
   if (pictureRoles.size > before) queueMicrotask(notify);
   return colors.map((color) => {
     const lch = toOklch(color);
-    return isNeutral(lch) || !local.length || overrides[hex(color)] ? mapColor(color) : { ...toCluster(lch, nearestCluster(local, lch)!, false, true), a: color.a };
+    return isNeutral(lch) || !local.length || overrides[hex(color)] ? map(color) : { ...toCluster(lch, nearestCluster(local, lch)!, false, true), a: color.a };
   });
 }
 
@@ -1237,7 +1242,14 @@ const images = createImages({
           return made.get(surface)!;
         };
         for (const el of pageElements()) {
-          if (onMade(surfaceOf(el, surfaces)) && hasText(el)) fixContrast(el, originals.get(el)?.textContrast);
+          if (!onMade(surfaceOf(el, surfaces))) continue;
+          // So is a logo on it.
+          images.refit(el);
+          if (!hasText(el)) continue;
+          // Text that kept its own color, as on a photo, takes the palette's now that the picture has.
+          const original = originals.get(el), kept = parseColor(ownInline.get(el)?.get("color") ?? "");
+          if (kept && original && hex(kept) === hex(parseColor(original.colors.color)!)) fixElement(el);
+          else fixContrast(el, original?.textContrast);
         }
       });
     });
@@ -1716,7 +1728,10 @@ function surfaceColors(el: Element): Surface | null {
       // A linear gradient's color where the element is, over what's under it.
       const box = el.getBoundingClientRect();
       const there = gradientAt({ backgroundImage: image, backgroundSize: style.backgroundSize, backgroundAttachment: style.backgroundAttachment } as CSSStyleDeclaration, node.getBoundingClientRect(), { x: box.left + box.width / 2, y: box.top + box.height / 2 });
-      if (!there) return null;
+      if (!there) {
+        const url = coverURL(style);
+        return url ? images.surfaceIn(url) : null;
+      }
       // Where the gradient is solid, what's under it doesn't show.
       if (there.a >= 0.99) return { before: { ...there, a: 1 }, after: { ...map(there), a: 1 } };
       const under = base && base.a > 0.5 ? { before: base, after: map(base) } : surfaceColors(node);
