@@ -27,6 +27,15 @@ const mixed = `<!doctype html><html lang="en"><head><title>Mixed</title><style>b
 .light{background:#ffffff;color:#1e1919;min-height:1400px}.out{display:inline-block;border:2px solid #1e1919;color:#1e1919;padding:12px 24px}</style></head>
 <body><main style="background:#ffffff"><section style="background:#1e1919"><h2>A large headline on a dark part of the page, and some more of it</h2><h2>And another large headline that says a few more things</h2></section>
 <section class="light"><p>A little text.</p><a class="out" href="#">Get started</a></section></main></body></html>`;
+// See-through colors, each on a page of its own: a panel under text, text faded by its box, a card's faint ring
+// with soft shadows, and a glow made of several gradients.
+const page = (css: string, body: string) => `<!doctype html><html lang="en"><head><title>Faint</title><style>body{margin:0;padding:32px;background:#ffffff;color:#18181b;font:16px/1.5 sans-serif}${css}</style></head><body>${body}</body></html>`;
+const faint: Record<string, string> = {
+  'Text on a see-through panel': page('.code{background:#030712;border-radius:12px;padding:8px}.code pre{margin:0;padding:24px;background:rgb(255 255 255 / .1)}.code span{color:#7f9fb8}', '<h1>Code</h1><p>Some words before the code.</p><div class="code"><pre><span>const answer = 42; // the quiet part</span></pre></div>'),
+  'Text faded by its box': page('.card{background:#e6eeff;color:#08090a;padding:32px}.who{opacity:.6}', '<h1>People</h1><p>Some words before the card.</p><div class="card"><p>What they said about it.</p><p class="who">Who said it, and where they work</p></div>'),
+  'A faint ring with soft shadows': page('.card{background:#ffffff;border-radius:12px;padding:24px;width:320px;box-shadow:0 0 0 1px rgb(10 10 10 / .05),0 1px 3px 0 rgb(0 0 0 / .1),0 1px 2px -1px rgb(0 0 0 / .1)}', '<h1>Cards</h1><p>Some words before the card.</p><div class="card"><p>On the card.</p></div>'),
+  'A glow made of several gradients': page('.hero{position:relative;background:#0b2c9e;color:#ffffff;height:360px;overflow:hidden}.glow{position:absolute;inset:0;background:radial-gradient(40% 54% at 56% 18%,#0061fe 0%,rgba(0,97,254,0) 64%),radial-gradient(54% 48% at 28% 86%,#0b2c9e 0%,rgba(11,44,158,0) 64%)}.hero h2{position:relative;margin:0;padding-top:60px;text-align:center}', '<h1>A page</h1><p>Some words before the hero.</p><div class="hero"><div class="glow"></div><h2>A headline on the glow</h2></div>'),
+};
 const saved = {url: 'https://score.test/', html, files: {}}, engine = await readFile('extension/dist/recolor.js', 'utf8');
 
 const style = (selector: string, css: string) => `{const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(`html:not(#own) body ${selector}{${css}}`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];}`;
@@ -48,6 +57,10 @@ const {score: sections} = await scoreSaved({...saved, html: mixed}, engine);
 assert.deepEqual(sections.pass, first.pass, `A white page with dark sections is clean: ${JSON.stringify(sections)}`);
 const {score: cut} = await scoreSaved({...saved, html: pictures}, engine);
 assert.deepEqual(cut.pass, first.pass, `Text after a picture that is cut off, or on a fade over a drawing, is clean: ${JSON.stringify(cut)}`);
+for (const [what, html] of Object.entries(faint)) {
+  const {score} = await scoreSaved({...saved, html}, engine);
+  assert.deepEqual(score.pass, first.pass, `${what} is clean: ${JSON.stringify(score)}`);
+}
 for (const [what, check, spoil] of breaks) {
   const {score} = await scoreSaved(saved, engine, spoil);
   assert.equal(score.pass[check], false, `${what} fails "${check}": ${JSON.stringify(score)}`);

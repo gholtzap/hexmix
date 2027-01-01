@@ -787,16 +787,16 @@ export function createImages(host: ImageHost) {
 
   const kinds = "img, input[type=image], video, canvas, image, feImage, object, embed, use";
 
-  /** Recolors a picture element, or tones it when it is a photo and photos are on. */
-  function consider(el: Element) {
+  /** Recolors a picture element, or tones it when it is a photo and photos are on. Its filter and the background the page gave it are read again only when they aren't given. */
+  function consider(el: Element, filter?: string, background?: string) {
     if (!active) return;
-    if (silhouette(el)) return;
+    if (silhouette(el, filter)) return;
     if (el instanceof HTMLLinkElement) {
       if (/\bicon\b/i.test(el.rel)) void handle(el);
       return;
     }
     if (!el.matches(kinds)) {
-      void backgroundOnPhoto(el);
+      void backgroundOnPhoto(el, background);
       return;
     }
     if (el instanceof HTMLCanvasElement) return tone(el, true);
@@ -1002,9 +1002,10 @@ export function createImages(host: ImageHost) {
    * keeps its colors, as an image there does. The page's rules share one recolored copy, so the
    * element is given the original.
    */
-  async function backgroundOnPhoto(el: Element) {
+  async function backgroundOnPhoto(el: Element, background?: string) {
     // The element's own background, then its ::before and ::after, like a wordmark beside a logo.
     for (const layer of [null, "::before", "::after"] as const) {
+      if (!layer && background && !background.includes("url(")) continue;
       const content = layer && host.contentOf(el, layer);
       if (content === "none" || content === "normal") continue;
       const style = getComputedStyle(el, layer);
@@ -1211,8 +1212,7 @@ export function createImages(host: ImageHost) {
    * white logo for a dark header. That color follows the palette like any other, and stays visible
    * on the surface under it.
    */
-  function silhouette(el: Element) {
-    const filter = getComputedStyle(el).filter;
+  function silhouette(el: Element, filter = getComputedStyle(el).filter) {
     if (!filter.includes("brightness(0") || filter.includes("hexmix")) return false;
     const level = flatLevel(filter);
     if (!level) return false;
