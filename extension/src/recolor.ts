@@ -21,6 +21,9 @@ type Shade = { color: string; image: string };
 type Cluster = { rep: OKLCH; members: number; role: Role; strong?: OKLCH; lead?: boolean };
 type Root = Document | ShadowRoot;
 
+/** Grays with less contrast than this with the page are outlines and panels, and keep what they have. */
+const faint = 1.6;
+
 // Computed properties holding one color, ones that only apply to SVG, and ones holding a list of colors.
 const singleProps = ["background-color", "color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "outline-color", "text-decoration-color", "column-rule-color", "-webkit-text-stroke-color", "caret-color", "text-emphasis-color"];
 const svgProps = ["fill", "stroke", "stop-color", "flood-color", "lighting-color"];
@@ -443,7 +446,7 @@ function strip(style: CSSStyleDeclaration, box: DOMRect) {
   });
 }
 
-function effectiveBackground(el: Element | null, at?: { x: number; y: number }, own?: CSSStyleDeclaration): RGBA | null {
+function effectiveBackground(el: Element | null, at?: { x: number; y: number }, own?: CSSStyleDeclaration, slope?: Slope): RGBA | null {
   for (let node = el; node; node = visualParent(node)) {
     const style = node === el && own ? own : getComputedStyle(node);
     const base = parseColor(style.backgroundColor);
@@ -468,8 +471,14 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }, 
       const stops: RGBA[] = [];
       visit(style.backgroundImage, "x", (c) => (stops.push(c), null));
       const under = base && base.a > 0.5 ? base : stops.some((c) => c.a > 0.5) ? effectiveBackground(visualParent(node), at) : null;
-      const there = at && under ? linearAt(style, node.getBoundingClientRect(), at) : null;
-      if (there) return { r: under!.r + (there.r - under!.r) * there.a, g: under!.g + (there.g - under!.g) * there.a, b: under!.b + (there.b - under!.b) * there.a, a: 1 };
+      const box = at && under ? node.getBoundingClientRect() : null, there = box && linearAt(style, box, at!);
+      if (there) {
+        if (slope) {
+          slope.box = node;
+          for (const end of textEnds(el!)) { const color = linearAt(style, box, end); if (color) slope.ends.push(over(color, under!)); }
+        }
+        return over(there, under!);
+      }
       if (stops.length && under) {
         const over = (c: RGBA, ch: "r" | "g" | "b") => under[ch] + (c[ch] - under[ch]) * c.a;
         const average = (ch: "r" | "g" | "b") => stops.reduce((sum, c) => sum + over(c, ch), 0) / stops.length;
@@ -481,6 +490,17 @@ function effectiveBackground(el: Element | null, at?: { x: number; y: number }, 
     if (base && base.a > 0.5) return base;
   }
   return canvasNow();
+}
+
+/** A gradient some text is on: the box that draws it, and its colors at the ends of the text. */
+type Slope = { box: Element | null; ends: RGBA[] };
+
+/** The middle of each side of an element's text. */
+function textEnds(el: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const { left, top, right, bottom, width, height } = range.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+  return [{ x: left, y }, { x: right, y }, { x, y: top }, { x, y: bottom }];
 }
 
 /**
@@ -849,12 +869,21 @@ function shadeOfPage(lch: OKLCH) {
   return !isNeutral(bg) && lch.c <= Math.max(0.07, bg.c * 1.5) && Math.abs(lch.l - bg.l) <= 0.15 && hueDistance(lch.h, bg.h) < hueTolerance;
 }
 
-/** Where a gray of this lightness goes: placed between the palette's background and text as it stood between the page's. */
+/**
+ * Where a gray of this lightness goes: placed between the palette's background and text as it stood
+ * between the page's. A gray near the page's background, like a card's thin outline, also keeps the
+ * contrast it had with it, as the two palettes' steps in lightness aren't equally easy to see.
+ */
 function grayFor(l: number) {
   const { bg, text, target } = model!;
   const span = text.l - bg.l;
-  const t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (l - bg.l) / span));
-  return mix(target.background, target.text, t);
+  const at = (t: number) => mix(target.background, target.text, t);
+  let t = Math.abs(span) < 0.05 ? 0 : Math.min(1.15, Math.max(-0.15, (l - bg.l) / span));
+  if (t <= 0) return at(t);
+  const gray = (l: number) => hex(fromOklch({ l, c: 0, h: 0 })), surface = hex(target.background);
+  const goal = Math.min(faint, contrast(gray(l), gray(bg.l)) * 1.01);
+  while (t < 1 && contrast(hex(at(t)), surface) < goal) t += 0.005;
+  return at(t);
 }
 
 /** Moves a color into its hue family's palette role, keeping it as much lighter or darker and as much more or less vivid. */
@@ -1803,9 +1832,9 @@ function laidUnder(under: Element, over: Element) {
 let sampler: CanvasRenderingContext2D | null = null;
 
 /** What text in an element is drawn on, or null on a picture that keeps its colors, or one that can't be read. */
-function textSurface(el: Element, originalContrast: number, style = getComputedStyle(el)): RGBA | null {
+function textSurface(el: Element, originalContrast: number, style = getComputedStyle(el), slope?: Slope): RGBA | null {
   const box = el.getBoundingClientRect();
-  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, style);
+  let bg = effectiveBackground(el, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, style, slope);
   const picture = bg && pictureUnder(el);
   // Text laid over a box filled by a background picture, like a menu over a hero, is on the picture,
   // as text inside the box is.
@@ -1837,6 +1866,8 @@ function textSurface(el: Element, originalContrast: number, style = getComputedS
   // Text laid over a box that isn't one of its own, like a form field's label over the field, is on that box.
   const between = bg && !picture ? boxBetween(el) : null;
   if (between && bg) bg = over(between, bg);
+  // The gradient's ends only count while it's what the text is on.
+  if (slope && (picture || between)) { slope.box = null; slope.ends.length = 0; }
   return bg;
 }
 
@@ -1851,13 +1882,14 @@ function seenContrast(color: RGBA, surface: RGBA) {
   return contrast(hex(over(color, surface)), hex(surface));
 }
 
-/** A color that reaches a contrast on a surface: the same one made less see-through if that's enough, or else the palette's text or background color, or black or white. Null if it's fine as it is. */
-function readableColor(fg: RGBA, surface: RGBA, goal: number): string | null {
+/** A color that reaches a contrast on every surface its text is on: the same one made less see-through if that's enough, or else the palette's text or background color, or black or white. Null if it's fine as it is. */
+function readableColor(fg: RGBA, surfaces: RGBA[], goal: number): string | null {
+  const least = (color: RGBA) => Math.min(...surfaces.map((surface) => seenContrast(color, surface)));
   // A rounding step short of the goal isn't.
-  if (seenContrast(fg, surface) >= goal - 0.05) return null;
-  for (let a = Math.ceil(fg.a * 20 + 0.01) / 20; fg.a < 1 && a <= 1; a = Math.round(a * 20 + 1) / 20) if (seenContrast({ ...fg, a }, surface) >= goal) return format({ ...fg, a });
-  const candidates = [palette!.text, palette!.background, "#000000", "#ffffff"], on = hex(surface);
-  return candidates.find((c) => contrast(c, on) >= goal) ?? candidates.reduce((a, b) => (contrast(a, on) > contrast(b, on) ? a : b));
+  if (least(fg) >= goal - 0.05) return null;
+  for (let a = Math.ceil(fg.a * 20 + 0.01) / 20; fg.a < 1 && a <= 1; a = Math.round(a * 20 + 1) / 20) if (least({ ...fg, a }) >= goal) return format({ ...fg, a });
+  const candidates = [palette!.text, palette!.background, "#000000", "#ffffff"].map((color) => ({ color, contrast: least(parseColor(color)!) }));
+  return (candidates.find((c) => c.contrast >= goal) ?? candidates.reduce((a, b) => (a.contrast > b.contrast ? a : b))).color;
 }
 
 /**
@@ -1911,7 +1943,8 @@ function pictureColor(picture: Element, text: Element): RGBA | undefined {
 function fixContrast(el: Element, originalContrast = 4.5, style = getComputedStyle(el)) {
   const fg = parseColor(style.color);
   if (!fg) return;
-  const bg = textSurface(el, originalContrast, style);
+  // Along a gradient, the text may be harder to read at its ends than in its middle.
+  const slope: Slope = { box: null, ends: [] }, bg = textSurface(el, originalContrast, style, slope);
   // Pictures keep their colors, so text drawn on one keeps the color and the shadow it was designed with.
   if (!bg) {
     const before = originals.get(el)?.colors, shadow = before?.["text-shadow"];
@@ -1919,8 +1952,21 @@ function fixContrast(el: Element, originalContrast = 4.5, style = getComputedSty
     if (shadow && shadow !== "none" && getComputedStyle(el).textShadow !== shadow) setInline(el, "text-shadow", shadow);
     return;
   }
-  const next = readableColor(fg, bg, Math.min(4.5, originalContrast));
-  if (next) setInline(el, "color", next);
+  const goal = Math.min(4.5, originalContrast), surfaces = [bg, ...slope.ends], next = readableColor(fg, surfaces, goal);
+  if (!next) return;
+  setInline(el, "color", next);
+  const color = parseColor(next)!;
+  if (slope.box && surfaces.some((surface) => seenContrast(color, surface) < goal)) steepen(slope.box, color, surfaces, goal);
+}
+
+/** Moves a gradient's colors away from the text on it, as little as it takes, where no one color of text can be read all along it. */
+function steepen(box: Element, text: RGBA, surfaces: RGBA[], goal: number) {
+  const away = toOklch(text).l > 0.5 ? { r: 0, g: 0, b: 0, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+  for (let t = 0.05; t < 1; t += 0.05) {
+    if (surfaces.some((surface) => seenContrast(text, mix(surface, away, t)) < goal)) continue;
+    setInline(box, "background-image", visit(getComputedStyle(box).backgroundImage, "background-image", (color) => mix(color, away, t, color.a)));
+    return;
+  }
 }
 
 const hasPlaceholder = (el: Element): el is Field => (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !!el.placeholder;
@@ -1930,7 +1976,7 @@ function fixPlaceholder(el: Field, original: Original["placeholder"]) {
   const color = getComputedStyle(el, "::placeholder").color, fg = parseColor(color);
   if (!fg) return;
   const goal = Math.min(4.5, original?.contrast ?? 4.5), bg = textSurface(el, goal);
-  const next = bg ? readableColor(fg, bg, goal) : original && original.color !== color ? original.color : null;
+  const next = bg ? readableColor(fg, [bg], goal) : original && original.color !== color ? original.color : null;
   if (next) layerRule(el, "::placeholder", `color:${next}!important`);
 }
 
