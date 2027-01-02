@@ -22,15 +22,17 @@ Each site is recolored with one light and one dark palette, then put back. A sit
 
 Text is judged as it's seen:
 
-- Under a dialog's dark layer, without the layer.
+- Behind a dialog, with the dialog and its dark layer taken away. So are controls.
+- On a photo, against the photo. It may keep its own color there, but must stay as readable as it was.
 - Under a CSS filter, with the filter applied.
 - Faded together with its box, with what's behind the box showing through both.
 - Drawn with a gradient, by the clearest pixel in its letters.
+- With a line through it, without the line.
 
 ## What the score can't see
 
 - Words and logos inside a picture. A recolored picture can pass while its own lettering fades away.
-- Whether a photo was wrongly recolored. That counts as fewer missed pixels.
+- Whether a photo was wrongly recolored, or a picture with a photo in it, like an app's screenshot with a person's face. That counts as fewer missed pixels.
 
 So look at the pictures from `--shots` too, before keeping a change to how pictures are handled.
 
@@ -41,14 +43,20 @@ The scorer decides this from the original page. It never asks Hexmix what it ski
 - Video, canvas and embedded pages. What a canvas drew isn't saved with the page.
 - Photos. A picture is a photo when its 24 most common colors leave out at least a tenth of it, or when it's a photo on a plain background.
 - JPEG pictures, and pictures at least 200 pixels each way in another format made for photos, such as AVIF, even if they have few colors.
+- Maps and charts with links laid over their parts (`usemap`), like a weather warning map. Their colors mean something.
+- The few photos in `checkedPhotos`, in `scripts/lib/score-sites.mts`, which the rules above take for artwork. A person has looked at each one.
 - Pictures that didn't load. The browser draws its own icon there.
-- Emoji, and text, logos and icons drawn on a photo.
+- Up to 4 pixels beside a photo in exactly the color the photo ends in, which are part of the photo to anyone looking.
+- A single missed pixel that touches no other. Where two recolored shapes meet, one pixel can land on the color it had.
+- What lies under a dialog's dark layer, when it does change color once the dialog is taken away.
+- Emoji, and the color of text, logos and icons drawn on a photo.
 - Black or white text, where neither the palette's text color nor its background color can be read.
 - Pixels the page changes by itself. When something differs after closing Hexmix, the page is visited again without it, and only what differs from that visit too is counted.
+- Pixels the browser itself draws slightly differently the second time. Both pages are drawn again from nothing, and only what still differs is counted.
 
 ## Keeping it repeatable
 
-The network is off, and the browser, window, time zone, clock and random numbers are fixed. The page's clock only moves when the scorer moves it. Every picture and font is loaded first, and animations are held still while the page is measured. It's used in a window 800 pixels high, and measured in one as tall as the page, up to 5,000 pixels. To check that a site repeats exactly, score it three times:
+The network is off, and the browser, window, time zone, clock and random numbers are fixed. The page's clock only moves when the scorer moves it. Every picture and font is loaded first, and the original is measured only once its layout stays the same when the window changes height. Animations are held still while the page is measured. It's used in a window 800 pixels high, and measured in one as tall as the page, up to 5,000 pixels. To check that a site repeats exactly, score it three times:
 
 ```bash
 node scripts/score-recolor.mts steady --runs=3

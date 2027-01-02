@@ -1,15 +1,14 @@
 // Runs inside the page being scored. It reads the page and, between screenshots, hides its text or
 // flattens its photos. It knows nothing of what Hexmix did: every decision here is made from the page.
 export type Box = [left: number, top: number, right: number, bottom: number];
-export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veil: Veil | null; on?: Faded | 'drawn' | null};
+export type TextItem = {id: number; name: string; boxes: Box[]; color: [number, number, number, number]; emoji: Box[]; veiled: boolean; on?: Faded | 'drawn' | null};
 /** The box a text is on when the two are faded together: its color, how solid that is, and how much of both shows. */
 export type Faded = {color: [number, number, number]; solid: number; shows: number};
-/** See-through boxes drawn over a text: what they add to each channel, and the share of what's under them that they let through. */
-export type Veil = {add: [number, number, number]; through: number};
-export type Control = {id: number; name: string; box: Box};
+/** One that is `veiled` has a see-through box from elsewhere over it, like the dark layer behind a dialog. */
+export type Control = {id: number; name: string; box: Box; veiled: boolean};
 export type Tools = {
-  markPhotos(): Promise<void>; photos(shade: 'black' | 'white' | null): Promise<void>; hideText(on: boolean): void; hideOnly(ids: number[]): void; still(): void;
-  texts(limit: number): TextItem[]; drawings(limit: number): Box[]; controls(limit: number): Control[]; boxes(): number[]; height(): number; work(): {elements: number; writes: number}; describe(x: number, y: number): string;
+  markPhotos(): Promise<void>; photos(shade: 'black' | 'white' | null): Promise<void>; hideText(on: boolean): void; hideOnly(ids: number[]): void; hideVeils(on: boolean): boolean; still(): void; redraw(): void;
+  texts(limit: number): TextItem[]; drawings(limit: number): Box[]; controls(limit: number): Control[]; boxes(): number[]; height(): number; work(): {elements: number; writes: number}; describe(x: number, y: number): string; throughVeil(points: [number, number][]): boolean[];
 };
 
 declare global { interface Window { __real: {idle(): Promise<void>; pass(ms: number): Promise<void>; settle(): Promise<void>} } }
@@ -93,7 +92,7 @@ export function watchWork() {
   };
 }
 
-export function installTools() {
+export function installTools(checkedPhotos: string[] = []) {
   const all = () => {
     const roots: (Document | ShadowRoot)[] = [document], found: Element[] = [];
     for (const root of roots) for (const el of Array.from(root.querySelectorAll('*'))) { found.push(el); if (el.shadowRoot) roots.push(el.shadowRoot); }
@@ -139,7 +138,8 @@ export function installTools() {
   const any = [`*${strong}`, `*${strong}::before`, `*${strong}::after`, `*${strong}::marker`, `*${strong}::placeholder`].join(',');
   const hide = switchable(() => `${any}{-webkit-text-fill-color:transparent!important;-webkit-text-stroke-width:0!important;text-shadow:none!important;text-decoration-line:none!important;text-emphasis-style:none!important}
     text${strong},text *${strong}{fill-opacity:0!important;stroke-opacity:0!important}
-    [data-score-lettered]${strong}{${vanish}}`);
+    [data-score-lettered]${strong}{${vanish}}
+    [data-score-struck~=before]${strong}::before,[data-score-struck~=after]${strong}::after{visibility:hidden!important}`);
 
   // Hides the text of some elements and not of those inside them, which would otherwise take the color on.
   const unseen = '[data-score-unseen]', lettered = '[data-score-lettered]';
@@ -194,7 +194,8 @@ export function installTools() {
   const markPhotos = async () => {
     for (const el of all().found) {
       const id = number(el);
-      if (el instanceof HTMLImageElement && el.currentSrc && (await kind(el.currentSrc)).photo || el instanceof HTMLImageElement && el.complete && !el.naturalWidth && el.currentSrc || el.matches(always) || el instanceof SVGImageElement) nativeAttribute(el, 'data-score-photo', '');
+      // A picture with links laid over its parts is a map or a chart: its colors mean something, so they aren't the page's to change.
+      if (el instanceof HTMLImageElement && (el.useMap || checkedPhotos.some((url) => el.currentSrc.startsWith(url))) || el instanceof HTMLImageElement && el.currentSrc && (await kind(el.currentSrc)).photo || el instanceof HTMLImageElement && el.complete && !el.naturalWidth && el.currentSrc || el.matches(always) || el instanceof SVGImageElement) nativeAttribute(el, 'data-score-photo', '');
       for (const pseudo of ['', '::before', '::after']) {
         const value = nativeStyle(el, pseudo || undefined).backgroundImage;
         if (!value.includes('url(')) continue;
@@ -244,7 +245,6 @@ export function installTools() {
     }
     return color;
   };
-  /** The see-through boxes drawn over a text, like the dark layer behind a dialog. */
   /** The color of the box a text is on, when the two are faded together, like a see-through button. What's behind it shows through both alike. */
   const fadedWith = (el: Element): Faded | 'drawn' | null => {
     for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host ?? null)) {
@@ -255,18 +255,31 @@ export function installTools() {
     }
     return null;
   };
-  const veilOver = (el: Element, [left, top, right, bottom]: Box): Veil | null => {
-    const root = el.getRootNode() as Document | ShadowRoot, over: [number, number, number, number][] = [];
-    for (const node of root.elementsFromPoint((left + right) / 2 - scrollX, (top + bottom) / 2 - scrollY)) {
+  const veil = 'data-score-veil';
+  /** The boxes from elsewhere on the page drawn over the middle of an element, from the top down. */
+  const over = (el: Element, [left, top, right, bottom]: Box) => {
+    const found: {node: Element; solid: number; drawn: boolean}[] = [];
+    for (const node of (el.getRootNode() as Document | ShadowRoot).elementsFromPoint((left + right) / 2 - scrollX, (top + bottom) / 2 - scrollY)) {
       if (node.contains(el) || el.contains(node)) break;
-      const style = nativeStyle(node), [r, g, b, a] = rgba(style.backgroundColor), solid = a * opacity(node);
-      if (style.backgroundImage !== 'none' || solid > 0.98) return null;
-      if (solid) over.push([r, g, b, solid]);
+      const style = nativeStyle(node), solid = rgba(style.backgroundColor)[3] * opacity(node), drawn = style.backgroundImage !== 'none';
+      if (solid || drawn) found.push({node, solid, drawn});
     }
-    const veil: Veil = {add: [0, 0, 0], through: 1};
-    for (const [r, g, b, a] of over.reverse()) { [r, g, b].forEach((v, c) => { veil.add[c] += (v - veil.add[c]) * a; }); veil.through *= 1 - a; }
-    return over.length && veil.through > 0.2 ? veil : null;
+    return found;
   };
+  /**
+   * Which of these have a see-through layer over them, like the dark one behind a dialog. Everything that belongs
+   * to the layer, such as the dialog, is marked, to be measured without. What is part of it can only be measured with it.
+   */
+  const markVeiled = (items: {id: number; box?: Box; veiled: boolean}[]) => {
+    const covered = items.filter((item) => item.box).map((item) => ({item, el: elements[item.id], boxes: over(elements[item.id], item.box!)})).filter((c) => c.boxes.length);
+    for (const {el, boxes} of covered) if (boxes.every((b) => !b.drawn && b.solid <= 0.98)) for (let {node} of boxes) {
+      while (node.parentElement && !node.parentElement.contains(el)) node = node.parentElement;
+      if (!node.hasAttribute(veil)) nativeAttribute(node, veil, '');
+    }
+    const part = `[${veil}]`;
+    for (const {item, el, boxes} of covered) item.veiled = !el.closest(part) && boxes.every((b) => b.node.closest(part));
+  };
+  const hideVeils = switchable(() => `[${veil}]${strong},[${veil}]${strong} *{visibility:hidden!important}`);
 
   // A background cut to the shape of the letters is part of the text, and is hidden with it.
   for (const el of all().found) if (/^text(, text)*$/.test(nativeStyle(el).backgroundClip)) nativeAttribute(el, 'data-score-lettered', '');
@@ -309,6 +322,8 @@ export function installTools() {
       for (const el of marked) nativeAttribute(el, 'data-score-unseen', '');
       if (marked.length) hideMarked(true);
     },
+    /** Takes the boxes marked as lying over others off the page, and puts them back. Gives back whether there are any. */
+    hideVeils(on) { const any = all().roots.some((root) => root.querySelector(`[${veil}]`)); if (any) hideVeils(on); return any; },
     still,
     texts(limit) {
       still();
@@ -332,8 +347,15 @@ export function installTools() {
         const empty = field && !(el as HTMLInputElement).value;
         const style = empty ? nativeStyle(el, '::placeholder') : nativeStyle(el), color = rgba(style.webkitTextFillColor || style.color);
         color[3] *= opacity(el) * (empty ? +style.opacity : 1);
-        out.push({id: number(el), name: name(el), boxes, color: filtered(color, el), emoji, veil: boxes.length ? veilOver(el, boxes[0]) : null, on: fadedWith(el)});
+        // A line through a price can be a thin box instead of a text decoration. It's part of the text all the same.
+        const middle = el.getBoundingClientRect(), struck = (['before', 'after'] as const).filter((layer) => {
+          const l = nativeStyle(el, `::${layer}`), top = parseFloat(l.top), thick = parseFloat(l.height) + parseFloat(l.borderTopWidth) + parseFloat(l.borderBottomWidth);
+          return l.content !== 'none' && l.position === 'absolute' && thick > 0 && thick <= 2 && parseFloat(l.width) >= middle.width * 0.5 && top > middle.height * 0.25 && top < middle.height * 0.75;
+        });
+        if (struck.length) nativeAttribute(el, 'data-score-struck', struck.join(' '));
+        out.push({id: number(el), name: name(el), boxes, color: filtered(color, el), emoji, veiled: false, on: fadedWith(el)});
       }
+      markVeiled(out.map((text) => Object.assign(text, {box: text.boxes[0]})));
       hittable(false);
       return out;
     },
@@ -344,7 +366,7 @@ export function installTools() {
         const r = el.getBoundingClientRect();
         if (el.parentElement?.closest('svg') || !shown(el, r, limit)) return [];
         const s = nativeStyle(el);
-        if (el.matches('svg,img') || s.backgroundImage.includes('url(') || rgba(s.backgroundColor)[3] < 0.5 && parseFloat(s.borderTopWidth) > 0) return [round(r)];
+        if (el.matches('svg,img') || s.backgroundImage.includes('url(') || s.backgroundImage !== 'none' && Math.max(r.width, r.height) <= 48 || rgba(s.backgroundColor)[3] < 0.5 && parseFloat(s.borderTopWidth) > 0) return [round(r)];
         // A ::before or ::after box can draw an icon too. Placed inside its element, its box is known.
         return ['::before', '::after'].flatMap((layer) => {
           const l = nativeStyle(el, layer), [x, y, width, height] = [l.left, l.top, l.width, l.height].map(parseFloat);
@@ -357,10 +379,12 @@ export function installTools() {
     },
     controls(limit) {
       still();
+      hittable(true);
       const out: Control[] = [], seen = new Set<string>();
       for (const el of all().found) {
         const r = el.getBoundingClientRect();
-        if (el.closest('svg') || r.width < 16 || r.height < 12 || !shown(el, r, limit)) continue;
+        // A video or a canvas is a picture, whatever color it's given while it loads.
+        if (el.closest('svg') || el.matches('video,canvas') || r.width < 16 || r.height < 12 || !shown(el, r, limit)) continue;
         const control = el.matches('button,[role=button],input:not([type=hidden]),select,textarea,a[href]');
         // A card is a box with edges of its own, narrower than the page.
         if (!control && (r.width < 80 || r.height < 40 || r.width > innerWidth * 0.95)) continue;
@@ -370,13 +394,28 @@ export function installTools() {
         const box = round(r);
         if (seen.has(box.join()) || buried(el, r)) continue;
         seen.add(box.join());
-        out.push({id: number(el), name: name(el), box});
+        out.push({id: number(el), name: name(el), box, veiled: false});
       }
+      markVeiled(out);
+      hittable(false);
       return out;
     },
     boxes() {
       still();
       return elements.flatMap((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10); });
+    },
+    // Whether the page shows at each point only through a see-through layer, with nothing of the layer's own drawn there.
+    throughVeil: (points) => points.map(([x, y]) => {
+      const top = document.elementFromPoint(x - scrollX, y - scrollY);
+      if (!top?.closest(`[${veil}]`) || nativeStyle(top).backgroundImage !== 'none') return false;
+      const solid = rgba(nativeStyle(top).backgroundColor)[3] * opacity(top);
+      return solid > 0 && solid <= 0.98;
+    }),
+    redraw() {
+      const root = document.documentElement, style = root.getAttribute('style');
+      root.style.setProperty('display', 'none', 'important');
+      root.getBoundingClientRect();
+      nativeAttribute(root, 'style', style);
     },
     height: () => document.documentElement.scrollHeight,
     work: () => ({...count}),

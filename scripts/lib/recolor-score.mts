@@ -68,9 +68,9 @@ function* pixels(box: Box, shot: Bitmap) {
   for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) yield y * shot.width + x;
 }
 
-/** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. Text under a see-through layer, like the one behind a dialog, is judged without the layer. */
-function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], veil, on}: Pick<TextItem, 'color' | 'veil' | 'on'>, painted: Bitmap) {
-  const seen = (shot: Bitmap, i: number) => [0, 1, 2].map((c) => veil ? Math.min(255, Math.max(0, Math.round((shot.data[i * 3 + c] - veil.add[c]) / veil.through))) : shot.data[i * 3 + c]);
+/** Contrast of a text with the pixels behind its letters: nine tenths of them have at least this much. */
+function textContrast(ink: number[], behind: Bitmap, {color: [r, g, b, a], on}: Pick<TextItem, 'color' | 'on'>, painted: Bitmap) {
+  const seen = (shot: Bitmap, i: number) => [0, 1, 2].map((c) => shot.data[i * 3 + c]);
   const values = ink.map((i) => {
     const under = seen(behind, i), surface = light(under[0], under[1], under[2]);
     // Letters filled with a picture or gradient have no color of their own; the painted one stands for it. Their
@@ -138,6 +138,14 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     await page.setViewportSize({width: 1280, height: tall ? height : 800});
     await page.evaluate(async () => { await window.__real.idle(); await Promise.allSettled([...document.images].map((img) => img.decode())); await window.__real.idle(); });
   };
+  const layout = () => page.evaluate(() => window.__score.boxes().join());
+  // How a browser rounds a layer that starts between two pixels depends on what was drawn before, so the
+  // page is also drawn from nothing when it's compared with itself.
+  const redrawn = async () => {
+    await page.evaluate(() => window.__score.redraw());
+    await page.evaluate(() => window.__real.settle());
+    return shoot();
+  };
   const textless = async () => {
     await page.evaluate(() => window.__score.hideText(true));
     const shot = await shoot();
@@ -145,10 +153,27 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     return shot;
   };
 
+  /** The page without the dialogs over it and the dark layers behind them: as it is, and without its text. What was under one is measured here. */
+  const uncovered = async (shot: Bitmap, behind: Bitmap) => {
+    if (!await page.evaluate(() => window.__score.hideVeils(true))) return {shot, behind};
+    const clear = {shot: await shoot(), behind: await textless()};
+    await page.evaluate(() => window.__score.hideVeils(false));
+    return clear;
+  };
+
   // The page as it is: its text, its controls, and where its photos show.
+  // Recoloring comes between two changes of the window's height, with time to answer them, and a scene may
+  // only then take its final size. The original goes through the same until its layout stays as it is.
   await resize(true);
+  for (let before = '', now = await layout(), tries = 0; now !== before && tries < 10; tries++) {
+    await resize(false);
+    await page.evaluate(() => window.__real.settle());
+    await resize(true);
+    [before, now] = [now, await layout()];
+  }
   const original = await shoot(), originalBehind = await textless();
   const texts = await page.evaluate((h) => window.__score.texts(h), height), controls = await page.evaluate((h) => window.__score.controls(h), height);
+  const clear = await uncovered(original, originalBehind);
   // Texts in the same place are hidden in turn, to tell whose letters are seen. One under a picture or a panel has none.
   const without = new Map<number, Bitmap>();
   for (const group of overlapping(texts)) {
@@ -164,7 +189,8 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   await page.evaluate(() => window.__score.photos(null));
   const total = original.width * original.height, excluded = new Uint8Array(total);
   for (let i = 0; i < total; i++) if (differs(flat[0], flat[1], i)) excluded[i] = 1;
-  for (const text of texts) for (const box of text.emoji) for (const i of pixels(box, original)) excluded[i] = 1;
+  const emoji = new Uint8Array(total);
+  for (const text of texts) for (const box of text.emoji) for (const i of pixels(box, original)) excluded[i] = emoji[i] = 1;
   // A drawing with photo around at least half of it was made for the photo, and is left as it is.
   const photo = excluded.slice();
   for (const box of await page.evaluate((h) => window.__score.drawings(h), height)) {
@@ -177,24 +203,27 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     if (around && onPhoto >= around / 2) for (const i of pixels([left - 1, top - 1, right + 1, bottom + 1], original)) excluded[i] = 1;
   }
 
-  // Where each text's letters are. Text on a photo is left alone, as the photo is.
-  const inks = new Map<number, {text: TextItem; ink: number[]; before: number}>();
+  // Where each text's letters are. Text on a photo needn't change color, as the photo doesn't, but must stay readable.
+  const inks = new Map<number, {text: TextItem; ink: number[]; before: number}>(), ends: number[] = [];
   for (const text of texts) {
-    const ink: number[] = [];
-    let onPhoto = 0;
-    for (const box of text.boxes) for (const i of pixels(box, original)) if (differs(original, without.get(text.id) ?? originalBehind, i, 24)) { if (excluded[i]) onPhoto++; else ink.push(i); }
-    if (ink.length < 6 || onPhoto > ink.length) continue;
-    inks.set(text.id, {text, ink, before: textContrast(ink, originalBehind, text, original)});
+    const ink: number[] = [], onPhoto: number[] = [];
+    for (const box of text.boxes) for (const i of pixels(box, original)) if (!emoji[i] && differs(original, without.get(text.id) ?? originalBehind, i, 24)) (excluded[i] ? onPhoto : ink).push(i);
+    const most = onPhoto.length > ink.length ? onPhoto : ink, {shot, behind} = text.veiled ? clear : {shot: original, behind: originalBehind};
+    // Text has one color, so text that is mostly on a photo is on it up to its last letter.
+    if (most === onPhoto) ends.push(...ink);
+    if (most.length >= 6) inks.set(text.id, {text, ink: most, before: textContrast(most, behind, text, shot)});
   }
-  const edges = controls.map((control) => ({control, before: edgeContrast(control.box, originalBehind, excluded)})).filter((c) => c.before >= limits.edge);
+  for (const i of ends) excluded[i] = 1;
+  const edges = controls.map((control) => ({control, before: edgeContrast(control.box, control.veiled ? clear.behind : originalBehind, excluded)})).filter((c) => c.before >= limits.edge);
 
   const workBefore = await page.evaluate(() => window.__score.work());
-  const shots: Shots = {original}, looks: Record<string, Look> = {}, allowed: Record<string, Uint8Array> = {};
+  const shots: Shots = {original}, looks: Record<string, Look> = {}, allowed: Record<string, Uint8Array> = {}, bares: Record<string, Bitmap> = {};
   for (const [name, palette] of Object.entries(palettes)) {
     await resize(false);
     await subject.apply(palette);
     await resize(true);
-    const shot = shots[name] = await shoot(), behind = await textless();
+    const shot = shots[name] = await shoot(), behind = await textless(), bare = await uncovered(shot, behind);
+    bares[name] = bare.shot;
     const now = new Map((await page.evaluate((h) => window.__score.texts(h), height)).map((t) => [t.id, t]));
     const after = await page.evaluate(() => window.__score.boxes());
     let moved = 0;
@@ -202,13 +231,13 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
     const unreadable: string[] = [], exempt = allowed[name] = new Uint8Array(total);
     for (const [id, {text, ink, before}] of inks) {
       const goal = Math.min(limits.readable, before), item = now.get(id), color = item?.color;
-      const contrast = item ? textContrast(ink, behind, item, shot) : 1;
+      const seen = text.veiled ? bare : {shot, behind}, contrast = item ? textContrast(ink, seen.behind, item, seen.shot) : 1;
       // The engine compares whole colors, so a rounding step either way is the same contrast.
       if (contrast < goal - 0.05) unreadable.push(`${text.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${text.boxes[0]?.slice(0, 2)}`);
       // Black or white is right where neither of the palette's own text colors can be read.
-      if (color && [0, 255].some((v) => color.slice(0, 3).every((c) => c === v)) && [palette.text, palette.background].every((c) => textContrast(ink, behind, {color: [...rgb(c), 1], veil: item!.veil}, shot) < goal - 0.05)) for (const box of text.boxes) for (const i of pixels(box, shot)) if (differs(original, originalBehind, i)) exempt[i] = 1;
+      if (color && [0, 255].some((v) => color.slice(0, 3).every((c) => c === v)) && [palette.text, palette.background].every((c) => textContrast(ink, seen.behind, {color: [...rgb(c), 1]}, seen.shot) < goal - 0.05)) for (const box of text.boxes) for (const i of pixels(box, shot)) if (differs(original, originalBehind, i)) exempt[i] = 1;
     }
-    const lost = edges.flatMap(({control, before}) => { const contrast = edgeContrast(control.box, behind, excluded); return contrast < limits.edge ? [`${control.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${control.box}`] : []; });
+    const lost = edges.flatMap(({control, before}) => { const contrast = edgeContrast(control.box, control.veiled ? bare.behind : behind, excluded); return contrast < limits.edge ? [`${control.name} ${before.toFixed(2)} -> ${contrast.toFixed(2)} at ${control.box}`] : []; });
     const distance = paletteDistance(palette);
     let sum = 0, counted = 0;
     for (let i = 0; i < total; i++) if (!excluded[i]) { sum += distance(shot.data[i * 3], shot.data[i * 3 + 1], shot.data[i * 3 + 2]); counted++; }
@@ -216,12 +245,23 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   }
 
   // A pixel is missed when it is as it was under both palettes, which then give it the same color.
-  const missed = new Uint8Array(total);
+  const rim = rimOf(original, photo), missed = new Uint8Array(total);
+  const same = (i: number, before: Bitmap, light: Bitmap, dark: Bitmap) => !differs(before, light, i) && !differs(before, dark, i) && !differs(light, dark, i, 1);
   let count = 0, out = 0;
+  const dimmed: number[] = [];
   for (let i = 0; i < total; i++) {
-    if (excluded[i]) { out++; continue; }
-    if (!differs(original, shots.light, i) && !differs(original, shots.dark, i) && !differs(shots.light, shots.dark, i, 1) && !allowed.light[i] && !allowed.dark[i]) { missed[i] = 1; count++; }
+    if (excluded[i] || rim[i]) { out++; continue; }
+    if (!same(i, original, shots.light, shots.dark) || allowed.light[i] || allowed.dark[i]) continue;
+    missed[i] = 1;
+    if (!same(i, clear.shot, bares.light, bares.dark)) dimmed.push(i);
   }
+  // The dark layer behind a dialog leaves little of any change under it, so what lies there is compared with the dialog taken away.
+  const through = await page.evaluate((points) => window.__score.throughVeil(points), dimmed.map((i) => [i % original.width, Math.floor(i / original.width)] as [number, number]));
+  dimmed.forEach((i, n) => { if (through[n]) missed[i] = 0; });
+  // Where colors that did change meet, one pixel can land on the color it had. Nothing on a page is drawn with a pixel that touches no other.
+  const lone = (i: number) => ![-1, 0, 1].some((dy) => [-1, 0, 1].some((dx) => (dx || dy) && missed[i + dy * original.width + dx]));
+  for (const i of [...missed.keys()].filter((i) => missed[i] && lone(i))) missed[i] = 0;
+  for (const pixel of missed) count += pixel;
   const misses = await locate(page, missed, original);
 
   await resize(false);
@@ -231,6 +271,7 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   let unrestored = 0;
   for (let i = 0; i < total; i++) if (differs(original, restored, i)) unrestored++;
   const work = await page.evaluate(() => window.__score.work());
+  shots.redrawn = await redrawn();
   const all = Object.values(looks), most = (values: number[]) => Math.max(...values);
   const score = {
     missed: count, misses, unreadable: all.reduce((n, l) => n + l.unreadable.length, 0), lost: all.reduce((n, l) => n + l.lost.length, 0), offPalette: most(all.map((l) => l.offPalette)),
@@ -245,17 +286,35 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
 
 /**
  * Some pages change by themselves as time passes. Given what the page looks like at the end when nothing
- * recolors it, only pixels that differ from that too were left behind by the subject.
+ * recolors it, only pixels that differ from that too, also once both are drawn from nothing, were left behind by the subject.
  */
-export function forgiveDrift({score, shots}: {score: Score; shots: Shots}, untouched: Bitmap) {
-  const {original, restored} = shots;
+export function forgiveDrift({score, shots}: {score: Score; shots: Shots}, untouched: Shots) {
+  const {original, restored, redrawn} = shots;
+  const left = (a: Bitmap, b: Bitmap, i: number) => a.data.length !== b.data.length || differs(a, b, i);
   let unrestored = 0;
-  for (let i = 0; i < original.width * original.height; i++) if (differs(original, restored, i) && (untouched.data.length !== restored.data.length || differs(untouched, restored, i))) unrestored++;
+  for (let i = 0; i < original.width * original.height; i++) if (differs(original, restored, i) && left(untouched.restored, restored, i) && left(untouched.redrawn, redrawn, i)) unrestored++;
   score.damage.unrestored = unrestored;
   score.pass.damage = !score.damage.moved && !score.damage.errors && !unrestored;
 }
 
 /** Groups the missed pixels by the element they're drawn by, largest first. */
+/** The strip, up to 4 pixels wide, left between a photo or a canvas and the end of its box, in exactly the color the picture ends in. */
+function rimOf(shot: Bitmap, photo: Uint8Array) {
+  const {width, height, data} = shot, rim = new Uint8Array(width * height), widest = 4;
+  const like = (a: number, b: number) => data[a * 3] === data[b * 3] && data[a * 3 + 1] === data[b * 3 + 1] && data[a * 3 + 2] === data[b * 3 + 2];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = y * width + x;
+    if (!photo[i]) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let n = 0;
+      const next = (k: number) => { const u = x + dx * k, v = y + dy * k; return u < 0 || v < 0 || u >= width || v >= height ? -1 : v * width + u; };
+      while (n <= widest && next(n + 1) >= 0 && !photo[next(n + 1)] && like(i, next(n + 1))) n++;
+      if (n <= widest) for (let k = 1; k <= n; k++) rim[next(k)] = 1;
+    }
+  }
+  return rim;
+}
+
 async function locate(page: Page, missed: Uint8Array, shot: Bitmap): Promise<Miss[]> {
   const cells = new Map<string, {pixels: number; x: number; y: number}>();
   for (let i = 0; i < missed.length; i++) if (missed[i]) {

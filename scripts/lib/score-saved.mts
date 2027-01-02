@@ -2,6 +2,7 @@ import {chromium, type BrowserContext, type Page} from 'playwright';
 import {forgiveDrift, scorePage, type Subject} from './recolor-score.mts';
 import {installTools, watchWork} from './score-page-tools.mts';
 import {serve, viewport, type Saved} from './score-pages.mts';
+import {checkedPhotos} from './score-sites.mts';
 
 // The CPU draws everything, in one color space, so a screenshot doesn't depend on the computer's screen or graphics.
 const launch = () => chromium.launch({args: ['--disable-gpu', '--force-color-profile=srgb', '--disable-lcd-text', '--font-render-hinting=none', '--disable-partial-raster', '--disable-skia-runtime-opts', '--disable-checker-imaging', '--disable-threaded-animation', '--disable-threaded-scrolling', '--disable-image-animation-resync', '--run-all-compositor-stages-before-draw', '--blink-settings=imageAnimationPolicy=2']});
@@ -33,7 +34,9 @@ export async function scoreOpened(serve: (context: BrowserContext) => Promise<st
     // So is every font, as text changes size when its own replaces the first one shown.
     await page.evaluate(() => Promise.allSettled([...document.fonts].map((font) => font.load())).then(() => undefined));
     await scroll();
-    await page.evaluate(`window.__name ??= (f) => f; window.__score = (${installTools})()`);
+    // A page's own script may still be on its way, like one that draws a scene.
+    await page.waitForLoadState('networkidle', {timeout: 5000}).catch(() => {});
+    await page.evaluate(`window.__name ??= (f) => f; window.__score = (${installTools})(${JSON.stringify(checkedPhotos)})`);
     page.on('pageerror', (error) => errors.push(error.message));
     return await scorePage(page, await context.newCDPSession(page), await subject({page, settle, scroll}), errors);
   } finally { await browser.close(); }
@@ -54,6 +57,6 @@ export async function scoreSaved(saved: Saved, engine: string, spoil: {apply?: s
   });
   const result = await open(engine, spoil);
   // Visited again without Hexmix only when something differs at the end, to see whether the page did that itself.
-  if (result.score.damage.unrestored) forgiveDrift(result, (await open(null, {})).shots.restored);
+  if (result.score.damage.unrestored) forgiveDrift(result, (await open(null, {})).shots);
   return result;
 }

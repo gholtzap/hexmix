@@ -126,8 +126,8 @@ type Source =
 
 /** A flat-color picture's own colors and how many pixels use each. */
 /** A flat picture's main colors, and whether it lets what's under it show through. */
-/** `soft` marks a large one with no see-through parts that is mostly a barely changing gradient. `wash` marks one that is nothing but shades of one strong color. */
-type Graphic = { centers: RGBA[]; weights: number[]; open?: boolean; soft?: boolean; wash?: boolean };
+/** `glow` marks one that is nothing but shades between a plain color and a strong one, with no edges in it or drawn with some, like words. `soft` marks a large one with no see-through parts that is mostly a barely changing gradient. `wash` marks one that is nothing but shades of one strong color. `quiet` marks one whose colors are all close together, like a faint pattern. */
+type Graphic = { centers: RGBA[]; weights: number[]; open?: boolean; soft?: boolean; wash?: boolean; glow?: "smooth" | "drawn"; quiet?: boolean };
 
 type Tracked = {
   /** The page's own attribute values, restored on reset. */
@@ -314,16 +314,17 @@ export function createImages(host: ImageHost) {
       if (!bitmap.width || !bitmap.height) return { kind: "skip" };
       const animated = isAnimated(head, blob.size > head.length ? new Uint8Array(await blob.slice(0, Math.min(blob.size, 256 * 1024)).arrayBuffer()) : head);
       // An animation is judged by its first frame.
-      const graphic = analyze(bitmap, isLossy(head));
-      if (!graphic && !animated) keepCopy(url, bitmap);
+      const graphic = analyze(bitmap, isLossy(head), head[0] === 0xff || /\.jpe?g\b/i.test(url));
+      if (!animated) keepCopy(url, bitmap);
       return { kind: "raster", blob, animated, graphic };
     } finally {
       bitmap.close();
     }
   }
 
-  /** Small copies of photos with see-through parts, by URL: what's under those parts shows, and the page can't read a picture from another site. */
-  const copies = new Map<string, ImageData>();
+  /** Small copies of pictures, by URL: what's under their see-through parts shows, and the page can't read a picture from another site. */
+  const samples = new Map<string, ImageData>();
+  const sampleOf = (url: string) => (isPhoto(url) ? samples.get(bare(fromOf(url) ?? url)) ?? null : null);
   const recheckedFor = new WeakMap<Element, string>();
 
   function keepCopy(url: string, bitmap: ImageBitmap) {
@@ -332,12 +333,27 @@ export function createImages(host: ImageHost) {
     const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
     context.drawImage(bitmap, 0, 0, width, height);
     const copy = context.getImageData(0, 0, width, height);
-    for (let i = 3; i < copy.data.length; i += 4) if (copy.data[i] < 250) { copies.set(url, copy); break; }
-    if (copies.size > maxSources) copies.delete(copies.keys().next().value!);
+    samples.set(url, copy);
+    if (samples.size > maxSources) samples.delete(samples.keys().next().value!);
   }
 
-  /** The small copy of an image that is a photo with see-through parts, once it's downloaded. */
-  const copyOf = (el: Element) => (el instanceof HTMLImageElement && copies.size ? copies.get(bare(urlsOf(el)[0] ?? "")) ?? null : null);
+  /** The small copy of an image that keeps its colors, like a photo or a drawing laid on one, once it's downloaded. */
+  const copyOf = (el: Element) => (el instanceof HTMLImageElement && samples.size && !shown.has(el) ? samples.get(bare(urlsOf(el)[0] ?? "")) ?? null : null);
+
+  /** The small copy of an image as the page had it, when it's now drawn from a recolored one. */
+  const copyBefore = (el: Element) => (el instanceof HTMLImageElement && shown.has(el) ? samples.get(bare(urlsOf(el)[0] ?? "")) ?? null : null);
+
+  /** Recolors an image again for what's under it now, like a logo on a picture that has just been recolored. */
+  const replace = (el: HTMLImageElement) => { if (!pageContent.has(el)) void handle(el); };
+
+  const clears = new WeakMap<ImageData, boolean>();
+  /** Whether an image that keeps its colors has see-through parts. */
+  function seeThrough(el: Element) {
+    const copy = copyOf(el);
+    if (!copy) return false;
+    if (!clears.has(copy)) clears.set(copy, copy.data.some((value, i) => i % 4 === 3 && value < 250));
+    return clears.get(copy)!;
+  }
 
   /** The picture's bytes: directly when the browser allows it, otherwise through the extension on sites the user allowed. */
   async function bytesOf(url: string): Promise<Blob | null> {
@@ -445,7 +461,9 @@ export function createImages(host: ImageHost) {
       return out ? { kind: "recolored", ...out } : { kind: "photo" };
     }
     if (found.graphic) {
-      const out = await recolorRaster(found.blob, found.graphic, surface, gray, dark);
+      // A faint pattern behind a page's text moves as a whole, so it stays as faint.
+      const graphic = purpose === "css" && found.graphic.quiet ? { ...found.graphic, wash: true } : found.graphic;
+      const out = await recolorRaster(found.blob, graphic, surface, gray, dark);
       const { centers, weights } = found.graphic, sum = weights.reduce((n, w) => n + w, 0);
       const mean = (c: "r" | "g" | "b") => centers.reduce((n, color, i) => n + color[c] * weights[i], 0) / sum;
       return out ? { kind: "recolored", ...out, before: sum ? { r: mean("r"), g: mean("g"), b: mean("b"), a: 1 } : null } : { kind: "skip" };
@@ -474,6 +492,23 @@ export function createImages(host: ImageHost) {
     const under = graphic.open ? surface : null;
     const targets = under ? mapped.map((target, i) => keepVisible(graphic.centers[i], target, under)) : mapped;
     const main = graphic.weights.indexOf(Math.max(...graphic.weights));
+    // A glow runs from the color that replaces its plain one to the color that replaces its strongest.
+    if (graphic.glow && main !== -1) {
+      const labs = graphic.centers.map(toOklab), strength = labs.map((lab) => Math.hypot(lab.a, lab.b));
+      const common = (i: number) => graphic.weights[i] >= 0.02;
+      const plain = strength.indexOf(Math.min(...strength.filter((_, i) => common(i)))), away = labs.map((lab, i) => (common(i) ? Math.hypot(lab.L - labs[plain].L, lab.a - labs[plain].a, lab.b - labs[plain].b) : -1)), strong = away.indexOf(Math.max(...away));
+      const from = labs[plain], far = labs[strong], start = toOklab(targets[plain]), end = toOklab(targets[strong]);
+      // Words on it must read as well as before, so on the same side of gray it gets no brighter than it was on dark, nor darker on light.
+      const against = from.L < 0.5 && start.L < 0.5 ? "#ffffff" : from.L >= 0.5 && start.L >= 0.5 ? "#000000" : null, reads = against && contrast(hex(graphic.centers[strong]), against);
+      if (reads) while (end.L !== start.L && contrast(hex(fromOklab(end)), against) < reads) end.L = Math.abs(end.L - start.L) < 0.01 ? start.L : end.L + Math.sign(start.L - end.L) * 0.01;
+      const way = { L: far.L - from.L, a: far.a - from.a, b: far.b - from.b }, length = way.L ** 2 + way.a ** 2 + way.b ** 2 || 1;
+      const shades = labs.map((lab, i) => {
+        const at = Math.min(1, Math.max(0, ((lab.L - from.L) * way.L + (lab.a - from.a) * way.a + (lab.b - from.b) * way.b) / length));
+        return fromOklab({ L: start.L + (end.L - start.L) * at, a: start.a + (end.a - start.a) * at, b: start.b + (end.b - start.b) * at }, targets[i].a);
+      });
+      // Moving one shade away from another would leave a ring in a smooth one.
+      return graphic.glow === "smooth" ? shades : keepApart(graphic.centers, shades, graphic.weights, under);
+    }
     // A wash moves as a whole. Shades sent to different palette colors would break it into bands.
     if (graphic.wash && main !== -1) {
       const from = toOklab(graphic.centers[main]), to = toOklab(targets[main]);
@@ -819,6 +854,11 @@ export function createImages(host: ImageHost) {
     return broken.has(bare(fromOf(url) ?? url));
   }
 
+  /** Whether a picture used in CSS turned out to be a photo, which keeps its colors. */
+  function isPhoto(url: string) {
+    return settled.get(`${bare(fromOf(url) ?? url)}\n${host.key()}|plain`)?.kind === "photo";
+  }
+
   /** The picture a recolored URL was made from. */
   function originalOf(url: string) {
     return fromOf(url) ?? url;
@@ -1023,6 +1063,9 @@ export function createImages(host: ImageHost) {
         if (run !== generation || !active) return;
         restore(el);
         hide(el);
+        // Text on the logo is on its own colors, so they're read all the same.
+        await source(bare(url));
+        if (run === generation && active) recheckOnce(el, url);
         return;
       }
       // An image is often see-through, like a logo on a header, and drawn on what's under it. A
@@ -1036,7 +1079,7 @@ export function createImages(host: ImageHost) {
         // Photos, animations and pictures the extension can't read are toned instead; tiny or broken ones are left alone.
         if (done.kind === "photo" || done.kind === "unreadable") tone(el, true);
         // What's on its see-through parts was taken to be on a photo until now.
-        if (copyOf(el) && recheckedFor.get(el) !== url) { recheckedFor.set(el, url); recheck(el); }
+        recheckOnce(el, url);
         return;
       }
       tone(el, false);
@@ -1122,6 +1165,12 @@ export function createImages(host: ImageHost) {
       if (!shownURL) return restore(el);
       write(el, track(el), attrOf(el), shownURL);
     }
+    recheck(el);
+  }
+
+  function recheckOnce(el: Element, url: string) {
+    if (!copyOf(el) || recheckedFor.get(el) === url) return;
+    recheckedFor.set(el, url);
     recheck(el);
   }
 
@@ -1502,7 +1551,7 @@ export function createImages(host: ImageHost) {
     }
   }
 
-  return { drawsFromCSS: () => contentImages.size > 0, drawable, copyOf, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, covers, surfaceIn, refit, isBroken, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
+  return { drawsFromCSS: () => contentImages.size > 0, drawable, copyOf, copyBefore, replace, seeThrough, sampleOf, begin, follow, reset, consider, considerIcons, changed, forget, recheckContent, cssURL, averageOf, covers, surfaceIn, refit, isBroken, isPhoto, originalOf, setPhotos, colorAt, recolorSVGNow, madeFrom, photos: () => photos, toned: (el: Element) => filtered.has(el), isMade: (url: string) => !!entryOf(url) };
 
   // ---------- Helpers that need nothing from the page ----------
 
@@ -1736,11 +1785,26 @@ function gifFrames(bytes: Uint8Array) {
   return frames;
 }
 
+/** A pixel's color, rounded so that nearly equal ones count as one. */
+const shade = (data: Uint8ClampedArray, i: number) => ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+
+/** Whether a third of the pixels outside a picture's common colors have only others like them around. */
+function clumped(data: Uint8ClampedArray, width: number, common: Set<number>) {
+  const rare = (i: number) => i >= 0 && i < data.length && data[i + 3] >= 128 && !common.has(shade(data, i));
+  let all = 0, inside = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!rare(i)) continue;
+    all++;
+    if (rare(i - 4) && rare(i + 4) && rare(i - width * 4) && rare(i + width * 4)) inside++;
+  }
+  return inside > all / 3;
+}
+
 /**
  * Decides whether a picture is a flat-color graphic and finds its colors. Photos spread over
  * thousands of shades; logos, icons and illustrations use a few, plus anti-aliasing between them.
  */
-function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
+function analyze(bitmap: ImageBitmap, lossy = false, jpeg = false): Graphic | null {
   // A picture in a photo format that is large in both directions is content even when flat, like
   // album art, a book cover or a video thumbnail. Logos saved this way are short banners.
   if (lossy && Math.min(bitmap.width, bitmap.height) >= 200) return null;
@@ -1783,7 +1847,7 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
       hues[Math.floor(((Math.atan2(lab.b, lab.a) / Math.PI + 1) * 6)) % 12]++;
     }
     if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) <= 16) grays[Math.min(15, Math.floor((data[i] + data[i + 1] + data[i + 2]) / 48))]++;
-    const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+    const key = shade(data, i);
     const bin = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
     bin.n++; bin.r += data[i]; bin.g += data[i + 1]; bin.b += data[i + 2];
     bins.set(key, bin);
@@ -1794,6 +1858,15 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // glow saved as a file. A photo on a colored backdrop has skin, grays or grain in it.
   const mean = Math.hypot(sumA, sumB) || 1, nearHue = strong.filter(([a, b]) => (a * sumA + b * sumB) / mean >= 0.9).length;
   const wash = opaque >= 1024 && opaque === data.length / 4 && nearHue >= opaque * 0.95 && turns <= pairs * 0.01;
+  // So is a change from a plain color to a strong one with no edge anywhere in it. Any photo has edges or grain.
+  const glow = !wash && opaque >= 1024 && opaque === data.length / 4 && strong.length >= opaque * 0.1 && strong.length <= opaque * 0.9 && nearHue >= strong.length * 0.95 && turns <= pairs * 0.01 && smoothPairs >= pairs * 0.999;
+  // And so is artwork in few colors that are all shades of one, like a banner's words on a tint. A photo with as few is gray, like the Moon at night.
+  const few = sorted.slice(0, 24).reduce((sum, bin) => sum + bin.n, 0);
+  const tints = !jpeg && opaque === data.length / 4 && few >= opaque * 0.92 && vivid >= opaque * 0.04 && hues.filter((n) => n > vivid * 0.05).length === 1 && steps >= pairs * 0.3;
+  const plain = wash || glow;
+  // Such artwork is taken for one of the kinds of photo below.
+  let spared = false;
+  const photo = () => !tints || !(spared = true);
   const covered = sorted.slice(0, 48).reduce((sum, bin) => sum + bin.n, 0) / opaque;
   // Too many colors for a flat graphic. A shaded or gradient icon still counts: it has a see-through
   // background, changes smoothly, and keeps to a few hues, where a cut-out photo has texture and many hues.
@@ -1803,15 +1876,18 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   // few colors over most of its area, so in these formats a graphic must keep to even fewer.
   // At the size of an icon it's a logo, whose compressed edges are a larger part of it.
   const icon = Math.max(bitmap.width, bitmap.height) <= 64 && families >= 1 && families <= 2;
-  if (!wash && covered < (lossy ? icon ? 0.94 : 0.97 : 0.85) && !shaded) return null;
+  if (!plain && covered < (lossy ? icon ? 0.94 : 0.97 : 0.85) && !shaded && photo()) return null;
   // A photo on a wide flat backdrop, like a cut-out of a person on a plain error page, passes that
   // count on its backdrop alone. Apart from the backdrop, a logo's few colors still cover nearly all
   // of it, where a photo spreads over hundreds of shades.
   const rest = opaque - sorted[0].n;
-  if (!wash && !shaded && rest >= opaque * 0.05 && sorted.slice(1, 48).reduce((sum, bin) => sum + bin.n, 0) < rest * 0.75) return null;
+  if (!plain && !shaded && rest >= opaque * 0.05 && sorted.slice(1, 48).reduce((sum, bin) => sum + bin.n, 0) < rest * 0.75 && photo()) return null;
   // A large picture that still shows hundreds of distinct colors when shrunk, like a sale banner with
   // product photos on a flat color, is made of photos. A logo's few colors and their edges show far fewer.
-  if (!wash && !shaded && Math.min(bitmap.width, bitmap.height) >= 150 && bins.size >= 300) return null;
+  // A screenshot of an app shows as many, from the edges of its words, but few of its pixels have them,
+  // and those lie along the edges. Where they lie together, they're a photo in it, like a person's face.
+  const drawing = !lossy && few >= opaque * 0.9 && opaque - few <= rest * 0.25 && !clumped(data, width, new Set([...bins].sort(([, a], [, b]) => b.n - a.n).slice(0, 24).map(([key]) => key)));
+  if (!plain && !shaded && !drawing && Math.min(bitmap.width, bitmap.height) >= 150 && bins.size >= 300 && photo()) return null;
   // A large picture in many distinct hues, like a climate map or a chart, is read by its colors: its
   // regions and series would merge if they took a palette's few colors. Logos keep to a few hues.
   // Small regions count, as a map's rarer zones do.
@@ -1832,7 +1908,7 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
   const levels = grays.map((n) => n / opaque).sort((a, b) => b - a);
   // Nor is a small line drawing, whose grays are only the edges between its black and its white.
   const lines = Math.max(bitmap.width, bitmap.height) <= 64 && pairs > 0 && smoothPairs / pairs < 0.35;
-  if (!wordmark && !cutOut && !lines && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2) return null;
+  if (!plain && !wordmark && !cutOut && !lines && levels.filter((share) => share >= 0.015).length >= 8 && levels.slice(2).reduce((sum, share) => sum + share, 0) >= 0.2 && photo()) return null;
   // Neighboring shades merge into one color, weighted by use.
   const centers: { color: RGBA; lab: ReturnType<typeof toOklab>; n: number }[] = [];
   for (const bin of sorted) {
@@ -1848,13 +1924,15 @@ function analyze(bitmap: ImageBitmap, lossy = false): Graphic | null {
       centers.push({ color, lab, n: bin.n });
     }
   }
-  if (soft && !wash) {
+  if (soft && !plain) {
     const [main] = [...centers].sort((a, b) => b.n - a.n);
     const near = centers.filter((c) => Math.hypot(c.lab.L - main.lab.L, c.lab.a - main.lab.a, c.lab.b - main.lab.b) < 0.13);
     // A photo taken at night is mostly dark too, but its darkness is made of many shades, and no one of them fills it.
-    if (main.n < opaque * 0.6 || bins.size >= 250 || near.reduce((sum, c) => sum + c.n, 0) < opaque * 0.85) return null;
+    if ((main.n < opaque * 0.6 || bins.size >= 250 || near.reduce((sum, c) => sum + c.n, 0) < opaque * 0.85) && photo()) return null;
   }
-  return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95, soft, wash };
+  const main = centers.filter((c) => c.n >= opaque * 0.01).map((c) => hex(c.color));
+  const quiet = opaque === data.length / 4 && main.every((a) => main.every((b) => contrast(a, b) < 1.4));
+  return { centers: centers.map((c) => c.color), weights: centers.map((c) => c.n / opaque), open: opaque / (data.length / 4) < 0.95, soft, wash, glow: glow ? "smooth" : spared ? "drawn" : undefined, quiet };
 }
 
 /**
@@ -1882,7 +1960,7 @@ async function svgAverage(url: string): Promise<RGBA | null> {
 /**
  * Moves every pixel by the change of the colors it sits between. A pixel blending two colors,
  * like an anti-aliased edge, moves by the same blend of their changes, so edges stay smooth.
- * Returns the average color of the result.
+ * Returns the average color of the result, with how much of the picture it covers as the alpha.
  */
 function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA | null {
   if (!centers.length) return null;
@@ -1937,7 +2015,7 @@ function remap(data: Uint8ClampedArray, centers: RGBA[], targets: RGBA[]): RGBA 
     const a = data[i + 3];
     sr += data[i] * a; sg += data[i + 1] * a; sb += data[i + 2] * a; sa += a;
   }
-  return sa ? { r: sr / sa, g: sg / sa, b: sb / sa, a: 1 } : null;
+  return sa ? { r: sr / sa, g: sg / sa, b: sb / sa, a: sa / (255 * data.length / 4) } : null;
 }
 
 /** Light-to-color tables for toning: dark tone, brand color in the middle, light tone. */
