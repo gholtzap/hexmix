@@ -38,7 +38,7 @@ export async function scoreOpened(serve: (context: BrowserContext) => Promise<st
     await page.waitForLoadState('networkidle', {timeout: 5000}).catch(() => {});
     await page.evaluate(`window.__name ??= (f) => f; window.__score = (${installTools})(${JSON.stringify(checkedPhotos)})`);
     page.on('pageerror', (error) => errors.push(error.message));
-    return await scorePage(page, await context.newCDPSession(page), await subject({page, settle, scroll}), errors);
+    return await scorePage(page, await context.newCDPSession(page), await subject({page, settle, scroll}), errors, async () => { await settle(); await scroll(); });
   } finally { await browser.close(); }
 }
 

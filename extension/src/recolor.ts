@@ -518,6 +518,7 @@ const lettered = (style: CSSStyleDeclaration) => /^text(, text)*$/.test(style.ba
 
 function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: number }, own?: CSSStyleDeclaration, slope?: Slope): RGBA | null {
   let fade = 1;
+  const { bare } = remembered();
   const averaged = (url: string) => { const both = slope && images.surfaceIn(url); if (both) slope!.on = both.before; };
   for (let node = el; node; node = visualParent(node)) {
     // Text fades with the boxes between it and what it's on.
@@ -527,11 +528,13 @@ function colorBelow(el: Element | null, tints: RGBA[], at?: { x: number; y: numb
       if (slope && at) for (const end of textEnds(el!)) { const color = layerFill(node, end); if (color) slope.ends.push(color); }
       return fill;
     }
+    const wash = originals.get(node)?.wash, empty = wash ? undefined : bare.get(node);
+    if (empty !== undefined) { fade *= empty; continue; }
     const style = node === el && own ? own : getComputedStyle(node);
-    const base = parseColor(style.backgroundColor);
-    fade *= parseFloat(style.opacity);
+    const base = parseColor(style.backgroundColor), opacity = parseFloat(style.opacity);
+    fade *= opacity;
+    if (!wash && style.backgroundImage === "none" && !base?.a) bare.set(node, opacity);
     if (lettered(style)) continue;
-    const wash = originals.get(node)?.wash;
     if (wash && slope) slope.textured = true;
     if (wash) { const look = getComputedStyle(node, wash), color = parseColor(look.backgroundColor); if (color) tints.push({ ...color, a: color.a * parseFloat(look.opacity) }); }
     if (style.backgroundImage !== "none") {
@@ -756,7 +759,9 @@ const textOf = (el: Element) => {
   return own || generatedText(el);
 };
 
-function generatedText(el: Element) {
+const generatedText = (el: Element) => once(remembered().words, el, readGenerated);
+
+function readGenerated(el: Element) {
   if (!(el instanceof HTMLElement)) return "";
   let text = "";
   for (const layer of ["::before", "::after"] as const) {
@@ -1377,6 +1382,7 @@ const images = createImages({
           entry.style.setProperty(entry.prop, next, entry.priority);
           if (entry.prop.startsWith("--")) variableEdits.push({ selector: entry.selector ?? ":root", prop: entry.prop, value: next });
         }
+        lately = null;
         const elements = [...cssPendingElements];
         cssPendingElements.clear();
         for (const el of elements) if (el.isConnected) fixElement(el);
@@ -1386,7 +1392,7 @@ const images = createImages({
           if (!made.has(surface)) made.set(surface, urlsIn(getComputedStyle(surface).backgroundImage).split(" ").some((u) => images.isMade(u) || images.isBroken(u)));
           return made.get(surface)!;
         };
-        const refilled = new Set<Element>();
+        const refilled = new Set<Element>(), faded = pageFades().length > 0;
         for (const el of pageElements()) {
           // A button or card on it was fitted before the picture's color was known.
           const around = visualParent(el);
@@ -1395,7 +1401,7 @@ const images = createImages({
             keepButton(el, originals.get(el), getComputedStyle(el));
             if (getComputedStyle(el).backgroundColor !== was) refilled.add(el);
           }
-          if (!onMade(surfaceOf(el, surfaces)) && !refilled.has(surfaceOf(el, surfaces)) && !(hasText(el) && fadesUnder(el).length)) continue;
+          if (!onMade(surfaceOf(el, surfaces)) && !refilled.has(surfaceOf(el, surfaces)) && !(faded && hasText(el) && fadesUnder(el).length)) continue;
           // So is a logo on it.
           images.refit(el);
           if (!hasText(el)) continue;
@@ -1636,6 +1642,7 @@ function setInline(el: Element, prop: string, value: string) {
   const style = (el as HTMLElement).style;
   if (!style) return;
   beforeWrite?.();
+  forgetStyle(el, prop);
   if (!inlineEdits.has(el)) inlineEdits.set(el, el.getAttribute("style"));
   const page = pageDeclaration(el, prop);
   style.setProperty(prop, value, "important");
@@ -1681,6 +1688,7 @@ function unclone(el: Element) {
   }
   if (!found) return;
   const page = scratch.style.length ? scratch.getAttribute("style") : null;
+  lately = null;
   page === null ? el.removeAttribute("style") : el.setAttribute("style", page);
   written.set(el, page);
 }
@@ -1689,6 +1697,7 @@ function removeInline(el: Element, prop: string) {
   const own = ownInline.get(el);
   const style = (el as HTMLElement).style;
   if (!own?.has(prop) || !style) return;
+  forgetStyle(el, prop);
   own.delete(prop);
   style.removeProperty(prop);
   const scratch = document.createElement("i");
@@ -1733,6 +1742,7 @@ function restyle(el: Element) {
   const was = own?.get("background-color") ?? getComputedStyle(el).backgroundColor;
   if (own) {
     const pageStyle = withoutOwn(el, own);
+    lately = null;
     pageStyle === null ? el.removeAttribute("style") : el.setAttribute("style", pageStyle);
     written.set(el, pageStyle);
     unmark(el);
@@ -1950,14 +1960,14 @@ function cardSized(el: Element, computed: CSSStyleDeclaration) {
 
 /** Whether a field or button stood out by a soft shadow, its own or that of the box it fills, that a dark palette hides and that is too faint for a ring. */
 function softShadow(el: Element, fill: RGBA) {
-  const rect = el.getBoundingClientRect(), surface = surfaceUnder(el);
-  if (!surface) return false;
+  const rect = el.getBoundingClientRect();
   for (const box of [el, visualParent(el)]) {
     if (!box) continue;
     const around = box.getBoundingClientRect(), shadow = originals.get(box)?.colors["box-shadow"];
     if (!shadow || shadow === "none" || Math.abs(around.width - rect.width) > 2 || Math.abs(around.height - rect.height) > 2) continue;
     const shade = shadeOf(splitLayers(shadow).filter((layer) => darkens(layer) && !clear(layer)));
-    if (shade > 0 && !edgeFor(shade) && contrast(hex(fill), hex(over({ r: 0, g: 0, b: 0, a: shade }, surface.before))) >= 1.15) return true;
+    const surface = shade > 0 && !edgeFor(shade) ? surfaceUnder(el) : null;
+    if (surface && contrast(hex(fill), hex(over({ r: 0, g: 0, b: 0, a: shade }, surface.before))) >= 1.15) return true;
   }
   return false;
 }
@@ -2135,6 +2145,41 @@ function surfaceUnder(el: Element) {
 }
 
 /**
+ * What was read about elements in the code running now. Many elements share the boxes around them, so each
+ * is read once. The page can't change until that code ends, and then all of it is forgotten.
+ */
+type Lately = {
+  solid: Map<Element, boolean>;
+  fills: Map<Element, RGBA | null>;
+  /** Boxes that paint nothing, with their opacity. */
+  bare: Map<Element, number>;
+  order: Map<Element, number | "placed" | null>;
+  words: Map<Element, string>;
+  mixed: Map<Element, { fade: number; mixed: boolean }>;
+  clips: Map<Element, { position: string; clips: boolean }>;
+  copies: Map<Element, ImageData | null>;
+  photos: Map<Element, PhotoLook | null>;
+};
+let lately: Lately | null = null;
+function remembered() {
+  if (!lately) { lately = { solid: new Map(), fills: new Map(), bare: new Map(), order: new Map(), words: new Map(), mixed: new Map(), clips: new Map(), copies: new Map(), photos: new Map() }; queueMicrotask(() => { lately = null; }); }
+  return lately;
+}
+function once<T>(known: Map<Element, T>, el: Element, read: (el: Element) => T): T {
+  if (!known.has(el)) known.set(el, read(el));
+  return known.get(el)!;
+}
+/** An element whose style has just been written is read again. */
+function forgetStyle(el: Element, prop: string) {
+  // All that's in a box fades with it.
+  if (prop === "opacity") lately = null;
+  lately?.solid.delete(el);
+  lately?.fills.delete(el);
+  lately?.bare.delete(el);
+  lately?.order.delete(el);
+}
+
+/**
  * The nearest element whose own background hides what is behind it: a solid color or a picture. A
  * gradient that is see-through everywhere, like a tint on a button, doesn't. `known` keeps the answers
  * of a pass that changes no backgrounds.
@@ -2143,7 +2188,7 @@ function surfaceOf(el: Element, known?: Map<Element, Element>): Element {
   const walked: Element[] = [];
   let found: Element | null = null;
   for (let node: Element | null = el; node && !found; node = visualParent(node)) {
-    found = known?.get(node) ?? (hides(node) ? node : null);
+    found = known?.get(node) ?? (once(remembered().solid, node, hides) ? node : null);
     walked.push(node);
   }
   found ??= document.documentElement;
@@ -2198,14 +2243,15 @@ function narrow(box: Box, el: Element) {
 function visiblePart(picture: Placed, on?: Element): Box {
   if (picture.shown && !on) return picture.shown;
   const shown = { left: picture.left, top: picture.top, right: picture.right, bottom: picture.bottom };
-  let position = getComputedStyle(picture.el).position;
+  const clipsOf = (el: Element) => once(remembered().clips, el, () => { const style = getComputedStyle(el); return { position: style.position, clips: style.overflowX !== "visible" || style.overflowY !== "visible" }; });
+  let { position } = clipsOf(picture.el);
   for (let box = visualParent(picture.el); box && box !== document.body && box !== document.documentElement && position !== "fixed"; box = visualParent(box)) {
-    const style = getComputedStyle(box);
+    const style = clipsOf(box);
     // A box taken out of the flow is only cut by one it's placed in.
     if (position === "absolute" && style.position === "static") continue;
     position = style.position;
     if (on && holds(box, on)) break;
-    if (style.overflowX !== "visible" || style.overflowY !== "visible") narrow(shown, box);
+    if (style.clips) narrow(shown, box);
   }
   return on ? shown : (picture.shown = shown);
 }
@@ -2280,7 +2326,7 @@ const pictureIn = (el: Element) => (el instanceof HTMLPictureElement ? el.queryS
 
 /** Whether a photo is see-through where an element is, like one that fades out before the caption laid over its end. */
 function clearUnder(picture: Element, el: Element) {
-  if (!images.copyOf(pictureIn(picture))) return false;
+  if (!copyOf(pictureIn(picture))) return false;
   const seen = pictureColor(picture, el);
   return !!seen && seen.a < 0.05;
 }
@@ -2357,7 +2403,7 @@ function boxUnder(el: Element, from: Element | null = el): Surface | null {
     if (node.matches(pictureSelector)) { if (drawn(node)) break; continue; }
     if (holds(node, el)) {
       // A see-through box around it, like a bar floating over a hero, shows what's under the bar.
-      if (hides(node) || originals.get(node)?.behind) break;
+      if (once(remembered().solid, node, hides) || originals.get(node)?.behind) break;
       continue;
     }
     // A blurred shape is soft, and is added to what's under the text by itself.
@@ -2478,30 +2524,40 @@ const onlyCanvas = (el: Element) => !el.textContent?.trim() && !!el.querySelecto
 
 /** Whether a picture only tints the page, as one blended by overlay and faded does: what's under it is what text is on. */
 function blended(picture: Element) {
-  if (!blends.has(picture)) {
-    let fade = 1, mixed = false;
-    for (let node: Element | null = picture; node && node !== document.body; node = visualParent(node)) {
-      const style = getComputedStyle(node);
-      fade *= parseFloat(style.opacity);
-      mixed ||= /overlay|soft-light/.test(style.mixBlendMode);
-    }
-    blends.set(picture, mixed && fade <= 0.5);
-  }
+  if (!blends.has(picture)) { const { fade, mixed } = mixOf(picture); blends.set(picture, mixed && fade <= 0.5); }
   return blends.get(picture)!;
+}
+
+/** How faded a box is together with the boxes around it, and whether one of them is mixed into what's under it. */
+function mixOf(el: Element): { fade: number; mixed: boolean } {
+  return once(remembered().mixed, el, () => {
+    const style = getComputedStyle(el), parent = visualParent(el), around = parent && parent !== document.body ? mixOf(parent) : { fade: 1, mixed: false };
+    return { fade: around.fade * parseFloat(style.opacity), mixed: around.mixed || /overlay|soft-light/.test(style.mixBlendMode) };
+  });
 }
 
 /** Where an element is drawn among others in `root`: below, with or above the plain content, by the outermost box that sets it. */
 function drawLevel(el: Element, root: Element) {
+  const { order } = remembered();
   let level = 0;
   for (let node: Element | null = el; node && node !== root; node = visualParent(node)) {
-    const style = getComputedStyle(node), placed = style.position !== "static", parent = visualParent(node);
-    const index = placed || (parent && /flex|grid/.test(getComputedStyle(parent).display)) ? parseInt(style.zIndex) : NaN;
-    // Plain content is at 0 and positioned boxes come just after it, before those with an index of 1.
-    if (!isNaN(index)) level = index || 0.5;
-    else if (style.opacity !== "1" || style.transform !== "none" || style.filter !== "none" || style.isolation === "isolate" || /^(fixed|sticky)$/.test(style.position)) level = 0.5;
-    else if (placed) level ||= 0.5;
+    const own = once(order, node, orderOf);
+    if (own === "placed") level ||= 0.5;
+    else if (own !== null) level = own;
   }
   return level;
+}
+
+/** Where a box puts itself and all that's in it: at an index, or just after the plain content. "placed" does so only when nothing in it has done so already. */
+function orderOf(el: Element): number | "placed" | null {
+  const style = getComputedStyle(el), placed = style.position !== "static", index = parseInt(style.zIndex);
+  // Plain content is at 0 and positioned boxes come just after it, before those with an index of 1.
+  if (!isNaN(index)) {
+    const parent = placed ? null : visualParent(el);
+    if (placed || (parent && /flex|grid/.test(getComputedStyle(parent).display))) return index || 0.5;
+  }
+  if (style.opacity !== "1" || style.transform !== "none" || style.filter !== "none" || style.isolation === "isolate" || /^(fixed|sticky)$/.test(style.position)) return 0.5;
+  return placed ? "placed" : null;
 }
 
 /** Whether a picture is drawn over an element, like a chart on a canvas in front of the section's gradient. */
@@ -2860,16 +2916,25 @@ function photoSurfaces(el: Element, picture: Element) {
   return surfaces;
 }
 
+type PhotoLook = { copy: ImageData; box: DOMRect; fit: string; place: string };
+
+/** A photo's small copy and how it's laid out, when it was downloaded. */
+function photoLook(source: Element): PhotoLook | null {
+  const style = getComputedStyle(source), image = source instanceof HTMLImageElement, url = image ? null : coverURL(style);
+  const copy = image ? copyOf(source) : url ? images.sampleOf(url) : null;
+  return copy && { copy, box: source.getBoundingClientRect(), fit: image ? style.objectFit : style.backgroundSize, place: image ? style.objectPosition : style.backgroundPosition };
+}
+
+const copyOf = (source: Element) => once(remembered().copies, source, images.copyOf);
+
 /** A photo's own color at a point on the screen, when it was downloaded and it's known how it's laid out. */
 function photoAt(picture: Element, at: { x: number; y: number }, clear = false): RGBA | null {
-  const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture, style = source && getComputedStyle(source);
-  if (!source || !style) return null;
-  const image = source instanceof HTMLImageElement, url = image ? null : coverURL(style), copy = image ? images.copyOf(source) : url ? images.sampleOf(url) : null;
-  if (!copy) return null;
-  const box = source.getBoundingClientRect(), fit = image ? style.objectFit : style.backgroundSize;
+  const source = picture instanceof HTMLPictureElement ? picture.querySelector("img") : picture, look = source && once(remembered().photos, source, photoLook);
+  if (!look) return null;
+  const { copy, box, fit } = look;
   let fx = (at.x - box.left) / box.width, fy = (at.y - box.top) / box.height;
   if (fit === "cover") {
-    const scale = Math.max(box.width / copy.width, box.height / copy.height), place = (image ? style.objectPosition : style.backgroundPosition).split(/\s+/).map((part) => (part.endsWith("%") ? parseFloat(part) / 100 : 0.5));
+    const scale = Math.max(box.width / copy.width, box.height / copy.height), place = look.place.split(/\s+/).map((part) => (part.endsWith("%") ? parseFloat(part) / 100 : 0.5));
     const w = copy.width * scale, h = copy.height * scale;
     fx = (at.x - box.left - (box.width - w) * place[0]) / w;
     fy = (at.y - box.top - (box.height - h) * (place[1] ?? 0.5)) / h;
@@ -3001,7 +3066,7 @@ function canvasBox(canvas: HTMLCanvasElement | HTMLVideoElement): Element | null
     if (!covers(inner, frame)) return null;
     if (solid(box)) return box;
     // Behind this one is a gradient, not a box further out.
-    if (getComputedStyle(box).backgroundImage.includes("gradient(")) return null;
+    if ((originals.get(box)?.colors["background-image"] ?? getComputedStyle(box).backgroundImage).includes("gradient(")) return null;
   }
   return null;
 }
@@ -3195,7 +3260,7 @@ function pictureColor(picture: Element, text: Element, spot?: DOMRect, before = 
     const x = at.left + at.width * fx, y = at.top + at.height / 2;
     return scale ? [width / 2 + (x - box.left - box.width / 2) * scale, height / 2 + (y - box.top - box.height / 2) * scale] : [(x - box.left) * kx, (y - box.top) * ky];
   };
-  const copy = source && (before ? images.copyBefore(source) : images.copyOf(source));
+  const copy = source && (before ? images.copyBefore(source) : copyOf(source));
   if (before && !copy) return undefined;
   if (copy) {
     const sum = { r: 0, g: 0, b: 0, a: 0 };
@@ -3287,7 +3352,7 @@ function fixText(el: Element, originalContrast: number, style: CSSStyleDeclarati
   let bg = textSurface(el, originalContrast, style, slope);
   const own = parseColor(originals.get(el)?.colors.color ?? ""), letters = parseColor(style.webkitTextFillColor)?.a !== 0;
   if (own && letters) {
-    const box = surfaceOf(el), fill = bg && parseColor(getComputedStyle(box).backgroundColor), glassy = !!fill && fill.a > 0.5 && fill.a < 0.99;
+    const box = surfaceOf(el), fill = bg && once(remembered().fills, box, (box) => parseColor(getComputedStyle(box).backgroundColor)), glassy = !!fill && fill.a > 0.5 && fill.a < 0.99;
     const photo = bg ? (glassy ? pictureUnder(box, true) : null) : pictureUnder(el), on = photo && photoSurfaces(el, photo);
     if (on) {
       const had = Math.min(...on.map((s) => seenContrast(own, s.before))), has = Math.min(...on.map((s) => seenContrast(bg ? fg : own, s.after)));
@@ -3532,6 +3597,7 @@ function undo(keepReplacements: boolean) {
   }
   inlineEdits.clear();
   ownInline.clear();
+  lately = null;
   processed = new WeakSet();
   surfaces = new WeakMap();
   photos = new WeakMap();
@@ -3595,6 +3661,7 @@ async function applyNow(nextPalette: Palette, nextOverrides?: Overrides) {
     registered = propertyRules(sheets);
     writeDefaults(registered);
     for (const sheet of sheets) rewriteSheet(sheet);
+    lately = null;
     // Glows come first, as text under or over one is fitted to the color it has.
     const lit = new Set(glows.map((glow) => glow.el));
     for (const el of lit) fixElement(el);
@@ -3689,6 +3756,7 @@ function follow(next: Palette) {
       now.set(key, color);
       changed.add(key);
     }
+    lately = null;
     const moves = (entry: { keys: string[] }) => entry.keys.some((key) => changed.has(key));
     for (const entry of rules) {
       if (!moves(entry)) continue;
@@ -3856,6 +3924,7 @@ function observe() {
       const work = elements.size || changed.size || rough.size || wanted.length || (recheck && images.drawsFromCSS()) || sheets.some((sheet) => hasNewRules(sheet, true));
       if (work) withoutTransitions(() => {
         for (const sheet of sheets) rewriteSheet(sheet);
+        lately = null;
         for (const el of rough) for (const prop of svgProps) removeInline(el, prop);
         for (const root of elements) {
           if (!root.isConnected) continue;

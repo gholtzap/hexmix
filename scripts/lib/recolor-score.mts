@@ -125,7 +125,7 @@ function overlapping(texts: TextItem[]) {
   return groups;
 }
 
-export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, errors: string[]): Promise<{score: Score; shots: Shots}> {
+export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, errors: string[], rest: () => Promise<void>): Promise<{score: Score; shots: Shots}> {
   const height = Math.min(limits.maxHeight, await page.evaluate(() => window.__score.height()));
   const shoot = async (): Promise<Bitmap> => {
     await page.evaluate(() => window.__score.still());
@@ -162,12 +162,13 @@ export async function scorePage(page: Page, cdp: CDPSession, subject: Subject, e
   };
 
   // The page as it is: its text, its controls, and where its photos show.
-  // Recoloring comes between two changes of the window's height, with time to answer them, and a scene may
-  // only then take its final size. The original goes through the same until its layout stays as it is.
+  // Recoloring comes between two changes of the window's height, with time to answer them and a scroll through
+  // the page, and a scene may only then take its final size. The original goes through the same until its layout
+  // stays as it is.
   await resize(true);
   for (let before = '', now = await layout(), tries = 0; now !== before && tries < 10; tries++) {
     await resize(false);
-    await page.evaluate(() => window.__real.settle());
+    await rest();
     await resize(true);
     [before, now] = [now, await layout()];
   }
