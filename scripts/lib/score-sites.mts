@@ -25,3 +25,7 @@ export const held: Record<string, string> = {
   booking: 'https://www.booking.com', letterboxd: 'https://letterboxd.com',
   steam: 'https://store.steampowered.com', wordpress: 'https://wordpress.org', bandcamp: 'https://bandcamp.com', codepen: 'https://codepen.io', sentry: 'https://sentry.io',
 };
+/** Photos with so few colors that the scorer takes them for artwork, each looked at by a person. Add one only after looking at it. */
+export const checkedPhotos = [
+  'https://www.nasa.gov/wp-content/uploads/2026/12/2027wts-header.png', // The Moon on a black sky.
+];
